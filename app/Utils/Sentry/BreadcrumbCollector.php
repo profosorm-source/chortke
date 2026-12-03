@@ -17,12 +17,14 @@ namespace App\Utils\Sentry;
  */
 class BreadcrumbCollector
 {
+    /** @var list<array<string, mixed>> */
     private array $breadcrumbs = [];
     private int $maxBreadcrumbs = 50;
 
     /**
      * ➕ Add Breadcrumb
      */
+    /** @param array<string, mixed> $data */
     public function add(
         string $message,
         string $category = 'default',
@@ -71,18 +73,23 @@ class BreadcrumbCollector
             "{$method} {$url}",
             'http',
             'info',
+            // 🛡️ FIX-R31R2: array_filter بدون callback مقدارهای falsy را هم می‌انداخت —
+            // status_code=0 (مثلاً خطای transport/cURL قبل از دریافت response) و
+            // duration=0.0 مقادیر «واقعی» مسیر کاربر بودند و breadcrumb HTTP ناقص
+            // ذخیره می‌شد. فیلتر صریح فقط null را حذف می‌کند.
             array_filter([
                 'method' => $method,
                 'url' => $url,
                 'status_code' => $statusCode,
                 'duration' => $duration ? round($duration, 2) . 'ms' : null,
-            ])
+            ], static fn($v) => $v !== null)
         );
     }
 
     /**
      * 👤 Add User Action
      */
+    /** @param array<string, mixed> $data */
     public function addUserAction(string $action, array $data = []): void
     {
         $this->add(
@@ -100,9 +107,18 @@ class BreadcrumbCollector
     {
         // حذف parametersها برای امنیت
         $sanitizedQuery = preg_replace('/\bVALUES\s*\([^)]+\)/i', 'VALUES (?)', $query);
-        
+        $q = (string)($sanitizedQuery ?? '');
+        // 🛡️ FIX-S31-18 (بازبینی T31): قطع مرز-نویسه‌ای — کوئری با literal فارسی با
+        // substr خام UTF-8 نامعتبر می‌ساخت و json_encode کل breadcrumbs به false
+        // می‌افتاد (بافر مسیر کاربر در persist گم می‌شد).
+        if (strlen($q) > 100) {
+            $q = preg_match('//u', $q) === 1 && ($cut = mb_strcut($q, 0, 100, 'UTF-8')) !== ''
+                ? $cut
+                : substr($q, 0, 100);
+        }
+
         $this->add(
-            substr($sanitizedQuery, 0, 100),
+            $q,
             'query',
             'info',
             array_filter([
@@ -144,6 +160,7 @@ class BreadcrumbCollector
     /**
      * ⚠️ Add Error
      */
+    /** @param array<string, mixed> $data */
     public function addError(string $message, array $data = []): void
     {
         $this->add(
@@ -157,6 +174,7 @@ class BreadcrumbCollector
     /**
      * 📝 Get All Breadcrumbs
      */
+    /** @return list<array<string, mixed>> */
     public function getAll(): array
     {
         return $this->breadcrumbs;
@@ -173,6 +191,7 @@ class BreadcrumbCollector
     /**
      * 📊 Get Summary
      */
+    /** @return array<string, mixed> */
     public function getSummary(): array
     {
         $categories = [];
@@ -190,6 +209,7 @@ class BreadcrumbCollector
     /**
      * ⏱️ Get Recent (آخرین N تا)
      */
+    /** @return list<array<string, mixed>> */
     public function getRecent(int $count = 10): array
     {
         return array_slice($this->breadcrumbs, -$count);
@@ -198,6 +218,7 @@ class BreadcrumbCollector
     /**
      * 🔍 Filter by Category
      */
+    /** @return list<array<string, mixed>> */
     public function filterByCategory(string $category): array
     {
         return array_filter(

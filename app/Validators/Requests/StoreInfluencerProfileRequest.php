@@ -14,8 +14,9 @@ class StoreInfluencerProfileRequest extends BaseFormRequest
             'platform' => 'required|in:instagram,telegram',
             'username' => 'required|string|min:3|max:50',
             'bio' => 'required|string|min:10|max:1000',
-            'category' => 'required|string',
+            'category' => 'required|string|max:100', // FIX-R36-W3 (F-A19c-03): influencer_profiles.category varchar(100)
             'follower_count' => 'required|integer|min:0',
+            'avg_views' => 'nullable|integer|min:0',
         ];
     }
 

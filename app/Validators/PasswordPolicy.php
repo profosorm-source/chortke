@@ -19,23 +19,28 @@ class PasswordPolicy
     /**
      * اعتبارسنجی کامل رمز عبور
      */
-    public static function validate($password, array $userInfo = [])
+    /**
+     * @param array<string, mixed> $userInfo
+     * @return list<string>
+     */
+    public static function validate(string $password, array $userInfo = []): array
     {
         $errors = [];
         
         // MED-09 Fix: Use config() instead of mutable static properties for shared-state environments
-        $minLength = (int)config('auth.password.min_length', 12);
-        $maxLength = (int)config('auth.password.max_length', 128);
+        $minLength = int_value(config('auth.password.min_length', 12));
+        $maxLength = int_value(config('auth.password.max_length', 128));
         $requireUppercase = (bool)config('auth.password.require_uppercase', true);
         $requireLowercase = (bool)config('auth.password.require_lowercase', true);
         $requireNumbers = (bool)config('auth.password.require_numbers', true);
         $requireSpecialChars = (bool)config('auth.password.require_special_chars', true); // HIGH-09: Default to true
         $preventCommonPasswords = (bool)config('auth.password.prevent_common', true);
-        $checkHibp = (bool)config('auth.password.check_hibp', true); // Enabled by default as k-anonymity preserves privacy safely
+        $appEnv = strtolower(str_value(config('app.env', 'production')));
+        $checkHibp = (bool)config('auth.password.check_hibp', true) && ($appEnv === 'production');
 
         // HIGH-05 Fix: Use mb_strlen for characters and check byte length for bcrypt
         $charCount = mb_strlen($password, 'UTF-8');
-        $byteCount = strlen($password);
+        $byteCount = strlen((string)$password);
 
         if ($charCount < $minLength) {
             $errors[] = "رمز عبور باید حداقل " . $minLength . " کاراکتر باشد.";
@@ -83,7 +88,8 @@ class PasswordPolicy
         if ($checkHibp && !empty($password)) {
             $hibpResult = self::checkHibp($password);
             if ($hibpResult['found']) {
-                $errors[] = "این رمز عبور در " . number_format($hibpResult['count']) . " دیتابیس سرقت اطلاعات یافت شده است. لطفاً رمز دیگری انتخاب کنید.";
+                $countVal = float_value($hibpResult['count'] ?? 0);
+                $errors[] = "این رمز عبور در " . number_format($countVal) . " دیتابیس سرقت اطلاعات یافت شده است. لطفاً رمز دیگری انتخاب کنید.";
             }
         }
 
@@ -93,7 +99,7 @@ class PasswordPolicy
     /**
      * بررسی رمزهای رایج
      */
-    private static function isCommonPassword($password)
+    private static function isCommonPassword(string $password): bool
     {
         // استفاده از کلاس CommonPasswords برای بررسی گسترده‌تر
         if (class_exists('\App\Data\CommonPasswords')) {
@@ -117,7 +123,7 @@ class PasswordPolicy
     /**
      * محاسبه قدرت رمز عبور (0-100)
      */
-    public static function strength($password)
+    public static function strength(string $password): int
     {
         $score = 0;
 
@@ -143,9 +149,10 @@ class PasswordPolicy
     /**
      * دریافت برچسب قدرت
      */
-    public static function strengthLabel($password)
+    /** @return array<string, mixed> */
+    public static function strengthLabel(int|string $password): array
     {
-        $score = self::strength($password);
+        $score = self::strength((string)$password);
 
         if ($score < 40) return ['label' => 'ضعیف', 'color' => 'danger'];
         if ($score < 60) return ['label' => 'متوسط', 'color' => 'warning'];
@@ -157,11 +164,12 @@ class PasswordPolicy
     /**
      * بررسی شباهت با اطلاعات کاربر
      */
-    public static function isSimilarToUserInfo($password, $userInfo = [])
+    /** @param array<string, mixed> $userInfo */
+    public static function isSimilarToUserInfo(string $password, array $userInfo = []): bool
     {
         $normalizedPassword = self::normalizeText($password);
         foreach ($userInfo as $info) {
-            $normalizedInfo = self::normalizeText((string)$info);
+            $normalizedInfo = self::normalizeText(str_value($info));
             
             // اگر رمز شامل نام کاربری، ایمیل یا نام باشد
             if (mb_strlen($normalizedInfo, 'UTF-8') > 3 && mb_strpos($normalizedPassword, $normalizedInfo, 0, 'UTF-8') !== false) {
@@ -195,7 +203,7 @@ class PasswordPolicy
     /**
      * تولید رمز تصادفی قوی
      */
-    public static function generate($length = 16)
+    public static function generate(int $length = 16): string
     {
         $uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
         $lowercase = 'abcdefghijklmnopqrstuvwxyz';
@@ -206,14 +214,14 @@ class PasswordPolicy
 
         // حداقل یک کاراکتر از هر نوع
         $password = '';
-        $password .= $uppercase[random_int(0, strlen($uppercase) - 1)];
-        $password .= $lowercase[random_int(0, strlen($lowercase) - 1)];
-        $password .= $numbers[random_int(0, strlen($numbers) - 1)];
-        $password .= $special[random_int(0, strlen($special) - 1)];
+        $password .= $uppercase[random_int(0, strlen((string)$uppercase) - 1)];
+        $password .= $lowercase[random_int(0, strlen((string)$lowercase) - 1)];
+        $password .= $numbers[random_int(0, strlen((string)$numbers) - 1)];
+        $password .= $special[random_int(0, strlen((string)$special) - 1)];
 
         // بقیه کاراکترها
         for ($i = 4; $i < $length; $i++) {
-            $password .= $all[random_int(0, strlen($all) - 1)];
+            $password .= $all[random_int(0, strlen((string)$all) - 1)];
         }
 
         // LOW-L4 Fix: Use secure Fisher-Yates shuffle with CSPRNG instead of mt_rand-based str_shuffle
@@ -239,6 +247,7 @@ class PasswordPolicy
      * @param string $password Plain text password to check
      * @return array ['found' => bool, 'count' => int]
      */
+    /** @return array<string, mixed> */
     private static function checkHibp(string $password): array
     {
         try {
@@ -282,20 +291,9 @@ class PasswordPolicy
             }
             
             // Parse response - each line is "SUFFIX:COUNT"
-            $lines = explode("\n", $response);
-            foreach ($lines as $line) {
-                $parts = explode(':', trim($line));
-                if (count($parts) >= 2 && $parts[0] === $suffix) {
-                    $count = (int)$parts[1];
-                    // Only flag as breached if count is significant (> 100 occurrences)
-                    // This avoids false positives for very common password patterns
-                    if ($count > 100) {
-                        return ['found' => true, 'count' => $count];
-                    }
-                }
-            }
-            
-            return ['found' => false, 'count' => 0];
+            // S7-FIX (F-A7-04): منطقِ parse به متدِ خالصِ قابل‌تست استخراج شد
+            // (ماتریسِ count ۰/۱/۱۰۰/۱۰۱ بدون شبکه قابل اجراست).
+            return self::parseHibpResponse((string)$response, $suffix);
             
         } catch (\Throwable $e) {
             // Don't fail validation if HIBP check fails
@@ -306,5 +304,27 @@ class PasswordPolicy
             }
             return ['found' => false, 'count' => 0];
         }
+    }
+
+    /**
+     * 🛡️ S7-FIX (F-A7-04): parseِ خالصِ پاسخ HIBP — هر رخدادِ مثبت (count >= 1)
+     * یعنی رمز افشاشده و رد می‌شود؛ قبلاً فقط count > 100 رد می‌شد و رمزهای
+     * کم‌تکرارترِ افشاشده (۱ تا ۱۰۰ رخداد) از فیلتر عبور می‌کردند.
+     *
+     * @return array{found: bool, count: int}
+     */
+    private static function parseHibpResponse(string $body, string $suffix): array
+    {
+        $lines = explode("\n", $body);
+        foreach ($lines as $line) {
+            $parts = explode(':', trim($line));
+            if (count($parts) >= 2 && $parts[0] === $suffix) {
+                $count = (int)$parts[1];
+                if ($count >= 1) {
+                    return ['found' => true, 'count' => $count];
+                }
+            }
+        }
+        return ['found' => false, 'count' => 0];
     }
 }

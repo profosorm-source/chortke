@@ -13,7 +13,11 @@ use Closure;
  */
 class CorsMiddleware
 {
-    public function handle(Request $request, Closure $next): Response
+    public function __construct(private \Core\UrlGenerator $urlGenerator)
+    {
+    }
+
+    public function handle(Request $request, Closure $next): mixed
     {
         // اگر درخواست OPTIONS (پیش‌پرواز) بود، نیازی به رفتن به مرحله بعد نداریم
         $isOptions = ($request->method() === 'OPTIONS');
@@ -30,7 +34,9 @@ class CorsMiddleware
             } elseif ($result instanceof \Throwable) {
                 $response = new Response();
                 $response->status(500);
-                $response->setContent('Internal Server Error: ' . $result->getMessage());
+                $appDebug = filter_var(config('app.debug', false), FILTER_VALIDATE_BOOLEAN);
+                $msg = $appDebug ? ('Internal Server Error: ' . $result->getMessage()) : 'Internal Server Error';
+                $response->setContent($msg);
             } else {
                 $response = new Response();
                 $response->setContent((string)$result);
@@ -38,7 +44,7 @@ class CorsMiddleware
         }
 
         // ۱. استخراج دامنه‌های مجاز از لایه پیکربندی رسمی
-        $allowedOriginsRaw = (string)config('cors.allowed_origins', '');
+        $allowedOriginsRaw = str_value(config('cors.allowed_origins', ''));
         $allowedOrigins = array_filter(array_map('trim', explode(',', $allowedOriginsRaw)));
 
         // HIGH-04 Fix: Instead of crashing on wildcard origins, filter them out for security
@@ -47,20 +53,21 @@ class CorsMiddleware
         }
 
         // ۲. اضافه کردن دامنه اصلی سایت (Canonical URL)
-        $appUrl = trim((string)config('app.url', ''));
-        if ($appUrl !== '') {
-            $allowedOrigins[] = $appUrl;
-        }
+        $appOrigin = $this->urlGenerator->origin();
+        $allowedOrigins[] = $appOrigin;
         
         // ۳. پاک‌سازی نهایی (حذف اسلش‌های پایانی جهت تطابق صد در صدی با هدر Origin که فاقد اسلش انتهایی است)
         $allowedOrigins = array_map(fn($u) => rtrim((string)$u, '/'), $allowedOrigins);
         $allowedOrigins = array_values(array_unique($allowedOrigins));
 
         // بررسی هدر ارسال شده از سوی مرورگر (و نرمال‌سازی آن)
-        $requestOrigin = rtrim((string)$request->header('Origin', ''), '/');
+        $requestOrigin = rtrim(str_value($request->header('Origin', '')), '/');
         
-        // MEDIUM-02 Fix: Validate URL scheme to prevent non-HTTP/HTTPS origin scheme injection (e.g. data://, javascript://)
-        $isValidScheme = str_starts_with($requestOrigin, 'http://') || str_starts_with($requestOrigin, 'https://');
+        // MEDIUM-02 Fix: Validate URL scheme to prevent non-HTTP/HTTPS origin scheme injection, while allowing secure mobile app wrapper schemes (Capacitor/Ionic)
+        $isValidScheme = str_starts_with($requestOrigin, 'http://') || 
+                         str_starts_with($requestOrigin, 'https://') || 
+                         str_starts_with($requestOrigin, 'capacitor://') || 
+                         str_starts_with($requestOrigin, 'ionic://');
         
         $isAllowedOrigin = $requestOrigin !== '' && $isValidScheme && in_array($requestOrigin, $allowedOrigins, true);
 
@@ -71,12 +78,12 @@ class CorsMiddleware
             $response->header('Access-Control-Allow-Origin', $requestOrigin);
             
             // MEDIUM-M5 Fix: Only allow credentials for trusted origins to prevent leak in case of compromised subdomains
-            $credentialOriginsRaw = (string)config('cors.credential_origins', '');
+            $credentialOriginsRaw = str_value(config('cors.credential_origins', ''));
             $credentialOrigins = array_filter(array_map('trim', explode(',', $credentialOriginsRaw)));
             
             // LOW-L1 Fix: Ensure canonical app URL is always trusted for credentials if not explicitly configured otherwise
-            if (empty($credentialOrigins) && $appUrl !== '') {
-                $credentialOrigins[] = rtrim($appUrl, '/');
+            if (empty($credentialOrigins)) {
+                $credentialOrigins[] = $appOrigin;
             }
 
             // HIGH-04 Fix: Instead of crashing on wildcard in credential origins, filter it out for security
@@ -93,7 +100,7 @@ class CorsMiddleware
             }
             
             $response->header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-            $response->header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-CSRF-TOKEN, Accept, Origin');
+            $response->header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-CSRF-Token, Accept, Origin, X-Request-ID, X-Correlation-ID');
             $response->header('Access-Control-Max-Age', '600');
         } elseif ($isOptions) {
             // MED-06 Fix: If origin is not allowed for an OPTIONS request, return 403 instead of a misleading 204

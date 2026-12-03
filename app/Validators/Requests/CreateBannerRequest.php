@@ -12,8 +12,8 @@ class CreateBannerRequest extends BaseFormRequest
     {
         return [
             'title' => 'required|string|min:3|max:255',
-            'placement' => 'required|string',
-            'link' => 'nullable|url',
+            'placement' => 'required|string|max:100', // FIX-R36-W3 (F-A19c-03): banners.placement varchar(100)
+            'link' => 'nullable|url|max:500', // FIX-R36-W3 (F-A19c-03): banners.link varchar(500)
         ];
     }
 

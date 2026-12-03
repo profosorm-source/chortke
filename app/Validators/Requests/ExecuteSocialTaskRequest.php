@@ -21,8 +21,13 @@ class ExecuteSocialTaskRequest extends BaseFormRequest
             // شناسه‌های کلیدی
             'execution_id'     => 'required|integer|min:1',
             'task_id'          => 'nullable|integer|min:1',
+            // FIX-X16: executeTask() به ad_id هم fallback می‌کند — باید در rules باشد.
+            'ad_id'            => 'nullable|integer|min:1',
 
-            // مدرک — حداقل یکی باید ارسال شود (بررسی at_least_one در authorize)
+            // مدرک — FIX-R36-W3 (F-A19c-07): کامنتِ قبلی «بررسی at_least_one در
+            // authorize» نادرست بود (authorize() فقط true برمی‌گرداند) و خودِ جریان
+            // ارسال نتیجه proofless است — SubmitSocialTaskExecutionJob:59: «SocialTask
+            // در معماری جدید proofless است». این قواعد فقط شکل/سقف ورودی را می‌بندند.
             'proof_url'        => 'nullable|url|max:500',
             'proof_text'       => 'nullable|string|max:2000',
             'proof_screenshot' => 'nullable|string',
@@ -71,12 +76,15 @@ class ExecuteSocialTaskRequest extends BaseFormRequest
     }
 
     /**
-     * بررسی at_least_one proof پس از validate() — برای استفاده در سرویس
+     * FIX-R36-W3 (F-A19c-07): کمکی قدیمیِ «حداقل یک مدرک» — zero call-site در کل
+     * مخزن و هیچ‌جا اجرا نمی‌شود؛ جریان ثبت نتیجه (SocialTaskService::submitExecution
+     * → SubmitSocialTaskExecutionJob) عمداً proofless است (:59). صرفاً برای
+     * سازگاری نگه داشته شد؛ حذف = پیشنهاد cleanup-wave.
      */
     public function hasProof(): bool
     {
-        $url  = trim((string)($this->data['proof_url']  ?? ''));
-        $text = trim((string)($this->data['proof_text'] ?? ''));
+        $url  = trim(str_value($this->data['proof_url']  ?? ''));
+        $text = trim(str_value($this->data['proof_text'] ?? ''));
         return $url !== '' || $text !== '';
     }
 }

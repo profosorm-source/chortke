@@ -36,8 +36,7 @@ class PermissionMiddleware extends BaseMiddleware
     /**
      * متد سازنده جهت تزریق خودکار وابستگی‌ها (DI Auto-wiring)
      */
-    public function __construct(Session $session, Permission $permissionModel, Redis $redis, \App\Contracts\LoggerInterface $logger)
-    {
+    public function __construct(Session $session, Permission $permissionModel, Redis $redis, \App\Contracts\LoggerInterface $logger) {
         $this->session = $session;
         $this->permissionModel = $permissionModel;
         $this->redis = $redis;
@@ -46,14 +45,23 @@ class PermissionMiddleware extends BaseMiddleware
 
     /**
      * اجرای Middleware در Pipeline (با استفاده از DI خالص)
+     *
+     * FIX-R36-W3 (F-A3-06): این handle()/hasPermission() روی هیچ مسیری ثبت نشده
+     * است (صفر ارجاع در routes/، core/، bootstrap/) و به‌عنوان جایگزینِ آن،
+     * سطح ادمین با AdminPermissionGuard (تصمیم M-10، deny-by-default) پوشش
+     * داده می‌شود. تنها سطح زندهٔ این کلاس، staticهای آن است:
+     * PermissionMiddleware::clearCache() در RoleController/UserController.
+     * پیش از استفادهٔ مجددِ این pipeline-path، با AdminPermissionGuard جانشین‌سازی
+     * شده است — حذفِ آن بدون جابه‌جایی گارد، سطحي را بلاحفاظ نمی‌گذارد چون
+     * همین امروز هم بلاحفاظ نیست (هرگز ثبت نشده).
      */
-    public function handle(Request $request, Closure $next, string $permission): Response
+    public function handle(Request $request, Closure $next, string $permission): mixed
     {
         if (!$this->hasPermission($permission)) {
             $response = new Response();
             
             if ($request->isAjax()) {
-                return $response->json([
+                $response->json([
                     'success' => false,
                     'message' => config('messages.permission.forbidden')
                 ], 403);
@@ -77,7 +85,7 @@ class PermissionMiddleware extends BaseMiddleware
      */
     public function hasPermission(string $permission): bool
     {
-        $userId = (int)$this->session->get('user_id');
+        $userId = int_value($this->session->get('user_id'));
         
         if ($userId <= 0) {
             return false;
@@ -85,7 +93,17 @@ class PermissionMiddleware extends BaseMiddleware
 
         // 🚀 BUG FIX [C-02]: DB-backed Super Admin check (instance-cached in model)
         // جایگزین چک کردن از سشن که قابل دستکاری بود
-        if ($this->permissionModel->isSuperAdmin($userId)) {
+        //
+        // 🛡️ FIX-S9-08 (گزارش بخش ۹): memo درخواستی برای isSuperAdmin — هر فراخوانیِ
+        // check() با perm متمایز یک نمونهٔ تازه می‌سازد و یک SELECT تولد می‌داد
+        // (سایدبار ~۶۷ لینک = ~۶۷ کوئری یکسان). کلید شامل REQUEST_TIME_FLOAT است
+        // تا در پروسهٔ طولانی‌عمر بین دو درخواست کهنه نشود (درخواست جدید = fingerprint جدید).
+        static $superMemo = [];
+        $superMemoKey = ($_SERVER['REQUEST_TIME_FLOAT'] ?? '') . '|' . $userId;
+        if (!array_key_exists($superMemoKey, $superMemo)) {
+            $superMemo[$superMemoKey] = $this->permissionModel->isSuperAdmin($userId);
+        }
+        if ($superMemo[$superMemoKey]) {
             return true;
         }
         
@@ -96,16 +114,19 @@ class PermissionMiddleware extends BaseMiddleware
         
         if ($this->redis->isAvailable()) {
             try {
-                $cached = $this->redis->get($cacheKey);
-                if ($cached && strpos($cached, '|') !== false) {
+                $cached = str_value($this->redis->get($cacheKey));
+                if ($cached !== '' && strpos($cached, '|') !== false) {
                     [$mac, $data] = explode('|', $cached, 2);
                     if (hash_equals($mac, hash_hmac('sha256', $data, $appKey))) {
-                        $cachedPermissions = json_decode($data, true);
+                        $cachedPermissions = (array)(json_decode($data, true) ?? []);
                     } else {
                         $this->logger->critical('permission.cache_tampered', ['user_id' => $userId]);
                     }
                 }
-            } catch (\Throwable) {}
+            } catch (\Throwable $e) {
+            // intentional: optional permission check — fail-closed on error
+            @error_log('[PermissionMiddleware] check failed: ' . $e->getMessage());
+        }
         }
         
         // HIGH-05 Fix: Force DB check for critical permissions to ensure immediate revocation
@@ -116,7 +137,7 @@ class PermissionMiddleware extends BaseMiddleware
             
             if ($this->redis->isAvailable()) {
                 try {
-                    $data = json_encode($cachedPermissions);
+                    $data = (string)json_encode($cachedPermissions);
                     $mac = hash_hmac('sha256', $data, $appKey);
                     
                     // MEDIUM-M-15 Fix: Use reduced TTL for non-critical permissions (60s instead of 300s)
@@ -127,7 +148,10 @@ class PermissionMiddleware extends BaseMiddleware
                     if ($ttl > 0) {
                         $this->redis->set($cacheKey, $mac . '|' . $data, $ttl);
                     }
-                } catch (\Throwable) {}
+                } catch (\Throwable $e) {
+            // intentional: optional permission check — fail-closed on error
+            @error_log('[PermissionMiddleware] check failed: ' . $e->getMessage());
+        }
             }
         }
         
@@ -136,10 +160,23 @@ class PermissionMiddleware extends BaseMiddleware
 
     /**
      * بررسی آیا این دسترسی از نوع حساس/بحرانی است
+     *
+     * 🛡️ FIX-S9-24 (گزارش بخش ۹): عملیاتِ مالیِ ماژول‌های سرمایه‌گذاری و ویترین
+     * (investment.* و vitrine.finance) و زیرساخت (sentry./backups./database.)
+     * و kyc.pii هم بحرانی‌اند — قبلاً فقط پیشوندهای admin./finance./security./
+     * user.delete/system. بحرانی بودند و مثلاً vitrine.finance (که با finance.
+     * شروع نمی‌شود) تا ۶۰ ثانیه از کش Redis سرو می‌شد؛ یعنی لغوِ دسترسیِ
+     * اعمالِ مالی دیرتر مؤثر می‌شد.
+     * (تقسیمِ مجوزِ ریزدانهٔ جداگانه برای investment.withdrawal.approve و
+     * مشابه آن تصمیمِ محصولی است — مستند در MANIFEST راند ۲۴.)
      */
     private function isCriticalPermission(string $permission): bool
     {
-        $criticalPrefixes = ['admin.', 'finance.', 'security.', 'user.delete', 'system.'];
+        $criticalPrefixes = [
+            'admin.', 'finance.', 'security.', 'user.delete', 'system.',
+            'investment.', 'vitrine.finance', 'kyc.pii',
+            'sentry.', 'backups.', 'database.',
+        ];
         foreach ($criticalPrefixes as $prefix) {
             if (str_starts_with($permission, $prefix)) {
                 return true;
@@ -160,12 +197,9 @@ class PermissionMiddleware extends BaseMiddleware
     {
         // HIGH-05 Fix: Remove static instance caching to prevent privilege escalation in persistent environments
         // This ensures the permission check is fresh and request-scoped by instantiating a new instance.
-        return (new self(
-            app(\Core\Session::class),
-            app(\App\Models\Permission::class),
-            app(\Core\Redis::class),
-            app(\App\Contracts\LoggerInterface::class)
-        ))->hasPermission($permission);
+        // 🧹 DI-CLEANUP (2026-08-24): فاسِدِ استاتیک از طریق خودِ کانتینر حل میشود
+        // (الگوی رسمی RateLimitPolicy::enforce) بهجای new + چهار `app()` پنهان.
+        return app(self::class)->hasPermission($permission);
     }
     
     /**
@@ -190,7 +224,10 @@ class PermissionMiddleware extends BaseMiddleware
             try {
                 // MEDIUM-M-09 Fix: Consistent key usage for cache invalidation
                 $this->redis->delete("user_permissions:{$userId}");
-            } catch (\Throwable) {}
+            } catch (\Throwable $e) {
+            // intentional: optional permission check — fail-closed on error
+            @error_log('[PermissionMiddleware] check failed: ' . $e->getMessage());
+        }
         }
     }
 
@@ -199,12 +236,7 @@ class PermissionMiddleware extends BaseMiddleware
      */
     public static function clearCache(int $userId): void
     {
-        $instance = new self(
-            app(\Core\Session::class),
-            app(\App\Models\Permission::class),
-            app(\Core\Redis::class),
-            app(\App\Contracts\LoggerInterface::class)
-        );
-        $instance->clearUserCache($userId);
+        // 🧹 DI-CLEANUP (2026-08-24): همان الگوی فاسِد رسمی — ساخت از کانتینر.
+        app(self::class)->clearUserCache($userId);
     }
 }

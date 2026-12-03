@@ -37,7 +37,7 @@ class RequireFeature
      * @param string $feature نام فیچر (مثلا: crypto_wallet)
      * @param string|null $mode حالت: 'redirect' یا 'json' یا '404'
      */
-    public function handle(Request $request, callable $next, string $feature, ?string $mode = null)
+    public function handle(Request $request, callable $next, string $feature, ?string $mode = null): mixed
     {
         $userId = user_id();
         
@@ -53,7 +53,7 @@ class RequireFeature
     /**
      * مدیریت فیچر غیرفعال
      */
-    private function handleDisabledFeature(Request $request, string $feature, ?int $userId, ?string $mode)
+    private function handleDisabledFeature(Request $request, string $feature, ?int $userId, ?string $mode): mixed
     {
         // تشخیص نوع درخواست
         $isAjax = $request->isAjax();
@@ -72,12 +72,14 @@ class RequireFeature
         // حالت‌های مختلف پاسخ
         switch ($mode) {
             case 'json':
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'error' => 'feature_disabled',
                     'message' => 'این ویژگی در حال حاضر غیرفعال است.',
-                ], 403);
-                
+                ], 503);
+                // L-09 Fix: باید صریحاً return شود تا به case '404' fall-through نشود.
+                return $this->response;
+
             case '404':
                 // در محیط‌های API ممکن است بخواهیم خطای 404 برگردانیم تا وجود مسیر لو نرود
                 abort(404);
@@ -85,10 +87,21 @@ class RequireFeature
                 
             case 'redirect':
             default:
-                // 🚀 M-02 Fix: استفاده از تنظیمات به جای هارد-کد
-                $fallbackUrl = (string)config('feature_flags.fallback_url', '/dashboard');
-                flash_error('این ویژگی در حال حاضر در دسترس نیست.');
-                return redirect($fallbackUrl);
+                // رندر صفحه استایل‌دار «ویژگی غیرفعال» هماهنگ با سایر صفحات خطا
+                $this->response->setStatusCode(503);
+                $this->response->setHeader('Content-Type', 'text/html; charset=utf-8');
+
+                ob_start();
+                $viewFile = __DIR__ . '/../../views/errors/feature-disabled.php';
+                if (is_file($viewFile)) {
+                    require $viewFile;
+                } else {
+                    // Fallback در صورت نبود قالب
+                    $this->response->setContent('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>Service Unavailable</title><body><h1>503</h1><p>این ویژگی در حال حاضر در دسترس نیست.</p></body></html>');
+                    return $this->response;
+                }
+                $this->response->setContent(ob_get_clean());
+                return $this->response;
         }
     }
 }

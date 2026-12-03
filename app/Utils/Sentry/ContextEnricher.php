@@ -17,6 +17,7 @@ class ContextEnricher
     /**
      * 🎯 Enrich - غنی‌سازی کامل
      */
+    /** @return array<string, mixed> */
     public function enrich(): array
     {
         return [
@@ -31,25 +32,35 @@ class ContextEnricher
     /**
      * 📱 Get Device Context
      */
+    /** @return array<string, mixed> */
     private function getDeviceContext(): array
     {
-        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
-        
+        $userAgent = get_user_agent();
+
+        // 🛡️ FIX-S31-45: نام کلید صادقانه شد — هدر sec-ch-viewport-width فقط «عرض
+        // viewport» است نه رزولوشن صفحه (screen resolution واقعی با هدر client hint
+        // دیگری می‌آید). کلید قدیمی screen_resolution برای سازگاری مصرف‌کننده‌های
+        // فعلی حفظ شد و همان مقدار viewport را حمل می‌کند.
+        $viewportWidth = app()->request->header('sec-ch-viewport-width');
+
         return [
             'name' => $this->detectDevice($userAgent),
             'family' => $this->detectDeviceFamily($userAgent),
             'model' => $this->detectDeviceModel($userAgent),
             'brand' => $this->detectBrand($userAgent),
-            'screen_resolution' => $_SERVER['HTTP_SEC_CH_VIEWPORT_WIDTH'] ?? null,
+            'viewport_width' => $viewportWidth,
+            // کلید قدیمی (compat) — مقدار = عرض viewport، نه رزولوشن صفحه
+            'screen_resolution' => $viewportWidth,
         ];
     }
 
     /**
      * 🌐 Get Browser Context
      */
+    /** @return array<string, mixed> */
     private function getBrowserContext(): array
     {
-        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
+        $userAgent = get_user_agent();
         
         return [
             'name' => $this->detectBrowser($userAgent),
@@ -60,9 +71,10 @@ class ContextEnricher
     /**
      * 💻 Get OS Context
      */
+    /** @return array<string, mixed> */
     private function getOSContext(): array
     {
-        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
+        $userAgent = get_user_agent();
         
         return [
             'name' => $this->detectOS($userAgent),
@@ -74,6 +86,7 @@ class ContextEnricher
     /**
      * ⚙️ Get Runtime Context
      */
+    /** @return array<string, mixed> */
     private function getRuntimeContext(): array
     {
         return [
@@ -86,6 +99,7 @@ class ContextEnricher
     /**
      * 📦 Get App Context
      */
+    /** @return array<string, mixed> */
     private function getAppContext(): array
     {
         return [
@@ -101,11 +115,17 @@ class ContextEnricher
      */
     private function detectDevice(string $ua): string
     {
-        if (preg_match('/Mobile|Android|iPhone|iPad|iPod/i', $ua)) {
-            return 'Mobile';
-        }
-        if (preg_match('/Tablet|iPad/i', $ua)) {
+        // 🛡️ FIX-S31-45: شاخهٔ Tablet قبلاً غیرقابل‌دسترس بود — چون شاخهٔ Mobile
+        // (الگوی iPad/Android را شامل می‌شد) زودتر چک می‌شد. اکنون tablet اول چک
+        // می‌شود: iPad/Tablet صریح، یا Android بدون توکن Mobile (الگوی رایج تبلت‌های Android).
+        if (preg_match('/iPad|Tablet/i', $ua)) {
             return 'Tablet';
+        }
+        if (preg_match('/Android/i', $ua) && !preg_match('/Mobile/i', $ua)) {
+            return 'Tablet';
+        }
+        if (preg_match('/Mobile|Android|iPhone|iPod/i', $ua)) {
+            return 'Mobile';
         }
         return 'Desktop';
     }
@@ -156,7 +176,7 @@ class ContextEnricher
             '/Sony/i' => 'Sony',
         ];
         
-        foreach ($brands as $pattern => $brand) {
+        foreach ((array)$brands as $pattern => $brand) {
             if (preg_match($pattern, $ua)) {
                 return $brand;
             }
@@ -170,11 +190,17 @@ class ContextEnricher
      */
     private function detectBrowser(string $ua): string
     {
-        if (preg_match('/Edge/i', $ua)) return 'Edge';
-        if (preg_match('/Chrome/i', $ua)) return 'Chrome';
-        if (preg_match('/Safari/i', $ua)) return 'Safari';
+        // 🛡️ FIX-S31-45: ترتیب بازشناسی اصلاح شد — UAهای Edge/Opera/Samsung همگی
+        // شامل توکن «Chrome/» هستند؛ چک‌های قبلی (Chrome قبل از Opera) آن‌ها را
+        // Chrome تشخیص می‌داد. همچنین Edge جدید توکن «Edg/» می‌فرستد (نه «Edge»)
+        // و Edge iOS/Android به‌ترتیب «EdgiOS/» و «EdgA/» — همه پوشش داده شدند.
+        // مرورگرهای متمایز همیشه قبل از Chrome/Safari چک می‌شوند.
+        if (preg_match('/Edg(e|a|ios)?\//i', $ua)) return 'Edge';
+        if (preg_match('/Opera|OPR\//i', $ua)) return 'Opera';
+        if (preg_match('/SamsungBrowser\//i', $ua)) return 'Samsung Internet';
         if (preg_match('/Firefox/i', $ua)) return 'Firefox';
-        if (preg_match('/Opera|OPR/i', $ua)) return 'Opera';
+        if (preg_match('/Chrome|CriOS\//i', $ua)) return 'Chrome';
+        if (preg_match('/Safari/i', $ua)) return 'Safari';
         if (preg_match('/MSIE|Trident/i', $ua)) return 'Internet Explorer';
         
         return 'Unknown';
@@ -185,15 +211,19 @@ class ContextEnricher
      */
     private function detectBrowserVersion(string $ua): ?string
     {
+        // 🛡️ FIX-S31-45: هم‌تراز با detectBrowser — الگوهای Edg/OPR/SamsungBrowser/CriOS
+        // اضافه و مرتب شدند (قبلاً نسخهٔ Edge جدید «Edg/» و Samsung تشخیص داده نمی‌شد و
+        // UAهای Opera/Edge نسخهٔ Chrome شمرده می‌شد).
         $patterns = [
-            '/Edge\/(\d+\.\d+)/' => 'Edge',
-            '/Chrome\/(\d+\.\d+)/' => 'Chrome',
-            '/Version\/(\d+\.\d+).*Safari/' => 'Safari',
-            '/Firefox\/(\d+\.\d+)/' => 'Firefox',
+            '/Edg(?:e|a|ios)?\/(\d+\.\d+)/i' => 'Edge',
             '/OPR\/(\d+\.\d+)/' => 'Opera',
+            '/SamsungBrowser\/(\d+\.\d+)/' => 'Samsung Internet',
+            '/Firefox\/(\d+\.\d+)/' => 'Firefox',
+            '/(?:Chrome|CriOS)\/(\d+\.\d+)/' => 'Chrome',
+            '/Version\/(\d+\.\d+).*Safari/' => 'Safari',
         ];
         
-        foreach ($patterns as $pattern => $browser) {
+        foreach ((array)$patterns as $pattern => $browser) {
             if (preg_match($pattern, $ua, $matches)) {
                 return $matches[1];
             }
@@ -207,11 +237,14 @@ class ContextEnricher
      */
     private function detectOS(string $ua): string
     {
+        // 🛡️ FIX-S31-45: ترتیب چک‌ها اصلاح شد — UAهای Android شامل «Linux» هستند و
+        // UAهای iPad/iPhone شامل «Mac OS X»؛ چک قبلی آن‌ها را Linux/macOS
+        // تشخیص می‌داد. اکنون Android و iOS (iPhone/iPad/iPod) قبل از Linux/macOS چک می‌شوند.
+        if (preg_match('/Android/i', $ua)) return 'Android';
+        if (preg_match('/iOS|iPhone|iPad|iPod/i', $ua)) return 'iOS';
         if (preg_match('/Windows/i', $ua)) return 'Windows';
         if (preg_match('/Mac OS X|MacOS/i', $ua)) return 'macOS';
         if (preg_match('/Linux/i', $ua)) return 'Linux';
-        if (preg_match('/Android/i', $ua)) return 'Android';
-        if (preg_match('/iOS|iPhone|iPad/i', $ua)) return 'iOS';
         
         return 'Unknown';
     }
@@ -253,11 +286,12 @@ class ContextEnricher
     /**
      * 🌍 Get Geolocation (if available)
      */
+    /** @return array<string, mixed>|null */
     public function getGeolocation(): ?array
     {
         // اگر CloudFlare یا load balancer داری
-        $country = $_SERVER['HTTP_CF_IPCOUNTRY'] ?? null;
-        $city = $_SERVER['HTTP_CF_IPCITY'] ?? null;
+        $country = app()->request->header('cf-ipcountry');
+        $city = app()->request->header('cf-ipcity');
         
         if ($country || $city) {
             return array_filter([

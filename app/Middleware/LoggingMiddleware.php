@@ -25,8 +25,7 @@ class LoggingMiddleware extends BaseMiddleware
     /**
      * تزریق خودکار وابستگی‌ها (تزریق صف به جای دیتابیس مستقیم)
      */
-    public function __construct(LoggerInterface $logger, Queue $queue, Session $session)
-    {
+    public function __construct(LoggerInterface $logger, Queue $queue, Session $session) {
         $this->logger = $logger;
         $this->queue = $queue;
         $this->session = $session;
@@ -35,7 +34,7 @@ class LoggingMiddleware extends BaseMiddleware
     /**
      * اجرای Middleware
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next): mixed
     {
         self::$startTime = microtime(true);
         self::$startMemory = memory_get_usage();
@@ -69,7 +68,7 @@ class LoggingMiddleware extends BaseMiddleware
             $executionTime = (microtime(true) - self::$startTime) * 1000; // ms
             $memoryUsage = memory_get_usage() - self::$startMemory;
             
-            $slowThreshold = (float)config('logging.performance.performance_threshold_ms', 500); // 500ms
+            $slowThreshold = float_value(config('logging.performance.performance_threshold_ms', 500)); // 500ms
             $isSlow = $executionTime > $slowThreshold;
 
             $userId = $this->session->get('user_id');
@@ -82,7 +81,8 @@ class LoggingMiddleware extends BaseMiddleware
                 'memory_usage'   => $memoryUsage,
                 'status_code'    => $statusCode,
                 'user_id'        => $userId,
-                'ip_address'     => $_SERVER['REMOTE_ADDR'] ?? null,
+                // FIX-M2M20: IP ماسک‌شده برای telemetry (کمینه‌سازی PII با retention)
+                'ip_address'     => \mask_ip(get_client_ip()),
                 'is_slow'        => $isSlow ? 1 : 0
             ]);
 

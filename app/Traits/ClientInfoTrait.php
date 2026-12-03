@@ -49,9 +49,20 @@ trait ClientInfoTrait
 
         try {
             $session = \Core\Session::getInstance();
-            return $session->get('user_id');
+            $userId = $session->get('user_id');
         } catch (\Throwable $e) {
             return null;
         }
+
+        // Session storage is untyped: narrow to int|null instead of leaking mixed.
+        if (is_int($userId)) {
+            return $userId;
+        }
+
+        if (is_string($userId) && preg_match('/^\\d+$/', $userId) === 1) {
+            return (int) $userId;
+        }
+
+        return null;
     }
 }

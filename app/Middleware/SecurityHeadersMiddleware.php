@@ -6,7 +6,6 @@ namespace App\Middleware;
 
 use Core\Request;
 use Core\Response;
-use Core\Session;
 use Closure;
 use App\Constants\SessionKeys;
 
@@ -20,18 +19,11 @@ use App\Constants\SessionKeys;
  */
 class SecurityHeadersMiddleware
 {
-    private Session $session;
-
-    public function __construct(Session $session)
-    {
-        $this->session = $session;
-    }
-
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next): mixed
     {
         // LOW-02 Fix: Generate nonce at the START of the request pipeline
         // This ensures the nonce is available for all code that runs during $next($request)
-        $nonce = $this->generateNonce();
+        $nonce = $request->nonce();
         
         // Store in request attribute for view access (backward compatibility)
         $request->setAttribute(SessionKeys::CSP_NONCE, $nonce);
@@ -46,21 +38,36 @@ class SecurityHeadersMiddleware
             $response->setContent($content);
         }
 
-        // Apply security headers
-        $env = config('app.env', 'production');
+        // Apply security headers. Configuration is an administrative input boundary:
+        // an invalid type must not turn a request into a TypeError/500 response.
+        $env = $this->stringConfig('app.env', 'production');
 
         // Content Security Policy with nonce
-        $csp = $this->buildCSP($env, $nonce);
+        // FIX-CSP-UPGRADE: upgrade-insecure-requests فقط در HTTPS اعمال شود؛ در HTTP لوکال
+        // این دایرکتیو همه fetch/XHR را به https ارتقا می‌دهد و روی سرور http خطای
+        // «Unsupported SSL request» می‌دهند (تمام اکشن‌های AJAX ادمین می‌میرند).
+        $csp = $this->buildCSP($env, $nonce, $request->isSecure());
         $response->header('Content-Security-Policy', $csp);
         
         
-        // جلوگیری از حملات رایج
+        // جلوگیری از حملات رایج. Request::header() عمداً mixed برمی‌گرداند؛
+        // فقط مقدار رشته‌ایِ بدون CR/LF را در پاسخ بازتاب می‌دهیم.
+        $requestId = $this->safeHeaderValue($request->header('x-request-id'));
+        $correlationId = $this->safeHeaderValue($request->header('x-correlation-id'));
+        $response->header(
+            'X-Correlation-ID',
+            $correlationId !== '' ? $correlationId : ($requestId !== '' ? $requestId : bin2hex(random_bytes(8)))
+        );
+        $response->header('X-Request-ID', $requestId);
         $response->header('X-Frame-Options', 'SAMEORIGIN');
         $response->header('X-Content-Type-Options', 'nosniff');
         // MED-05 Fix: X-XSS-Protection is deprecated and can be used as an attack vector in old browsers.
         // Modern CSP is sufficient.
         $response->header('X-XSS-Protection', '0');
-        $response->header('Referrer-Policy', 'strict-origin-when-cross-origin');
+        $referrerPolicy = str_starts_with($request->uri(), '/reset-password')
+            ? 'no-referrer'
+            : 'strict-origin-when-cross-origin';
+        $response->header('Referrer-Policy', $referrerPolicy);
         
         // سیاست‌های دسترسی به سخت‌افزار
         $permissionsPolicy = 'camera=(), microphone=(), geolocation=(self), payment=(self)';
@@ -82,13 +89,19 @@ class SecurityHeadersMiddleware
         $response->header('Server', '');
         
         // LOW-L-02 Fix: Modern CSP reporting
-        $reportUrl = (string)config('app.url', '') . '/api/security/csp-report';
+        $appUrl = rtrim($this->stringConfig('app.url'), '/');
+        $reportUrl = $appUrl . '/api/v1/security/csp-report';
         $response->header('Reporting-Endpoints', 'csp-endpoint="' . $reportUrl . '"');
-        $response->header('Report-To', json_encode([
+        $reportTo = json_encode([
             'group' => 'csp-group',
             'max_age' => 10886400,
-            'endpoints' => [['url' => $reportUrl]]
-        ]));
+            'endpoints' => [['url' => $reportUrl]],
+        ], JSON_UNESCAPED_SLASHES);
+        // json_encode() can return false for malformed configuration bytes. Do
+        // not pass false to Response::header(), and keep the request available.
+        if (is_string($reportTo)) {
+            $response->header('Report-To', $reportTo);
+        }
         
         // LOW-02 Fix: Add Cache-Control for sensitive pages
         if ($this->isSensitivePage($request->uri())) {
@@ -100,43 +113,133 @@ class SecurityHeadersMiddleware
         return $response;
     }
     
-    private function buildCSP(string $env, string $nonce): string
+    private function buildCSP(string $env, string $nonce, bool $secure = true): string
     {
-        // Synchronized whitelisted sources from previous hardcoded index configuration.
-        $scripts = "'self' 'nonce-{$nonce}' https://cdn.jsdelivr.net https://code.jquery.com https://www.google.com https://www.gstatic.com";
-        $styles = "'self' 'nonce-{$nonce}' https://fonts.googleapis.com https://cdn.jsdelivr.net";
-        
-        return implode('; ', [
+        // Permanent Architecture: CDN/static asset sources are config/env driven.
+        $cdn = implode(' ', $this->cdnWhitelist());
+        $scripts = trim("'self' 'nonce-{$nonce}' https://www.google.com https://www.gstatic.com {$cdn}");
+        // FIX-M2M19 (گزارش ماژول ۲، M19): قرارداد سخت‌گیرانهٔ style-src — پیش‌فرض
+        // سازگار (unsafe-inline برای style attributeهای ۹۸ ویو)، با گیت استقرار
+        // CSP_STRICT_STYLES=true که unsafe-inline را حذف و به nonce محدود می‌کند
+        // (مسیر استاندارد انتقال تدریجی inline styleها به فایل CSS/nonce).
+        $styleStrict = filter_var(
+            config('security.csp_strict_styles', filter_var(env('CSP_STRICT_STYLES', false), FILTER_VALIDATE_BOOLEAN)),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        // FIX-R42: در CSP سطح ۳ حضور nonce در یک directive باعث می‌شود مرورگرهای
+        // مدرن 'unsafe-inline' را نادیده بگیرند؛ در نتیجه حالت «سازگار» عملاً
+        // nonce-محور می‌شد و style attributeهای ۹۸ ویو + استایل‌های داینامیک JS
+        // بلاک می‌شدند (خطای کنسول "Applying inline style violates..." در تمام
+        // صفحات و شکست چک «بدون خطای JS در کنسول» در تست‌های مرورگری).
+        // nonce فقط در حالت strict (CSP_STRICT_STYLES=true) می‌ماند که هدف همان
+        // مهاجرت به nonce است؛ حالت پیش‌فرضِ سازگار فقط 'unsafe-inline' دارد.
+        $styles = $styleStrict
+            ? trim("'self' 'nonce-{$nonce}' https://fonts.googleapis.com {$cdn}")
+            : trim("'self' 'unsafe-inline' https://fonts.googleapis.com {$cdn}");
+        $fonts = trim("'self' https://fonts.gstatic.com {$cdn}");
+        $images = trim("'self' data: https://*.google.com https://*.gstatic.com https://img.youtube.com https://i.ytimg.com https://*.ytimg.com {$cdn}");
+        $connect = trim("'self' https://www.google.com https://www.youtube.com https://youtube.com {$cdn}");
+        // youtube-nocookie.com: حالت privacy-enhanced برای embedها (بدون کوکی tracking)
+        $frames = trim("'self' https://www.google.com https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com {$cdn}");
+        return implode('; ', array_filter([
             "default-src 'self'",
             "script-src {$scripts}",
             "style-src {$styles}",
-            "font-src 'self' https://fonts.gstatic.com",
-            "img-src 'self' data: https://*.google.com https://*.gstatic.com https://cdn.jsdelivr.net",
-            "frame-src https://www.google.com",
-            "connect-src 'self' https://www.google.com",
+            "font-src {$fonts}",
+            "img-src {$images}",
+            "frame-src {$frames}",
+            "connect-src {$connect}",
             "frame-ancestors 'self'",
             "base-uri 'self'",
             "form-action 'self'",
-            "upgrade-insecure-requests",
-            "report-uri /api/security/csp-report",
+            $secure ? "upgrade-insecure-requests" : '',
+            "report-uri /api/v1/security/csp-report",
             "report-to csp-group"
-        ]);
+        ]));
     }
-    
-    private function generateNonce(): string
+
+    /** @return list<string> */
+    private function cdnWhitelist(): array
     {
-        // HIGH-03 Fix: Nonce must be per-request. Using cryptographically secure random bytes.
-        // This is generated fresh for each request and stored in request attribute
-        // for access in views and set as response header for verification.
-        $nonce = base64_encode(random_bytes(16));
-        
-        // Also store in session for verification (optional, for debugging)
-        // Don't store in session for production as it could be leaked via session fixation
-        // $this->session->set('_csp_nonce', $nonce);
-        
-        return $nonce;
+        $envCdn = $_ENV['CSP_CDN_WHITELIST'] ?? getenv('CSP_CDN_WHITELIST') ?: null;
+        $configCdn = function_exists('config') ? config('security.csp_cdn_whitelist', []) : [];
+
+        if (is_string($envCdn) && trim($envCdn) !== '') {
+            $sources = $this->normaliseCspSources(explode(',', $envCdn));
+        } else {
+            $sources = $this->normaliseCspSources(is_array($configCdn) ? $configCdn : []);
+        }
+
+        $assetUrl = $this->stringConfig('app.asset_url');
+        if ($assetUrl !== '') {
+            $origin = $this->originFromUrl($assetUrl);
+            if ($origin !== null) {
+                $sources[] = $origin;
+            }
+        }
+        if (empty($sources)) {
+            $sources = ['https://cdn.jsdelivr.net', 'https://code.jquery.com'];
+        }
+
+        return array_values(array_unique($sources));
     }
-    
+
+    /**
+     * CSP directives are security-sensitive. Invalid configuration entries are
+     * discarded rather than cast (for example, integer 123 must not become an
+     * invalid CSP source token). This also makes the callback contract explicit
+     * for PHPStan: every input item is mixed, every output item is a string.
+     *
+     * @param array<int, mixed> $candidates
+     * @return list<string>
+     */
+    private function normaliseCspSources(array $candidates): array
+    {
+        $sources = [];
+        foreach ($candidates as $candidate) {
+            if (!is_string($candidate)) {
+                continue;
+            }
+
+            $source = trim($candidate);
+            if ($source !== '') {
+                $sources[] = $source;
+            }
+        }
+
+        return $sources;
+    }
+
+    private function originFromUrl(string $url): ?string
+    {
+        $scheme = parse_url($url, PHP_URL_SCHEME);
+        $host = parse_url($url, PHP_URL_HOST);
+        $port = parse_url($url, PHP_URL_PORT);
+        if (!in_array($scheme, ['http', 'https'], true) || empty($host)) {
+            return null;
+        }
+        return $scheme . '://' . $host . ($port !== null ? ':' . $port : '');
+    }
+
+    private function stringConfig(string $key, string $default = ''): string
+    {
+        if (!function_exists('config')) {
+            return $default;
+        }
+
+        $value = config($key, $default);
+        return is_string($value) ? $value : $default;
+    }
+
+    private function safeHeaderValue(mixed $value): string
+    {
+        if (!is_string($value) || str_contains($value, "\r") || str_contains($value, "\n")) {
+            return '';
+        }
+
+        return trim($value);
+    }
+
     /**
      * Check if the current page is sensitive and should have cache disabled
      */

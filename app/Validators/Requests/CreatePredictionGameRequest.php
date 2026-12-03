@@ -11,15 +11,18 @@ class CreatePredictionGameRequest extends BaseFormRequest
     public function rules(): array
     {
         return [
-            'title' => 'required|string',
-            'team_home' => 'required|string',
-            'team_away' => 'required|string',
+            // FIX-R36-W3 (F-A19c-03): حد طول‌ها با ستون‌های زندهٔ prediction_games
+            // هم‌تراز شد (title 255 / team 100 / sport_type 50) — قبلاً بی‌سقف بود
+            // و رشتهٔ طولانی 500 می‌شد.
+            'title' => 'required|string|max:255',
+            'team_home' => 'required|string|max:100',
+            'team_away' => 'required|string|max:100',
             'match_date' => 'required|date',
             'bet_deadline' => 'required|date',
             'min_bet_usdt' => 'required|numeric|min:0.01',
             'max_bet_usdt' => 'required|numeric',
             'commission_percent' => 'required|numeric|min:0|max:30',
-            'sport_type' => 'required|string',
+            'sport_type' => 'required|string|max:50',
         ];
     }
 
@@ -30,10 +33,10 @@ class CreatePredictionGameRequest extends BaseFormRequest
             'team_home.required' => 'نام تیم خانه الزامی است.',
             'team_away.required' => 'نام تیم مهمان الزامی است.',
             'match_date.required' => 'تاریخ بازی الزامی است.',
-            'bet_deadline.required' => 'ددلاین شرط‌بندی الزامی است.',
-            'min_bet_usdt.required' => 'حداقل مبلغ شرط الزامی است.',
-            'min_bet_usdt.min' => 'حداقل مبلغ شرط باید بیشتر از صفر باشد.',
-            'max_bet_usdt.required' => 'حداکثر مبلغ شرط الزامی است.',
+            'bet_deadline.required' => 'مهلت ثبت پیش‌بینی الزامی است.',
+            'min_bet_usdt.required' => 'حداقل مبلغ پیش‌بینی الزامی است.',
+            'min_bet_usdt.min' => 'حداقل مبلغ پیش‌بینی باید بیشتر از صفر باشد.',
+            'max_bet_usdt.required' => 'حداکثر مبلغ پیش‌بینی الزامی است.',
             'commission_percent.required' => 'درصد کمیسیون الزامی است.',
             'commission_percent.min' => 'درصد کمیسیون باید بین ۰ و ۳۰ باشد.',
             'commission_percent.max' => 'درصد کمیسیون باید بین ۰ و ۳۰ باشد.',
@@ -48,24 +51,27 @@ class CreatePredictionGameRequest extends BaseFormRequest
         }
 
         // Custom time validations
-        $matchTime = strtotime((string)($this->data['match_date'] ?? ''));
-        $deadlineTime = strtotime((string)($this->data['bet_deadline'] ?? ''));
+        $matchTime = strtotime(str_value($this->data['match_date'] ?? ''));
+        $deadlineTime = strtotime(str_value($this->data['bet_deadline'] ?? ''));
 
         if ($deadlineTime >= $matchTime) {
-            $this->errors['bet_deadline'] = ['ددلاین شرط‌بندی باید قبل از زمان بازی باشد.'];
+            $this->errors['bet_deadline'] = ['مهلت ثبت پیش‌بینی باید قبل از زمان بازی باشد.'];
             return false;
         }
 
         if ($deadlineTime <= time()) {
-            $this->errors['bet_deadline'] = ['ددلاین شرط‌بندی باید در آینده باشد.'];
+            $this->errors['bet_deadline'] = ['مهلت ثبت پیش‌بینی باید در آینده باشد.'];
             return false;
         }
 
-        $minBet = (float)($this->data['min_bet_usdt'] ?? 0);
-        $maxBet = (float)($this->data['max_bet_usdt'] ?? 0);
+        // FIX-R36-W3 (F-A19c-11.4): مقایسهٔ پولی با bccomp (قرارداد
+        // CreateWithdrawalRequest/ValidateCouponRequest) تا حکم والیدیتور و سرویس
+        // روی مقادیر مرزی (مثلاً 0.005) واگرا نرود — float_value گرد می‌کرد.
+        $minBet = str_value($this->data['min_bet_usdt'] ?? '0');
+        $maxBet = str_value($this->data['max_bet_usdt'] ?? '0');
 
-        if ($maxBet < $minBet) {
-            $this->errors['max_bet_usdt'] = ['حداکثر مبلغ شرط باید بیشتر از حداقل باشد.'];
+        if (bccomp($maxBet, $minBet, 8) < 0) {
+            $this->errors['max_bet_usdt'] = ['حداکثر مبلغ پیش‌بینی باید بیشتر از حداقل باشد.'];
             return false;
         }
 

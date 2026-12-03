@@ -13,29 +13,34 @@ use Closure;
  */
 class HttpsMiddleware
 {
-    public function handle(Request $request, Closure $next): Response
+    public function __construct(private \Core\UrlGenerator $urlGenerator)
+    {
+    }
+
+    public function handle(Request $request, Closure $next): mixed
     {
         $env = config('app.env', 'production');
 
         if ($env === 'production' && !$request->isSecure()) {
-            // Obtain authoritative host ONLY from application configuration to prevent Host Header Injection.
-            $appUrl = rtrim((string)config('app.url', ''), '/');
-            
-            if (empty($appUrl)) {
-                // Critical Fallback: If APP_URL is missing in prod, use raw server defined host name, NEVER user header.
-                $host = $_SERVER['SERVER_NAME'] ?? 'localhost';
-                $appUrl = 'https://' . $host;
-            }
-
+            // Canonical host comes only from immutable UrlGenerator configuration.
             $uri = $request->uri();
             // MEDIUM-M-10 Fix: Robust URI sanitization using parse_url to prevent header injection or redirection bypasses
             $cleanPath = parse_url($uri, PHP_URL_PATH) ?: '/';
             $query = parse_url($uri, PHP_URL_QUERY);
-            
-            $redirectUrl = $appUrl . '/' . ltrim($cleanPath, '/') . ($query ? '?' . $query : '');
 
+            $redirectUrl = $this->urlGenerator->to(
+                '/' . ltrim((string)$cleanPath, '/') . ($query ? '?' . $query : '')
+            );
+            $redirectUrl = preg_replace('#^http://#i', 'https://', $redirectUrl) ?? $redirectUrl;
+
+            // FIX-M1M16 + FIX-M2M17 (گزارش‌های ماژول ۱ و ۲): دیگر exit()/header() خام نیست —
+            // پاسخ استاندارد 301 Return می‌شود تا pipeline استثنا/هدرها/تست‌ها دور زده نشوند
+            // و lifecycle فریم‌ورک (GlobalException/emit یکپارچه) سالم بماند.
             $response = new Response();
-            return $response->redirect($redirectUrl, 301);
+            $response->status(301);
+            $response->setHeader('Location', $redirectUrl);
+            $response->setContent('');
+            return $response;
         }
 
         return $this->toResponse($next($request));
@@ -55,7 +60,7 @@ class HttpsMiddleware
         }
 
         $response = new Response();
-        $response->setContent((string)$result);
+        $response->setContent(str_value($result));
         return $response;
     }
 }

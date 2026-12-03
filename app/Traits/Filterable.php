@@ -23,6 +23,7 @@ trait Filterable
      *    'category' => 'IN'
      * ]
      */
+    /** @param array<string, mixed> $filters */
     public function applyFilters(QueryBuilder $query, array $filters): QueryBuilder
     {
         // 1. Use static trait-ready mapping or fallback gracefully.
@@ -31,7 +32,7 @@ trait Filterable
             return $query;
         }
 
-        foreach ($filters as $key => $value) {
+        foreach ((array)$filters as $key => $value) {
             // Ensure value is not blank/null to prevent empty where clauses
             if ($value === null || $value === '') {
                 continue;
@@ -52,7 +53,7 @@ trait Filterable
             } else {
                 // Direct key mapping (e.g., 'status' => '=')
                 $targetColumn = $key;
-                $operator = strtoupper($rule);
+                $operator = strtoupper((string)$rule);
             }
 
             // Security context: ensure values are clean. Standard casting by DB driver.
@@ -79,13 +80,22 @@ trait Filterable
 
             case 'LIKE':
                 // Optional explicit prefixing helper could go here
-                $escaped = addcslashes((string)$value, '%_');
+                // FIX-S5-2: backslash in escape set (S5-1 family) — "\%"/"\_" input
+                // must not re-arm a live LIKE wildcard after escaping.
+                // FIX-M1M28 (گزارش ماژول ۱، M28): ورودی LIKE باید scalar معتبر و
+                // غیرخالی باشد — array/object (که قبلاً به '' cast و LIKE '%%'
+                // match-all می‌شد) این شرط را پشت سر می‌گذارد (بدون فیلتر LIKE
+                // اعمال می‌شود؛ اعتبارسنجی سخت‌گیرانه‌تر باید در لایه Validator باشد)
+                if (!is_scalar($value) || trim(str_value($value)) === '') {
+                    break;
+                }
+                $escaped = addcslashes(str_value($value), '%_\\');
                 $query->where($column, 'LIKE', "%{$escaped}%");
                 break;
 
             case 'IN':
                 // Ensure array format
-                $vals = is_array($value) ? $value : array_map('trim', explode(',', (string)$value));
+                $vals = is_array($value) ? $value : array_map('trim', explode(',', str_value($value)));
                 $query->whereIn($column, $vals);
                 break;
 

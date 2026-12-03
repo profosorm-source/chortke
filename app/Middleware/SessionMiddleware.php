@@ -13,12 +13,11 @@ class SessionMiddleware extends BaseMiddleware
 {
     private Session $session;
 
-    public function __construct(Session $session)
-    {
+    public function __construct(Session $session) {
         $this->session = $session;
     }
 
-    public function handle(Request $request, Closure $next)
+    public function handle(Request $request, Closure $next): mixed
     {
         try {
             $this->session->start();
@@ -26,7 +25,7 @@ class SessionMiddleware extends BaseMiddleware
             if (function_exists('logger')) {
                 try {
                     logger()->error('Session failed to start in middleware', ['error' => $e->getMessage()]);
-                } catch (\Throwable $ignore) {}
+                } catch (\Throwable $ignore) { /* intentional: non-blocking operation */ }
             }
             if (config('app.debug') || config('app.env') === 'local') {
                 throw $e;

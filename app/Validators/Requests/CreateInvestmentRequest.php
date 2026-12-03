@@ -8,34 +8,28 @@ use App\Validators\BaseFormRequest;
 
 class CreateInvestmentRequest extends BaseFormRequest
 {
-    private float $minAmount;
-    private float $maxAmount;
-    private string $minAmountFormatted;
-    private string $maxAmountFormatted;
-
-    public function __construct(array $data, float $minAmount, float $maxAmount, string $minAmountFormatted = '', string $maxAmountFormatted = '')
-    {
-        parent::__construct($data);
-        $this->minAmount = $minAmount;
-        $this->maxAmount = $maxAmount;
-        $this->minAmountFormatted = $minAmountFormatted ?: (string)$minAmount;
-        $this->maxAmountFormatted = $maxAmountFormatted ?: (string)$maxAmount;
-    }
+    // R32 (ممیزی R30): خودتزریق risk_accepted=1 در constructor حذف شد —
+    // وقتی کاربر چک‌باکس را تیک نمی‌زد، چون checkbox تیک‌نخورده اصلاً POST
+    // نمی‌شود، اینجا بی‌صدا ۱ تزریق می‌شد و گیت پذیرش ریسک (هم سمت
+    // Validator و هم گارد RISK_NOT_ACCEPTED در InvestmentCommandService)
+    // عملاً همیشه خاموش بود. اکنون غیبت فیلد ⇒ خطای required (۴۲۲) و
+    // مقدار 0 ⇒ گارد سرویس با پیام دوستانه رد می‌کند.
 
     public function rules(): array
     {
         return [
-            'amount' => "required|numeric|min:{$this->minAmount}|max:{$this->maxAmount}",
+            'amount'          => 'required|numeric|min:1',
+            'risk_accepted'   => 'required',
+            // FIX-R36-W3 (F-A19c-10): هم‌ترازی idempotency_key با بقیهٔ مسیرهای پولی
+            // (min:10|max:128 — سقف DB: idempotency_keys.key varchar(191)).
+            'idempotency_key' => 'nullable|string|min:10|max:128',
         ];
     }
 
     public function messages(): array
     {
         return [
-            'amount.required' => 'مبلغ سرمایه‌گذاری الزامی است',
-            'amount.numeric'  => 'مبلغ سرمایه‌گذاری نامعتبر است',
-            'amount.min'      => "حداقل مبلغ سرمایه‌گذاری {$this->minAmountFormatted} است.",
-            'amount.max'      => "حداکثر مبلغ سرمایه‌گذاری {$this->maxAmountFormatted} است.",
+            'risk_accepted.required' => 'پذیرش ریسک سرمایه‌گذاری الزامی است.',
         ];
     }
 }

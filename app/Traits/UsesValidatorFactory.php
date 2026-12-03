@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Traits;
 
 use App\Contracts\ValidatorFactoryInterface;
-use Core\Container;
 
 /**
  * UsesValidatorFactory — Trait برای استفاده تزریق‌شده از ValidatorFactory در کنترلرها و سرویس‌ها
- * 
- * این trait امکان دسترسی آسان به کارخانه validator را بدون نیاز به تزریق مستقیم فراهم می‌کند.
- * ValidatorFactory از Container واکشی می‌شود و نتیجه کش می‌شود.
+ *
+ * استفاده در Controller:
+ *   $validator = $this->validatorFactory()->make($data, $rules);
+ *
+ * متد makeValidator() حذف شد — چون همه جا مستقیم از validatorFactory()->make() استفاده می‌شود.
  */
 trait UsesValidatorFactory
 {
@@ -19,22 +20,21 @@ trait UsesValidatorFactory
 
     /**
      * دریافت نمونه ValidatorFactoryInterface
-     * بصورت تنبل (lazy) از Container واکشی و کش می‌شود
+     * lazy: مقدار از constructor inject می‌شود و throw می‌کند اگر نشده باشد.
      */
     protected function validatorFactory(): ValidatorFactoryInterface
     {
         if ($this->validatorFactory === null) {
-            $this->validatorFactory = Container::getInstance()->make(ValidatorFactoryInterface::class);
+            throw new \LogicException(
+                'ValidatorFactory not initialized. ' .
+                'Ensure it is injected via constructor or setValidatorFactory().'
+            );
         }
         return $this->validatorFactory;
     }
 
-    /**
-     * شناور برای ساختن validator
-     * استفاده: $this->validate($data, $rules)
-     */
-    protected function makeValidator(array $data, array $rules = [])
+    public function setValidatorFactory(ValidatorFactoryInterface $factory): void
     {
-        return $this->validatorFactory()->make($data, $rules);
+        $this->validatorFactory = $factory;
     }
 }

@@ -14,16 +14,17 @@ namespace App\Utils\Sentry;
 class StackTraceAnalyzer
 {
     private string $appBasePath;
+    /** @var list<string> */
     private array $vendorPaths = ['/vendor/', '/node_modules/'];
     
-    public function __construct()
-    {
+    public function __construct() {
         $this->appBasePath = realpath(dirname(__DIR__, 3)) . '/';
     }
 
     /**
      * 🎯 Analyze - تحلیل کامل stack trace
      */
+    /** @return array<string, mixed> */
     public function analyze(\Throwable $exception): array
     {
         $frames = [];
@@ -39,7 +40,7 @@ class StackTraceAnalyzer
             'args' => [],
         ]);
 
-        foreach ($trace as $index => $frame) {
+        foreach ((array)$trace as $index => $frame) {
             $analyzedFrame = $this->analyzeFrame($frame, $index);
             if ($analyzedFrame) {
                 $frames[] = $analyzedFrame;
@@ -49,19 +50,23 @@ class StackTraceAnalyzer
         return [
             'frames' => $frames,
             'frames_count' => count($frames),
-            'app_frames_count' => count(array_filter($frames, fn($f) => $f['in_app'])),
+            'app_frames_count' => count(array_filter($frames, fn(array $f) => (bool)($f['in_app'] ?? false))),
         ];
     }
 
     /**
      * 🔬 Analyze Frame - تحلیل یک frame
      */
+    /**
+     * @param array<string, mixed> $frame
+     * @return array<string, mixed>|null
+     */
     private function analyzeFrame(array $frame, int $index): ?array
     {
-        $file = $frame['file'] ?? null;
+        $file = str_value($frame['file'] ?? '');
         $line = $frame['line'] ?? null;
 
-        if (!$file) {
+        if ($file === '') {
             return null; // Internal functions بدون file
         }
 
@@ -71,10 +76,24 @@ class StackTraceAnalyzer
         // تشخیص app code vs vendor
         $inApp = !$this->isVendorCode($file);
 
-        // خواندن context (خطوط اطراف)
-        $context = $this->extractContext($file, $line);
+        // خواندن context (خطوط اطراف) — FIX-S31-01: فقط ۳ خط، مسیرهای حساس مستثنا
+        $context = $this->extractContext($file, $line === null ? null : int_value($line));
 
         return [
+            // 🛡️ FIX-S31R3 (F1 — تصمیم کارفرما به رفع): کلید «file» مسیر نسبیِ
+            // میزبان-ناوابسته است. سه مصرف‌کنندهٔ SentryErrorMonitor
+            // (generateFingerprint / handleAlerting-metadata / getCulprit)
+            // $frame['file'] می‌خوانند؛ نبودِ کلید ⇒ همیشه null ⇒
+            //   ①) اثر انگشت به «کلاس+خط+پیام» فرو می‌ریخت (ایسوی متفاوت با
+            //       پیام یکسان از فایل‌های متفاوت یکی می‌شد؛ ایسوی یکسان از
+            //       خطهای متفاوت دو تا) ⇒ throttle/dedup وعده‌شدهٔ S31-25
+            //       عملاً روی عنوان کار می‌کرد؛
+            //   ②) sentry_issues.culprit همیشه NULL می‌ماند (پرس‌وجوی
+            //       hotspot ایسوهای داغ از ستون خالی می‌خواند).
+            // مقدار = همان مسیر نسبی (filename) تا بین میزبان‌های استقرار
+            // پایدار بماند؛ abs_path کامل جدا حفظ شد. ویوی issue-details از
+            // قبل زنجیرهٔ filename ?? file ?? abs_path را می‌خواند.
+            'file' => $relativePath,
             'abs_path' => $file,
             'filename' => $relativePath,
             'line' => $line,
@@ -84,21 +103,39 @@ class StackTraceAnalyzer
             'context_line' => $context['line'] ?? null,
             'pre_context' => $context['pre'] ?? [],
             'post_context' => $context['post'] ?? [],
-            'vars' => $this->sanitizeVars($frame['args'] ?? []),
+            // 🛡️ FIX-S31-01: آرگومان‌ها فقط به‌صورت «نوع/طول» خلاصه می‌شوند — هیچ
+            // مقدار خام ذخیره نمی‌شود. آرگومان‌های موضعی (کلید عددی) پیش‌تر هیچ
+            // پاکسازی کلید-محوری نداشتند و رمز/توکن/شماره کارت تا ۲۰۰ نویسنده اول
+            // عیناً در sentry_events.stack_trace می‌رفت (خطوط ۱۸۸ دور R2 هم چون
+            // sanitizeValue مقدار رشته‌ای را با mb_substr نگه می‌داشت). حالت
+            // «string(12)» قابل گزارش ولی بی‌محتواست.
+            'vars' => $this->summarizeVars(is_array($frame['args'] ?? null) ? $frame['args'] : []),
+            'vars_redacted' => true,
         ];
     }
 
     /**
      * 📝 Extract Context - استخراج خطوط اطراف
      */
-    private function extractContext(string $file, ?int $line, int $contextLines = 5): array
+    /** @return array<string, mixed> */
+    private function extractContext(string $file, ?int $line, int $contextLines = 3): array
     {
         if (!$line || !is_readable($file)) {
             return [];
         }
 
+        // 🛡️ FIX-S31-01: فایل‌های پیکربندی/محیط — هیچ خط سورسی ذخیره نکن
+        // (مقادیر راز config/.env نباید از مسیر خطا به sentry_events بریزد)
+        $normalized = str_replace('\\', '/', $file);
+        $sensitivePatterns = ['/config/', '/.env', '/settings', 'secret', 'credential', 'apikey', 'private'];
+        foreach ($sensitivePatterns as $pat) {
+            if (stripos($normalized, $pat) !== false) {
+                return [];
+            }
+        }
+
         try {
-            $lines = file($file, FILE_IGNORE_NEW_LINES);
+            $lines = file($file, FILE_IGNORE_NEW_LINES) ?: [];
             $lineIndex = $line - 1; // 0-indexed
 
             if (!isset($lines[$lineIndex])) {
@@ -121,13 +158,14 @@ class StackTraceAnalyzer
     /**
      * 🔧 Format Function
      */
+    /** @param array<string, mixed> $frame */
     private function formatFunction(array $frame): string
     {
-        $function = $frame['function'] ?? '';
+        $function = str_value($frame['function'] ?? '');
         
         if (isset($frame['class'])) {
-            $type = $frame['type'] ?? '::';
-            return $frame['class'] . $type . $function;
+            $type = str_value($frame['type'] ?? '::');
+            return str_value($frame['class']) . $type . $function;
         }
         
         return $function;
@@ -153,69 +191,45 @@ class StackTraceAnalyzer
     }
 
     /**
-     * 🧹 Sanitize Vars - پاکسازی متغیرها
+     * 🧹 Summarize Vars — FIX-S31-01
+     * هر آرگومان فقط با «نوع/طول» معرفی می‌شود؛ محتوا هرگز ذخیره نمی‌شود.
+     * @param array<int|string, mixed> $vars
+     * @return array<int|string, string>
      */
-    private function sanitizeVars(array $vars): array
+    private function summarizeVars(array $vars): array
     {
-        $sanitized = [];
-        
+        $summary = [];
         foreach ($vars as $key => $value) {
-            $sanitized[$key] = $this->sanitizeValue($value);
+            $summary[$key] = $this->summarizeValue($value, 0);
         }
-        
-        return $sanitized;
+        return $summary;
     }
 
-    /**
-     * 🔒 Sanitize Value
-     */
-    private function sanitizeValue($value, int $depth = 0): mixed
+    private function summarizeValue(mixed $value, int $depth): string
     {
-        if ($depth > 3) {
-            return '[Too Deep]';
+        if ($depth > 2) {
+            return '[deep]';
         }
-
-        if (is_object($value)) {
-            return '[Object ' . get_class($value) . ']';
+        if ($value === null) {
+            return 'null';
         }
-
-        if (is_array($value)) {
-            if (count($value) > 10) {
-                return '[Array(' . count($value) . ' items)]';
-            }
-            $sanitized = [];
-            foreach ($value as $k => $v) {
-                $sanitized[$k] = $this->sanitizeValue($v, $depth + 1);
-            }
-            return $sanitized;
+        if (is_bool($value)) {
+            return 'bool(' . ($value ? 'true' : 'false') . ')';
         }
-
+        if (is_int($value) || is_float($value)) {
+            // عدد خودش راز نیست؛ اما برای یکسان‌سازی «نوع» را نگه می‌داریم نه مقدار را.
+            return is_int($value) ? 'int' : 'float';
+        }
         if (is_string($value)) {
-            // حذف اطلاعات حساس
-            if ($this->isSensitiveKey($value)) {
-                return '[REDACTED]';
-            }
-            return mb_substr($value, 0, 200); // محدود کردن طول
+            return 'string(' . strlen($value) . ')';
         }
-
-        return $value;
-    }
-
-    /**
-     * 🔐 Is Sensitive Key
-     */
-    private function isSensitiveKey(string $key): bool
-    {
-        $sensitive = ['password', 'token', 'secret', 'api_key', 'private'];
-        $lowerKey = strtolower($key);
-        
-        foreach ($sensitive as $word) {
-            if (str_contains($lowerKey, $word)) {
-                return true;
-            }
+        if (is_array($value)) {
+            return 'array(' . count($value) . ')';
         }
-        
-        return false;
+        if (is_object($value)) {
+            return 'object(' . get_class($value) . ')';
+        }
+        return gettype($value);
     }
 
     /**

@@ -69,10 +69,10 @@ trait ExternalCallTrait
             }
             throw $e;
         } catch (PermanentFailure $e) {
-            // PermanentFailure should never have tripped CB — re-throw as-is.
-            // (CircuitBreaker::call already counted it; we accept the noise
-            //  in exchange for keeping the trait simple. Use rawCall() to
-            //  bypass CB entirely for known-permanent paths.)
+            // FIX-MODULE1-H5: طبق قرارداد Section 8.4، PermanentFailure (و
+            // RateLimitedFailure) دیگر در CircuitBreaker::call() شمرده نمی‌شود —
+            // طبقه‌بندی داخل خود CB انجام می‌شود و مدار به‌خاطر این خطاها باز
+            // نمی‌گردد. این catch صرفاً re-throw شفاف است.
             throw $e;
         }
     }
@@ -130,6 +130,8 @@ trait ExternalCallTrait
     /**
      * تبدیل وضعیت HTTP / خطای curl به یکی از Failure استاندارد.
      * هرگز null برنمی‌گرداند — همیشه یک exception می‌دهد که caller throw کند.
+     *
+     * @param array<string, mixed> $context
      */
     protected function classifyHttpFailure(
         int $httpCode,
@@ -163,7 +165,7 @@ trait ExternalCallTrait
             return new TransientException("Upstream timeout (HTTP {$httpCode})", $httpCode);
         }
         if ($httpCode === 429) {
-            $retryAfter = (int)($context['retry_after'] ?? 0);
+            $retryAfter = int_value($context['retry_after'] ?? 0);
             return new RateLimitedFailure("Upstream rate-limited (HTTP 429)", $retryAfter, 429);
         }
         if ($httpCode === 502 || $httpCode === 503) {
@@ -188,7 +190,12 @@ trait ExternalCallTrait
     // -------------------------------------------------------------------------
 
     /**
-     * สร้าง Stream Context ایمن با زمان‌بندی دقیق برای استفاده در file_get_contents و soap
+     * FIX-R36-W3 (F-A19d-04): هلپر مرده — صفر call-site در کل repo؛ ضمناً کلید
+     * 'ssl' => ['timeout'] گزینهٔ معتبر stream-context نیست (no-op بی‌صدا).
+     * حذف = پیشنهاد cleanup-wave (کد دست‌نخورده تا sign-off).
+     *
+     * @deprecated Dead helper (r36 audit F-A19d-04) — هیچ مصرف‌کننده‌ای ندارد.
+     * @return resource
      */
     protected function getStreamContextWithTimeout(int $timeoutSeconds = 5)
     {
@@ -204,7 +211,11 @@ trait ExternalCallTrait
     }
 
     /**
-     * پیکربندی زمان‌بندی دقیق و امن برای cURL
+     * FIX-R36-W3 (F-A19d-04): هلپر مرده — صفر call-site در کل repo (همهٔ آداپترها
+     * TIMEOUT/CONNECTTIMEOUT را مستقیم set می‌کنند).
+     * حذف = پیشنهاد cleanup-wave (کد دست‌نخورده تا sign-off).
+     *
+     * @deprecated Dead helper (r36 audit F-A19d-04) — هیچ مصرف‌کننده‌ای ندارد.
      */
     protected function setupCurlTimeout(\CurlHandle $ch, int $timeoutSeconds = 5): void
     {
@@ -212,32 +223,27 @@ trait ExternalCallTrait
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, max(1, $timeoutSeconds - 2));
     }
 
-    private function resolveCircuitBreaker(): ?CircuitBreaker
+    protected function circuitBreakerForExternalCalls(): ?CircuitBreaker
     {
-        // اگر property داخل adapter ست شده (مثل JibitInquiry)، از آن استفاده کن.
+        // Legacy adapters may still expose either property name. New adapters
+        // can override this method and provide an explicit dependency contract.
         if (property_exists($this, 'circuitBreaker') && $this->circuitBreaker instanceof CircuitBreaker) {
             return $this->circuitBreaker;
         }
         if (property_exists($this, 'circuit') && $this->circuit instanceof CircuitBreaker) {
             return $this->circuit;
         }
+        return null;
+    }
 
-        // در غیر این صورت از container بگیر (graceful, optional).
-        try {
-            $container = \Core\Container::getInstance();
-            if (method_exists($container, 'has') && !$container->has(CircuitBreaker::class)) {
-                return null;
-            }
-            $instance = $container->make(CircuitBreaker::class);
-            return $instance instanceof CircuitBreaker ? $instance : null;
-        } catch (\Throwable) {
-            return null;
-        }
+    private function resolveCircuitBreaker(): ?CircuitBreaker
+    {
+        return $this->circuitBreakerForExternalCalls();
     }
 
     private function sanitizeProviderName(string $name): string
     {
-        $name = preg_replace('/[^a-z0-9_:.-]/i', '_', trim($name)) ?? 'external';
+        $name = preg_replace('/[^a-z0-9_:.-]/i', '_', trim((string)$name)) ?? 'external';
         return mb_substr($name, 0, 60);
     }
 }

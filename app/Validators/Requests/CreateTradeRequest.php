@@ -17,7 +17,7 @@ class CreateTradeRequest extends BaseFormRequest
         return [
             'direction'   => "required|in:{$buy},{$sell}",
             'open_price'  => 'required|numeric|min:0.000001',
-            'pair'        => 'required|string|min:2',
+            'pair'        => 'required|string|min:2|max:20', // FIX-R36-W3 (F-A19c-03): trading_records.pair varchar(20)
             'lot_size'    => 'nullable|numeric|min:0',
             'close_price' => 'nullable|numeric|min:0',
             'stop_loss'   => 'nullable|numeric|min:0',
