@@ -37,6 +37,7 @@ class ScoreQueryService
         $cacheKey = "score:{$entityType}:{$entityId}";
 
         $projectionScore = null;
+        $redis = null;
         try {
             $redis = $this->cache->redis();
             if ($redis) {
@@ -46,7 +47,10 @@ class ScoreQueryService
                     return (float)$cached;
                 }
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            // S3-M4 FIX: رشتهٔ لاگ خراب ('[ScoreQueryService\]') اصلاح شد.
+            @error_log('[ScoreQueryService] redis read failed: ' . $e->getMessage());
+        }
 
         if ($projectionScore === null) {
             try {
@@ -60,12 +64,23 @@ class ScoreQueryService
                 }
 
                 // Hydrate the Redis Hash
-                if (isset($redis) && $redis) {
+                if ($redis !== null) {
                     $redis->hSet($cacheKey, $domain, $projectionScore);
                     $redis->expire($cacheKey, 3600);
                 }
             } catch (\Throwable $e) {
-                $projectionScore = 0.0;
+                // S3-M4 FIX (S33-B3 audit): قبلاً شکست DB بی‌صدا به 0.0 تبدیل
+                // می‌شد — مصرف‌کنندهٔ حساس (RiskDecisionService::effectiveFraudScore)
+                // در outage امتیاز fraud=0 می‌دید و مسیر allow باز می‌شد؛ لاگش هم
+                // رشتهٔ خراب داشت و هیچ‌وقت دیده نمی‌شد. اکنون fail-closed: خطا
+                // پرتاب می‌شود؛ FraudGuardService::handleSystemFailure (H-11) برای
+                // اقدامات مالی deny می‌دهد و مصرف‌کنندگان دیگر try/catch دارند.
+                @error_log('[ScoreQueryService] projection read failed: ' . $e->getMessage());
+                throw new \RuntimeException(
+                    'Score projection unavailable for ' . $entityType . ':' . $entityId . ':' . $domain,
+                    0,
+                    $e
+                );
             }
         }
 

@@ -49,6 +49,18 @@ class DashboardStatsService
         $this->advancedAnalytics = $advancedAnalytics;
         $this->customTaskAnalytics = $customTaskAnalytics;
     }
+    /**
+     * Centralized toObject (root-cause normalization for DB results).
+     * Guarantees object (never array/mixed) before any ->prop access.
+     */
+    private function toObject(mixed $data): ?object
+    {
+        if ($data === null || $data === false) return null;
+        if (is_object($data)) return $data;
+        if (is_array($data)) return (object)$data;
+        return (object)(array)$data;
+    }
+
 
     /**
 
@@ -56,26 +68,39 @@ class DashboardStatsService
     /**
      * دریافت آمارهای کلی سیستم
      */
+    /** @return array<string, int> */
     public function getGlobalStats(): array
     {
-        return $this->cache->remember('global_stats', 3600, function() {
+        // H-03 (گزارش بخش ۳۲): واحد Cache::remember «دقیقه» است — TTL ثانیه‌ای ۳۶۰۰
+        // قبلاً ۶۰ ساعت کش می‌شد (خوراک صفحهٔ عمومی/درباره ما تا ۲.۵ روز کهنه).
+        // rememberSeconds قرارداد ثانیه‌ای دقیق FIX-8a را صریح می‌کند (کش ۱ ساعته،
+        // همان چیزی که PageController در کامنت خود انتظار دارد).
+        /** @var array<string, int> $result */
+        $result = $this->cache->rememberSeconds('global_stats', 3600, function() {
             $sql = "SELECT 
-                        (SELECT COUNT(*) FROM users) as users_count,
+                        -- S32-4b (بخش ۷ بازبینی): کاربران حذف‌شدهٔ نرم (deleted_at)
+                        -- در شمارش عمومی نمی‌آیند — هم‌رفتار KpiStatistics::
+                        -- getDailyRegistrations و DashboardQueryService.
+                        (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL) as users_count,
                         (SELECT COUNT(*) FROM custom_tasks WHERE status = ?) as active_tasks";
             $stmt = $this->db->prepare($sql);
             $stmt->execute(['active']);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            $usersCount = is_array($row) ? ($row['users_count'] ?? 0) : 0;
+            $activeTasks = is_array($row) ? ($row['active_tasks'] ?? 0) : 0;
 
             return [
-                'users_count' => (int)($row['users_count'] ?? 0),
-                'active_tasks' => (int)($row['active_tasks'] ?? 0)
+                'users_count' => is_int($usersCount) || (is_string($usersCount) && is_numeric($usersCount)) ? (int)$usersCount : 0,
+                'active_tasks' => is_int($activeTasks) || (is_string($activeTasks) && is_numeric($activeTasks)) ? (int)$activeTasks : 0,
             ];
         });
+        return $result;
     }
 
     /**
      * تحلیل روندها (Trends)
      */
+    /** @return array<string, mixed> */
     public function getTrends(string $metric, string $period = 'daily'): array
     {
         $days = $period === 'monthly' ? 90 : ($period === 'weekly' ? 30 : 7);
@@ -85,6 +110,9 @@ class DashboardStatsService
         return $this->getTrendData($table, 'created_at', $days);
     }
 
+    /** @param array<string, mixed> $conditions
+     *  @param list<string> $groupByColumns
+     *  @return array<string, mixed> */
     public function getTrend(
         string $table,
         string $dateColumn = 'created_at',
@@ -97,6 +125,7 @@ class DashboardStatsService
         ];
     }
 
+    /** @param array<string, mixed> $conditions */
     public function getCount(string $table, array $conditions = []): int
     {
         $this->validateIdentifier($table);
@@ -109,6 +138,8 @@ class DashboardStatsService
         return (int)($stmt->fetchColumn() ?: 0);
     }
 
+    /** @param array<string, mixed> $conditions
+     *  @return array<string, mixed> */
     public function getDistribution(
         string $table,
         string $column,
@@ -118,6 +149,9 @@ class DashboardStatsService
         return $this->advancedAnalytics->getDistributionData($table, $column, $conditions, $limit);
     }
 
+    /** @param array<string, mixed> $conditions
+     *  @param list<string> $selectColumns
+     *  @return array<string, mixed> */
     public function getAggregates(string $table, array $conditions = [], array $selectColumns = []): array
     {
         $this->validateIdentifier($table);
@@ -126,9 +160,17 @@ class DashboardStatsService
         if (empty($selectColumns)) {
             $cleanSelect[] = 'COUNT(*) as total';
         } else {
+            // L-01 (گزارش بخش ۳۲): قبلاً ستون‌های خام برمی‌گشتند و نتیجه «ردیف
+            // اول» جدول بود نه تجمیع — متدی به نام getAggregates که مقدار خام
+            // یک ردیف برگرداند قراردادش را نقض می‌کند. حالا برای هر ستون
+            // درخواستی، عبارت‌های تجمیعی واقعی ساخته می‌شود.
             foreach ($selectColumns as $col) {
                 $this->validateIdentifier($col);
-                $cleanSelect[] = "`{$col}`";
+                $cleanSelect[] = "COUNT(`{$col}`) as `{$col}_count`";
+                $cleanSelect[] = "COALESCE(SUM(`{$col}`), 0) as `{$col}_sum`";
+                $cleanSelect[] = "COALESCE(AVG(`{$col}`), 0) as `{$col}_avg`";
+                $cleanSelect[] = "MIN(`{$col}`) as `{$col}_min`";
+                $cleanSelect[] = "MAX(`{$col}`) as `{$col}_max`";
             }
         }
         
@@ -143,17 +185,19 @@ class DashboardStatsService
             \PDO::FETCH_ASSOC
         );
 
-        return $result ?: [];
+        /** @var array<string, mixed> $aggregates */
+        $aggregates = $result ?: [];
+        return $aggregates;
     }
 
     public function exportToCsv(int $adId, int $userId): string
     {
         // Crucial ownership validation to prevent IDOR
-        $ad = $this->db->table('seo_ads')
+        $ad = $this->toObject($this->db->table('seo_ads')
             ->where('id', '=', $adId)
-            ->first();
+            ->first());
 
-        if (!$ad || (int)($ad->user_id ?? 0) !== $userId) {
+        if (!$ad || !isset($ad->id) || (int)($ad->user_id ?? 0) !== $userId) {
             throw new \InvalidArgumentException("Access denied: The requesting user does not own the requested ad resources.");
         }
 
@@ -199,12 +243,14 @@ class DashboardStatsService
         }
     }
 
+    /** @param array<string, mixed> $conditions
+     *  @return array{0: string, 1: array<int, mixed>} */
     private function buildWhere(array $conditions): array
     {
         $where = [];
         $params = [];
 
-        foreach ($conditions as $column => $value) {
+        foreach ((array)$conditions as $column => $value) {
             $this->validateIdentifier($column);
 
             if (is_array($value) && count($value) === 2 && strtoupper($value[0]) === 'IN' && is_array($value[1])) {
@@ -237,6 +283,8 @@ class DashboardStatsService
 
     /**
      * تحلیل Custom Task
+     *
+     * @return array<int|string, mixed>
      */
     public function getCustomTaskStats(): array
     {
@@ -246,13 +294,14 @@ class DashboardStatsService
     /**
      * تحلیل Referral
      */
+    /** @return array<string, mixed> */
     public function getReferralStats(): array
     {
         try {
             $total = (int)($this->db->fetchColumn("SELECT COUNT(*) FROM referral_commissions") ?: 0);
             $paid = (int)($this->db->fetchColumn("SELECT COUNT(*) FROM referral_commissions WHERE status = 'paid'") ?: 0);
             $pending = (int)($this->db->fetchColumn("SELECT COUNT(*) FROM referral_commissions WHERE status = 'pending'") ?: 0);
-            $paidAmount = (string)($this->db->fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM referral_commissions WHERE status = 'paid'") ?: '0');
+            $paidAmount = (string)($this->db->fetchColumn("SELECT COALESCE(SUM(commission_amount), 0) FROM referral_commissions WHERE status = 'paid'") ?: '0');
 
             return [
                 'total_commissions' => $total,
@@ -274,6 +323,7 @@ class DashboardStatsService
     /**
      * تحلیل Notification
      */
+    /** @return array<string, mixed> */
     public function getNotificationStats(): array
     {
         return $this->notificationService->getAnalyticsOverview();
@@ -282,10 +332,16 @@ class DashboardStatsService
     /**
      * تحلیل پیشرفته
      */
+    /** @return array<string, mixed> */
     public function getAdvancedStats(): array
     {
         return [
-            'users_retention' => $this->advancedAnalytics->getRetentionRateData('users', 'id', 'created_at'),
+            // L-01 (گزارش بخش ۳۲): «retention» حالا تعریف زمانی صریح دارد (پنجرهٔ
+            // ۳۰ روزه) و از منبع فعالیت واقعی (activity_logs.user_id) محاسبه
+            // می‌شود — قبلاً روی جدول users با ستون id و بدون هیچ بازهٔ زمانی
+            // بود که ساختاراً همیشه ۰ می‌داد (هر کاربر در جدول users فقط یک
+            // ردیف دارد؛ activity_count همیشه ۱).
+            'users_retention' => $this->advancedAnalytics->getRetentionRateData('activity_logs', 'user_id', 'created_at', 30),
             'transactions_descriptive' => $this->advancedAnalytics->getDescriptiveStatsData('transactions', 'amount'),
         ];
     }
@@ -293,6 +349,9 @@ class DashboardStatsService
     /**
      * تحلیل روند (پیشرفته)
      */
+    /** @param array<string, mixed> $conditions
+     *  @param list<string> $groupByColumns
+     *  @return array<string, mixed> */
     public function getTrendData(
         string $table,
         string $dateColumn = 'created_at',
@@ -306,6 +365,8 @@ class DashboardStatsService
     /**
      * مقایسه دو بازه زمانی
      */
+    /** @param array<string, mixed> $conditions
+     *  @return array<string, mixed> */
     public function comparePeriods(
         string $table,
         string $dateColumn = 'created_at',
@@ -327,6 +388,7 @@ class DashboardStatsService
     /**
      * نوتیفیکیشن: تحلیل آمار
      */
+    /** @param array<string, mixed> $data */
     public function trackNotification(array $data): void
     {
         // Tracking is now handled directly in NotificationService
@@ -336,6 +398,7 @@ class DashboardStatsService
     /**
      * نوتیفیکیشن: دریافت آمار
      */
+    /** @return array<string, mixed> */
     public function getNotificationMetrics(): array
     {
         return $this->notificationService->getAnalyticsFunnelStats();
@@ -366,7 +429,10 @@ class DashboardStatsService
     public function getActiveUsersCount(): int
     {
         try {
-            return (int)$this->db->query("SELECT COUNT(*) FROM users WHERE status = 1")->fetchColumn();
+            // FIX (S-M review round 8-e): users.status رشتهٔ ENUM است
+            // ('active','inactive','suspended','locked','locked_2fa','banned','deleted')
+            // — مقایسهٔ status = 1 روی رشته همیشه ۰ می‌داد.
+            return (int)$this->db->query("SELECT COUNT(*) FROM users WHERE status = 'active'")->fetchColumn();
         } catch (\Throwable $e) {
             return 0;
         }

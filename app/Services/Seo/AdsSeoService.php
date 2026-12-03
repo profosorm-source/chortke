@@ -7,108 +7,125 @@ namespace App\Services\Seo;
 use App\Models\Ads;
 use App\Models\SeoExecution;
 use App\Models\User;
-use App\Contracts\LoggerInterface;
-use App\Contracts\WalletServiceInterface;
-use Core\TransactionWrapper;
 use Core\Database;
 
 class AdsSeoService
 {
-    private TransactionWrapper $transactionWrapper;
-    private WalletServiceInterface $walletService;
     private Ads $adModel;
     private SeoExecution $executionModel;
     private User $userModel;
     private Database $db;
-    private LoggerInterface $logger;
-    private \Core\EventDispatcher $eventDispatcher;
+
+    /**
+     * Centralized toObject (root-cause normalization).
+     */
+    private function toObject(mixed $data): ?\stdClass
+    {
+        if ($data === null || $data === false) return null;
+        if (is_object($data)) {
+            /** @var \stdClass $data */
+            return $data;
+        }
+        if (is_array($data)) return (object)$data;
+        return (object)(array)$data;
+    }
+
     public function __construct(
-        TransactionWrapper $transactionWrapper,
-        WalletServiceInterface $walletService,
         Ads $adModel,
         SeoExecution $executionModel,
         User $userModel,
-        Database $db,
-        LoggerInterface $logger,
-        \Core\EventDispatcher $eventDispatcher
-    ) {        $this->transactionWrapper = $transactionWrapper;
-        $this->walletService = $walletService;
+        Database $db
+    ) {
+        // 🧹 DI-CLEANUP (2026-08-24): وابستگی‌های TransactionWrapper,
+        // WalletServiceInterface, LoggerInterface و OutboxServiceInterface حذف
+        // شدند — همه متعلق به متد createAd و مسیر legacy پرداخت بودند که با
+        // انتقال ساخت کمپین به AdSystemManager و جایگزینی پرداخت با
+        // EscrowService::partialRelease (FAIL-CLOSED) منسوخ شدند.
+        // متدهای زنده‌ی این سرویس فقط به model ها و Database وابسته‌اند.
         $this->adModel = $adModel;
         $this->executionModel = $executionModel;
         $this->userModel = $userModel;
         $this->db = $db;
-        $this->logger = $logger;
-        $this->eventDispatcher = $eventDispatcher;
-}
-
-    public function createAd(int $userId, array $data, float $budget, float $minPayout, float $maxPayout): array
-    {
-        try {
-            return $this->transactionWrapper->runWithRetry(function() use ($userId, $data, $budget, $minPayout, $maxPayout) {
-                $debit = $this->walletService->pay(
-                    $userId,
-                    (string)$budget,
-                    'irt',
-                    [
-                        'type' => 'seo_ad',
-                        'description' => 'SEO Ad: ' . $data['keyword'],
-                        'ref_type' => 'seo_ad',
-                    ]
-                );
-                
-                if (empty($debit['success'])) {
-                    throw new \RuntimeException($debit['message'] ?? '?????? ???? ????.');
-                }
-        
-                $adId = $this->adModel->create([
-                    'user_id' => $userId,
-                    'type' => 'seo',
-                    'site_url' => $data['site_url'],
-                    'title' => $data['title'] ?? $data['keyword'],
-                    'keyword' => $data['keyword'],
-                    'description' => $data['description'] ?? null,
-                    'budget' => $budget,
-                    'remaining_budget' => $budget,
-                    'min_payout' => $minPayout,
-                    'max_payout' => $maxPayout,
-                    'target_duration' => (int)($data['target_duration'] ?? 60),
-                    'min_score' => (int)($data['min_score'] ?? 40),
-                    'max_per_day' => (int)($data['max_per_day'] ?? 10),
-                    'deadline' => !empty($data['deadline']) ? $data['deadline'] : null,
-                    'status' => 'pending',
-                ]);
-        
-                if (!$adId) {
-                    throw new \RuntimeException('??? ?? ??? ???? ?? ???????.');
-                }
-                
-                return ['success' => true, 'ad_id' => $adId];
-            });
-        } catch (\Exception $e) {
-            $this->logger->error('seo_ad.create_failed', ['user_id' => $userId, 'error' => $e->getMessage()]);
-            return ['success' => false, 'message' => $e->getMessage()];
-        }
     }
+
+    // 🧹 DEAD-CODE REMOVED: createAd — ساخت کمپین SEO با wallet->pay «قطعی و بدون
+    // escrow» (پول برای همیشه از کیف کم می‌شد و فقط ستون کاغذی ads.remaining_budget
+    // آن را دنبال می‌کرد). صفر caller داشت؛ مسیر زنده: AdsController →
+    // AdSystemManager::create(seo) که بودجه را با hold+escrow (seo_ad_budget)
+    // قفل می‌کند و پاداش‌ها با partialRelease از همان escrow پرداخت می‌شوند.
+
 
     // Data access helpers (replacing the old SeoRepository)
     public function getAd(int $adId): ?object
     {
-        return $this->adModel->find($adId);
+        $ad = $this->toObject($this->adModel->find($adId));
+        if (!$ad) { 
+        return null;
+        }
+        return $ad;
     }
 
-    public function getAdForUpdate(int $adId): ?object
+    /**
+     * 🛡️ FIX-SEO-23-USERLOCK: قفل ردیف کاربر برای سریال‌سازی سقف‌های روزانه/ساعتی/IP
+     * او روی آگهی‌های مختلف (قفل ردیف آگهی فقط شروع‌های هم‌آگهی را سریال می‌کرد).
+     * باید داخل تراکنش و قبل از قفل آگهی صدا زده شود (ترتیب ثابت = بدون deadlock).
+     */
+    public function lockUserForStart(int $userId): void
     {
-        return $this->adModel->findByIdForUpdate($adId);
+        $stmt = $this->db->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
+        $stmt->execute([$userId]);
+        $stmt->fetchColumn();
     }
 
+    /**
+     * توقف خودکار کمپین سئوی پرگزارش (فقط active/approved → paused؛ ازسرگیری با ادمین).
+     * بودجه/escrow دست نمی‌خورد؛ true = همین فراخوانی کمپین را متوقف کرد.
+     */
+    public function pauseForReports(int $adId): bool
+    {
+        $stmt = $this->db->prepare(
+            "UPDATE ads SET status = 'paused', is_active = 0, updated_at = NOW() WHERE id = ? AND type = 'seo' AND status IN ('active', 'approved')"
+        );
+        $stmt->execute([$adId]);
+        return $stmt->rowCount() > 0;
+    }
+
+    public function getAdForUpdate(int $adId): ?\stdClass
+    {
+        $ad = $this->toObject($this->adModel->findByIdForUpdate($adId));
+        if (!$ad) { 
+        return null;
+        }
+        return $ad;
+    }
+
+    /** @param array<string, mixed> $data */
     public function createExecution(array $data): int|false
     {
-        return $this->executionModel->create($data);
+        $execution = $this->executionModel->createExecution($data);
+        return $execution ? (int)$execution->id : false;
     }
 
     public function executionExistsToday(int $adId, int $userId): bool
     {
         return $this->executionModel->existsByAdAndUserToday($adId, $userId);
+    }
+
+    // 🛡️ FIX-Q4-SEO23-04 (بازگردانی آشتی بچ‌ها — ۲۰۲۶-۱۱-۰۳): سقف روزانهٔ
+    // همین کمپین (معنای واقعی ستون max_per_day) — عین بچ Q4؛ StartSeoTaskJob
+    // نسخهٔ Q4 این متد را صدا می‌زند و نبودش یعنی خطای ۵۰۰ روی شروع تسک سئو.
+    public function countAdExecutionsTodayForUser(int $adId, int $userId): int
+    {
+        return $this->executionModel->countByAdAndUserToday($adId, $userId);
+    }
+
+    // 🛡️ FIX-M23R-02 (T23-02 — سقف روزانهٔ «کل کمپین»): شمارش همهٔ اجراهای
+    // started/completed امروزِ این آگهی (بدون فیلتر کاربر). شمارش per-user
+    // (بالا) در کنار گیتِ یک‌بار-در-روز هرگز به سقف max_per_day نمی‌رسید و
+    // سقفِ واقعی کمپین وجود نداشت؛ StartSeoTaskJob حالا این متد را می‌خواند.
+    public function countAdExecutionsToday(int $adId): int
+    {
+        return $this->executionModel->countByAdToday($adId);
     }
 
     public function countUserExecutionsToday(int $userId): int
@@ -126,21 +143,60 @@ class AdsSeoService
         return $this->executionModel->countByIPLastHour($ip);
     }
 
-    public function updateExecutionStatus(int $executionId, string $status): bool
+    // 🧹 DEAD-CODE REMOVED (SEO-23-14, 2026-11-02): updateExecutionStatus —
+    // صفر caller؛ UPDATE خامِ بدون تراکنش و بدون گارد وضعیت که در کنار
+    // completeExecution/rejectExecution (کانال‌های رسمی با CAS روی status)
+    // یک مسیر دورزدن از ماشین وضعیت باز می‌کرد. چرخهٔ وضعیت اجراها فقط از
+    // همین کلاس با متدهای معنادار (rejectExecution/cancelExecution/
+    // completeExecution/markExecutionAsFraud) مدیریت می‌شود.
+    // توجه: SocialTaskExecutionModel::updateExecutionStatus (امضا/جدول دیگر)
+    // کد زنده است و دست نخورده.
+
+    public function rejectExecution(int $executionId, string $reason, ?int $fraudScore = null, ?string $code = null): bool
     {
-        return (bool)$this->db->query('UPDATE seo_executions SET status = ?, updated_at = ? WHERE id = ?', [$status, date('Y-m-d H:i:s'), $executionId]);
+        // 🛡️ FIX-M23R-06 (T23-06 — گارد وضعیت + slot_date + rowCount): قبلاً
+        // این UPDATE بدون گاردِ وضعیت بود (می‌توانست completed/paid را بازنویسی
+        // کند)، slot_date را آزاد نمی‌کرد (ناسازگار با cancel/markAsFraud/مدل
+        // reject — بازگشت همان روز را می‌بست) و cast همیشه-true موفقیت دروغ
+        // می‌داد. اکنون: فقط از 'started'، با آزادسازی جایگاه روز و معناشناسی
+        // واقعی rowCount (بدون تغییر = false).
+        $stmt = $this->db->prepare(
+            'UPDATE seo_executions SET status = ?, rejection_reason = ?, rejection_code = ?, fraud_flags = COALESCE(fraud_flags, ?), fraud_score = COALESCE(?, fraud_score), slot_date = NULL, updated_at = ? WHERE id = ? AND status = ?'
+        );
+        // فقط وقتی fraud_flags خالی است مقدار پیش‌فرض می‌نشیند؛ شواهد قبلی دیتکتور حفظ می‌شود
+        $stmt->execute([
+            'rejected',
+            $reason,
+            $code,
+            json_encode(['reason' => $reason], JSON_UNESCAPED_UNICODE),
+            $fraudScore,
+            date('Y-m-d H:i:s'),
+            $executionId,
+            'started',
+        ]);
+        return $stmt->rowCount() > 0;
     }
 
-    public function rejectExecution(int $executionId, string $reason): bool
+    public function cancelExecution(int $executionId, string $reason): bool
     {
-        return (bool)$this->db->query('UPDATE seo_executions SET status = ?, rejection_reason = ?, updated_at = ? WHERE id = ?', ['rejected', $reason, date('Y-m-d H:i:s'), $executionId]);
+        // 🛡️ FIX-M23R-06 (T23-06): معناشناسی rowCount — قبلاً cast PDOStatement
+        // به bool همیشه true بود؛ لغویِ ردیفِ غیر-started «موفق» گزارش می‌شد و
+        // پیام «تسک لغو شد» دروغ بود.
+        $stmt = $this->db->prepare(
+            'UPDATE seo_executions SET status = ?, cancel_reason = ?, slot_date = NULL, updated_at = ? WHERE id = ? AND status = ?'
+        );
+        // slot_date=NULL: FIX-Q4-SEO23-09 (آشتی) — لغو، جایگاه روز را آزاد می‌کند
+        $stmt->execute(['cancelled', $reason, date('Y-m-d H:i:s'), $executionId, 'started']);
+        return $stmt->rowCount() > 0;
     }
 
-    public function completeExecution(int $executionId, array $scores, float $payout): bool
+    /** @param array<string, mixed> $scores */
+    public function completeExecution(int $executionId, array $scores, string $payout): bool
     {
         return $this->executionModel->complete($executionId, $scores, $payout);
     }
 
+    /** @param array<string, mixed> $flags */
     public function markExecutionAsFraud(int $executionId, array $flags): bool
     {
         return $this->executionModel->markAsFraud($executionId, $flags);
@@ -151,94 +207,17 @@ class AdsSeoService
         return $this->userModel->findById($userId);
     }
 
-    public function approveAd(int $adId): bool
-    {
-        $ad = $this->repository->getAd($adId);
-        if (!$ad) return false;
-
-        $ok = $this->repository->updateAd($adId, [
-            'status' => 'active',
-            'updated_at' => date('Y-m-d H:i:s')
-        ]);
-
-        if ($ok) {
-            $this->logger->activity('seo_ad.approved', "???? SEO #{$adId} ????? ??", user_id(), ['ad_id' => $adId]);
-            try {
-                if ($this->eventDispatcher) {
-                    $this->eventDispatcher->dispatchAsync('seo_ad.approved', [
-                        'ad_id' => $adId,
-                        'module' => 'seo_ad',
-                        'type' => 'seo_ad'
-                    ]);
-                }
-            } catch (\Throwable $evtErr) {
-                $this->logger->warning('seo_ad.approved.event_failed', [
-                    'ad_id' => $adId,
-                    'error' => $evtErr->getMessage()
-                ]);
-            }
-        }
-        return $ok;
-    }
-
-    public function rejectAd(int $adId, string $reason): bool
-    {
-        $ad = $this->repository->getAd($adId);
-        if (!$ad) return false;
-
-        $ok = $this->repository->updateAd($adId, [
-            'status' => 'rejected',
-            'rejection_reason' => $reason ?: '???? ?? ???',
-            'updated_at' => date('Y-m-d H:i:s')
-        ]);
-
-        if ($ok) {
-            $this->logger->activity('seo_ad.rejected', "???? SEO #{$adId} ?? ??", user_id(), ['ad_id' => $adId, 'reason' => $reason]);
-            try {
-                if ($this->eventDispatcher) {
-                    $this->eventDispatcher->dispatchAsync('seo_ad.rejected', [
-                        'ad_id' => $adId,
-                        'module' => 'seo_ad',
-                        'type' => 'seo_ad'
-                    ]);
-                }
-            } catch (\Throwable $evtErr) {
-                $this->logger->warning('seo_ad.rejected.event_failed', [
-                    'ad_id' => $adId,
-                    'error' => $evtErr->getMessage()
-                ]);
-            }
-        }
-        return $ok;
-    }
-
-    public function pauseAd(int $adId): bool
-    {
-        $ad = $this->repository->getAd($adId);
-        if (!$ad) return false;
-
-        $ok = $this->repository->updateAd($adId, [
-            'status' => 'paused',
-            'updated_at' => date('Y-m-d H:i:s')
-        ]);
-
-        if ($ok) {
-            $this->logger->activity('seo_ad.paused', "???? SEO #{$adId} ????? ??", user_id(), ['ad_id' => $adId]);
-            try {
-                if ($this->eventDispatcher) {
-                    $this->eventDispatcher->dispatchAsync('seo_ad.paused', [
-                        'ad_id' => $adId,
-                        'module' => 'seo_ad',
-                        'type' => 'seo_ad'
-                    ]);
-                }
-            } catch (\Throwable $evtErr) {
-                $this->logger->warning('seo_ad.paused.event_failed', [
-                    'ad_id' => $adId,
-                    'error' => $evtErr->getMessage()
-                ]);
-            }
-        }
-        return $ok;
-    }
+    // 🧹 DEAD-CODE REMOVED: چرخهٔ حیات کمپین SEO از این کلاس حذف شد
+    // (approveAd / rejectAd / pauseAd / closeAndRefundBudget /
+    //  closeExhaustedCampaigns / recordSeoRefundTransaction — صفر caller).
+    // چرا طراحی شده بودند: نسخهٔ اولیهٔ مدیریت کمپین SEO درون همین سرویس.
+    // چه چیزی جایگزین شد:
+    //  • اکشن‌های ادمین (approve/reject/pause) → AdsBudgetSettlementService::applyAdminAction
+    //    (SeoAdController) با حصار idempotency در ad_delivery_events.
+    //  • بستن/انقضای خودکار و بازگشت باقی‌ماندهٔ escrow → reconcileLifecycle
+    //    (زمان‌بندی‌شده در Console\Kernel).
+    // خطر نگه‌داشتن: closeAndRefundBudget با SQL خام escrow را refunded می‌کرد و
+    // releaseLockedFunds را «بدون کلید idempotency» صدا می‌زد — اگر روزی در کنار
+    // applyAdminAction وصل می‌شد، بازگشت بودجه دوبار انجام می‌شد (refund دوبل).
+    // این کلاس اکنون فقط مسئول اجراها (executions) و دسترسی داده است.
 }

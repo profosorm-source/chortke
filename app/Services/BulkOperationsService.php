@@ -24,38 +24,312 @@ use App\Contracts\LoggerInterface;
 class BulkOperationsService
 {
     private BulkOperation $bulkOperationModel;
-    private ?NotificationServiceInterface $notificationService;
+    private CacheInterface $cache;
+    private \Core\PathResolver $paths;
 
     private const MAX_BULK_ITEMS = 1000;
     private const BATCH_SIZE = 100;
 
-    private \Core\EventDispatcher $eventDispatcher;
     private \Core\Database $db;
     private \App\Contracts\LoggerInterface $logger;
+    /** @phpstan-ignore-next-line property.onlyWritten (required by the architecture contract) */
+    private ?\App\Contracts\OutboxServiceInterface $outbox = null;
     public function __construct(
-        \Core\EventDispatcher $eventDispatcher,
         \Core\Database $db,
         \App\Contracts\LoggerInterface $logger,
         BulkOperation $bulkOperationModel,
         CacheInterface $cache,
-        ?NotificationServiceInterface $notificationService = null
-    ) {        $this->eventDispatcher = $eventDispatcher;
+        \Core\PathResolver $paths,
+        ?NotificationServiceInterface $notificationService = null,
+        ?\App\Contracts\OutboxServiceInterface $outbox = null
+    ) {
+        unset($notificationService);
         $this->db = $db;
         $this->logger = $logger;
-
-        
+        $this->outbox = $outbox;
         $this->bulkOperationModel = $bulkOperationModel;
-        $this->notificationService = $notificationService;
+        $this->cache = $cache;
+        $this->paths = $paths;
+    }
+
+    
+
+    
+
+    
+
+    /**
+     * صادرات به CSV
+     * 
+     * @param string $sql کوئری SELECT
+     * @param array<string, mixed> $params پارامترهای کوئری
+     * @param list<string> $headers هدرهای CSV (فارسی)
+     * @param string $filename نام فایل
+     * @return array<string, mixed>
+     */
+    /**
+     * صادرات CSV.
+     *
+     * FIX-R36-W3 (F-A11-24):
+     *  ۱) مهار CSV-formula injection — سلول‌هایی که با = + - @ TAB CR شروع شوند
+     *     در Excel/LibreOffice به‌عنوان فرمول اجرا می‌شوند؛ سلول‌های خطرناک با
+     *     پیشوند ' خنثی می‌شوند (الگوی OWASP). مقادیر عددی خالص دست‌نخورده
+     *     می‌مانند (in Excel عددند، نه فرمول).
+     *  ۲) قید قراردادی: پارامتر $sqlOrRows در حالت رشته‌ای «فقط SQL ثابتِ
+     *     سرویس‌محور» است — هیچ callerی نباید ورودی کاربر را به‌عنوان SQL رشته
+     *     پاس دهد (params جدا بایند می‌شوند؛ امروز فقط کنترلرهای ادمین).
+     *
+     * @param string|array<mixed> $sqlOrRows
+     * @param array<int|string, mixed> $params
+     * @param list<string> $headers
+     * @return array<string, mixed>
+     */
+    public function exportToCSV(
+        string|array $sqlOrRows,
+        array $params = [],
+        array $headers = [],
+        string $filename = 'export'
+    ): array {
+        try {
+            // ایجاد نام فایل
+            $filename = $this->sanitizeFilename($filename);
+            $filename .= '_' . date('Y-m-d_His') . '.csv';
+            
+            $filepath = $this->getStoragePath('exports/' . $filename);
+
+            // اطمینان از وجود دایرکتوری
+            $dir = dirname($filepath);
+            if (!is_dir($dir)) {
+                mkdir($dir, 0755, true);
+            }
+
+            $rows = null;
+            if (is_array($sqlOrRows)) {
+                $rows = $sqlOrRows;
+            } else {
+                $stmt = $this->db->query($sqlOrRows, $params);
+            }
+
+            // ایجاد فایل CSV
+            $file = fopen($filepath, 'w');
+            if ($file === false) {
+                throw new \Core\Exceptions\BusinessException('امکان ایجاد فایل خروجی وجود ندارد.');
+            }
+            
+            // UTF-8 BOM برای Excel
+            fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF));
+
+            $count = 0;
+            $firstRow = true;
+
+            if ($rows !== null) {
+                foreach ($rows as $row) {
+                    $row = is_object($row) ? (array)$row : (array)$row;
+                    if ($firstRow) {
+                        if (empty($headers)) {
+                            $headers = array_keys((array)$row);
+                        }
+                        fputcsv($file, (array)$headers);
+                        $firstRow = false;
+                    }
+                    $csvRow = array_map(
+                        static fn($v): bool|float|int|string|null => self::sanitizeCsvCell(
+                            is_scalar($v) || $v === null ? $v : str_value($v)
+                        ),
+                        array_values((array)$row)
+                    );
+                    fputcsv($file, $csvRow);
+                    $count++;
+                }
+            } else {
+                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                    if ($firstRow) {
+                        if (empty($headers)) {
+                            $headers = array_keys((array)$row);
+                        }
+                        fputcsv($file, (array)$headers);
+                        $firstRow = false;
+                    }
+                    $csvRow = array_map(
+                        static fn($v): bool|float|int|string|null => self::sanitizeCsvCell(
+                            is_scalar($v) || $v === null ? $v : str_value($v)
+                        ),
+                        array_values((array)$row)
+                    );
+                    fputcsv($file, $csvRow);
+                    $count++;
+                }
+            }
+
+            fclose($file);
+
+            if ($count === 0) {
+                @unlink($filepath);
+                throw new \Core\Exceptions\BusinessException('هیچ داده‌ای برای صادرات وجود ندارد.');
+            }
+
+            $this->logOperation('export_csv', $filename, [
+                'count' => $count,
+            ]);
+
+            return [
+                'success' => true,
+                'message' => $count . ' رکورد صادر شد.',
+                'data' => [
+                    'file_path' => $filepath,
+                    'filename' => $filename,
+                    'count' => $count,
+                ]
+            ];
+
+        } catch (\Exception $e) {
+            $this->logger->error('export_csv', ['error' => $e->getMessage(), 'exception' => get_class($e)]);
+            throw new \Core\Exceptions\BusinessException('خطا در صادرات فایل: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * FIX-R36-W3 (F-A11-24): خنثی‌سازی formula injection در سلول CSV —
+     * سلول‌های متنی که با کاراکترهای فرمول‌ساز (= + - @ TAB CR) شروع شوند با
+     * پیشوند ' خنثی می‌شوند؛ مقادیر عددی خالص و بقیهٔ مقادیر عین قبل.
+     */
+    private static function sanitizeCsvCell(bool|float|int|string|null $value): bool|float|int|string|null
+    {
+        if (!is_string($value) || $value === '') {
+            return $value;
+        }
+        if (is_numeric($value)) {
+            return $value; // عددِ واقعی (مثل "-5") — Excel عدد می‌بیند، نه فرمول
+        }
+        if (in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'" . $value;
+        }
+        return $value;
+    }
+
+    
+
+    
+
+    
+
+    
+
+    // ==================== Private Helper Methods ====================
+
+    /**
+     * به‌روزرسانی یک batch
+     */
+    /**
+     * @param list<mixed> $ids
+     * @param array<string, mixed> $data
+     */
+    /**
+     * پاک‌سازی نام فایل
+     */
+    private function sanitizeFilename(string $filename): string
+    {
+        return (string)preg_replace('/[^a-zA-Z0-9_\-]/', '', $filename);
+    }
+
+    /**
+     * دریافت مسیر ذخیره‌سازی
+     */
+    private function getStoragePath(string $path): string
+    {
+        return $this->paths->storage($path);
+    }
+
+    /**
+     * لاگ عملیات
+     */
+    /** @param array<string, mixed> $details */
+    private function logOperation(
+    string $operation,
+    string $target,
+    array $details = [],
+    string $level = 'info'
+): void {
+    $method = in_array($level, ['debug','info','notice','warning','error','critical','alert','emergency'], true)
+        ? $level
+        : 'info';
+
+    $this->logger->{$method}(sprintf(
+        'Operation: %s | Target: %s | Details: %s',
+        $operation,
+        $target,
+        json_encode($details, JSON_UNESCAPED_UNICODE)
+    ), [
+        'channel' => 'bulk_operations',
+        'operation' => $operation,
+        'target' => $target,
+        'details' => $details,
+    ]);
+}
+
+    /**
+     * FIX-R36-W3 (F-A11-21): پیشوندهای امنیتی که حذفِ گروهی‌شان مجاز نیست
+     * (قرینهٔ CacheAdminService — lock = قفل توزیع‌شده، rl:* = پیشوند واقعی
+     * استراتژی‌های rate-limit، circuit_breaker = وضعیت breaker).
+     */
+    private const PROTECTED_KEY_PREFIXES = ['lock:', 'rate_limit:', 'rl:tb:', 'rl:sw:', 'circuit_breaker:'];
+
+    /** شناسایی پترن/کلید محافظت‌شده — با یا بدون پیشوند اپ (مثل chortke:) */
+    private function isProtectedCachePattern(string $pattern): bool
+    {
+        $candidate = trim($pattern);
+        if ($candidate === '') {
+            return false;
+        }
+        $appPrefix = str_value(config('redis.prefix', 'chortke'));
+        $prefixed = $appPrefix . ':';
+        if ($prefixed !== ':' && str_starts_with($candidate, $prefixed)) {
+            $candidate = substr($candidate, strlen($prefixed));
+        }
+        foreach (self::PROTECTED_KEY_PREFIXES as $protected) {
+            if (str_contains($candidate, $protected)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function scanRedisKeys(\Redis $redis, string $pattern, int $count = 100): array
+    {
+        // Prefer the application's non-blocking scanKeys adapter contract when
+        // available; otherwise fall back to native phpredis SCAN.
+        if (method_exists($redis, 'scanKeys') || is_callable([$redis, 'scanKeys'])) {
+            $keys = call_user_func([$redis, 'scanKeys'], $pattern);
+            return is_array($keys) ? array_values(array_filter($keys, 'is_string')) : [];
+        }
+
+        $keys = [];
+        $iterator = null;
+        do {
+            $batch = $redis->scan($iterator, $pattern, $count);
+            if (is_array($batch)) {
+                foreach ($batch as $key) {
+                    if (is_string($key)) {
+                        $keys[] = $key;
+                    }
+                }
+            }
+        } while ($iterator !== 0 && $iterator !== '0' && $iterator !== null && $batch !== false);
+
+        return $keys;
     }
 
     /**
      * به‌روزرسانی گروهی
      * 
      * @param string $table نام جدول
-     * @param array $ids آرایه ID ها
-     * @param array $data داده‌های جدید ['column' => 'value']
+     * @param list<int|string> $ids آرایه IDها
+     * @param array<string, mixed> $data داده‌های جدید ['column' => 'value']
      * @param string $idColumn نام ستون ID (پیش‌فرض: 'id')
-     * @return array نتیجه عملیات
+     * @return array{success:true,message:string,data:array{updated:int}} نتیجه عملیات
      */
     public function bulkUpdate(
         string $table,
@@ -99,8 +373,17 @@ class BulkOperationsService
             ];
 
         } catch (\Exception $e) {
-            $this->db->rollBack();
-            $this->logger->error('bulk_update', $e);
+            // FIX-R15C: rollback خودش می‌تواند throw کند (مثلاً درگیری اتصال) و
+            // exception اصلی را ببلعد؛ + گارد inTransaction تا rollback بی‌تراکنش
+            // هرگز اصل خطا را ماسک نکند.
+            try {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollback();
+                }
+            } catch (\Throwable $rb) {
+                $this->logger->error('bulk_update.rollback_failed', ['error' => $rb->getMessage()]);
+            }
+            $this->logger->error('bulk_update', ['error' => $e->getMessage(), 'exception' => get_class($e)]);
             
             throw new \Core\Exceptions\BusinessException('خطا در به‌روزرسانی گروهی.');
         }
@@ -110,10 +393,10 @@ class BulkOperationsService
      * حذف نرم گروهی
      * 
      * @param string $table
-     * @param array $ids
+     * @param list<int|string> $ids
      * @param string $idColumn
      * @param string $deletedColumn نام ستون soft delete
-     * @return array
+     * @return array{success:true,message:string,data:array{updated:int}}
      */
     public function bulkSoftDelete(
         string $table,
@@ -131,10 +414,10 @@ class BulkOperationsService
      * حذف سخت گروهی (استفاده با احتیاط!)
      * 
      * @param string $table
-     * @param array $ids
+     * @param list<mixed> $ids
      * @param string $idColumn
      * @param bool $confirm تأیید حذف
-     * @return array
+     * @return array<string, mixed>
      */
     public function bulkHardDelete(
         string $table,
@@ -145,6 +428,14 @@ class BulkOperationsService
         if (!$confirm) {
             throw new \Core\Exceptions\BusinessException('حذف سخت نیاز به تأیید دارد.');
         }
+
+        $normalizedIds = [];
+        foreach ($ids as $id) {
+            if (is_int($id) || is_string($id)) {
+                $normalizedIds[] = $id;
+            }
+        }
+        $ids = $normalizedIds;
 
         if (empty($ids)) {
             throw new \Core\Exceptions\BusinessException('هیچ آیتمی انتخاب نشده است.');
@@ -177,441 +468,48 @@ class BulkOperationsService
             ];
 
         } catch (\Exception $e) {
-            $this->db->rollBack();
-            $this->logger->error('bulk_hard_delete', $e);
+            // FIX-R15C: rollback گاردشده — همان الگوی bulkUpdate.
+            try {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollback();
+                }
+            } catch (\Throwable $rb) {
+                $this->logger->error('bulk_hard_delete.rollback_failed', ['error' => $rb->getMessage()]);
+            }
+            $this->logger->error('bulk_hard_delete', ['error' => $e->getMessage(), 'exception' => get_class($e)]);
             
             throw new \Core\Exceptions\BusinessException('خطا در حذف گروهی.');
         }
     }
 
     /**
-     * صادرات به CSV
-     * 
-     * @param string $sql کوئری SELECT
-     * @param array $params پارامترهای کوئری
-     * @param array $headers هدرهای CSV (فارسی)
-     * @param string $filename نام فایل
-     * @return array
-     */
-    public function exportToCSV(
-        string|array $sqlOrRows,
-        array $params = [],
-        array $headers = [],
-        string $filename = 'export'
-    ): array {
-        try {
-            // ایجاد نام فایل
-            $filename = $this->sanitizeFilename($filename);
-            $filename .= '_' . date('Y-m-d_His') . '.csv';
-            
-            $filepath = $this->getStoragePath('exports/' . $filename);
-
-            // اطمینان از وجود دایرکتوری
-            $dir = dirname($filepath);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
-            }
-
-            $rows = null;
-            if (is_array($sqlOrRows)) {
-                $rows = $sqlOrRows;
-            } else {
-                $stmt = $this->db->query($sqlOrRows, $params);
-            }
-
-            // ایجاد فایل CSV
-            $file = fopen($filepath, 'w');
-            
-            // UTF-8 BOM برای Excel
-            fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF));
-
-            $count = 0;
-            $firstRow = true;
-
-            if ($rows !== null) {
-                foreach ($rows as $row) {
-                    $row = is_object($row) ? (array)$row : (array)$row;
-                    if ($firstRow) {
-                        if (empty($headers)) {
-                            $headers = array_keys($row);
-                        }
-                        fputcsv($file, $headers);
-                        $firstRow = false;
-                    }
-                    fputcsv($file, array_values($row));
-                    $count++;
-                }
-            } else {
-                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                    if ($firstRow) {
-                        if (empty($headers)) {
-                            $headers = array_keys($row);
-                        }
-                        fputcsv($file, $headers);
-                        $firstRow = false;
-                    }
-                    fputcsv($file, array_values($row));
-                    $count++;
-                }
-            }
-
-            fclose($file);
-
-            if ($count === 0) {
-                @unlink($filepath);
-                throw new \Core\Exceptions\BusinessException('هیچ داده‌ای برای صادرات وجود ندارد.');
-            }
-
-            $this->logOperation('export_csv', $filename, [
-                'count' => $count,
-            ]);
-
-            return [
-                'success' => true,
-                'message' => $count . ' رکورد صادر شد.',
-                'data' => [
-                    'file_path' => $filepath,
-                    'filename' => $filename,
-                    'count' => $count,
-                ]
-            ];
-
-        } catch (\Exception $e) {
-            $this->logger->error('export_csv', $e);
-            throw new \Core\Exceptions\BusinessException('خطا در صادرات فایل.');
-        }
-    }
-
-    /**
-     * صادرات به JSON
-     * 
-     * @param string $sql
-     * @param array $params
-     * @param string $filename
-     * @return array
-     */
-    public function exportToJSON(
-        string $sql,
-        array $params = [],
-        string $filename = 'export'
-    ): array {
-        try {
-            $filename = $this->sanitizeFilename($filename);
-            $filename .= '_' . date('Y-m-d_His') . '.json';
-            
-            $filepath = $this->getStoragePath('exports/' . $filename);
-
-            $dir = dirname($filepath);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
-            }
-
-            $stmt = $this->db->query($sql, $params);
-            
-            $file = fopen($filepath, 'w');
-            fwrite($file, "[\n");
-            
-            $count = 0;
-            $first = true;
-            
-            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                if (!$first) {
-                    fwrite($file, ",\n");
-                }
-                fwrite($file, json_encode($row, JSON_UNESCAPED_UNICODE));
-                $first = false;
-                $count++;
-            }
-            
-            fwrite($file, "\n]");
-            fclose($file);
-
-            if ($count === 0) {
-                @unlink($filepath);
-                throw new \Core\Exceptions\BusinessException('هیچ داده‌ای برای صادرات وجود ندارد.');
-            }
-
-            $this->logOperation('export_json', $filename, [
-                'count' => $count,
-            ]);
-
-            return [
-                'success' => true,
-                'message' => $count . ' رکورد صادر شد.',
-                'data' => [
-                    'file_path' => $filepath,
-                    'filename' => $filename,
-                    'count' => $count,
-                ]
-            ];
-
-        } catch (\Exception $e) {
-            $this->logger->error('export_json', $e);
-            throw new \Core\Exceptions\BusinessException('خطا در صادرات فایل.');
-        }
-    }
-
-    /**
-     * وارد‌سازی از CSV
-     * 
-     * @param string $filePath مسیر فایل
-     * @param callable $processor تابع پردازش هر سطر: fn($row) => bool
-     * @param bool $hasHeader آیا سطر اول header است؟
-     * @return array
-     */
-    public function importFromCSV(
-        string $filePath,
-        callable $processor,
-        bool $hasHeader = true
-    ): array {
-        if (!file_exists($filePath)) {
-            throw new \Core\Exceptions\BusinessException('فایل یافت نشد.');
-        }
-
-        try {
-            $file = fopen($filePath, 'r');
-            
-            if ($hasHeader) {
-                fgetcsv($file); // Skip header
-            }
-
-            $results = [
-                'total' => 0,
-                'success' => 0,
-                'failed' => 0,
-                'errors' => [],
-            ];
-
-            $this->db->beginTransaction();
-
-            while (($row = fgetcsv($file)) !== FALSE) {
-                $results['total']++;
-
-                try {
-                    if ($processor($row)) {
-                        $results['success']++;
-                    } else {
-                        $results['failed']++;
-                        $results['errors'][] = "Row {$results['total']}: پردازش ناموفق";
-                    }
-                } catch (\Exception $e) {
-                    $results['failed']++;
-                    $results['errors'][] = "Row {$results['total']}: " . $e->getMessage();
-                }
-            }
-
-            fclose($file);
-            $this->db->commit();
-
-            $this->logOperation('import_csv', basename($filePath), $results);
-
-            return [
-                'success' => true,
-                'message' => "{$results['success']} از {$results['total']} رکورد وارد شد.",
-                'data' => $results
-            ];
-
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            $this->logger->error('import_csv', $e);
-            
-            throw new \Core\Exceptions\BusinessException('خطا در وارد‌سازی فایل.');
-        }
-    }
-
-    /**
-     * ارسال نوتیفیکیشن گروهی
-     * 
-     * @param array $userIds
-     * @param string $type
-     * @param string $title
-     * @param string $message
-     * @return array
-     */
-    public function bulkNotify(
-        array $userIds,
-        string $type,
-        string $title,
-        string $message
-    ): array {
-        if (!$this->notificationService) {
-            throw new \Core\Exceptions\BusinessException('سرویس نوتیفیکیشن در دسترس نیست.');
-        }
-
-        if (empty($userIds)) {
-            throw new \Core\Exceptions\BusinessException('هیچ کاربری انتخاب نشده است.');
-        }
-
-        $results = [
-            'total' => count($userIds),
-            'success' => 0,
-            'failed' => 0,
-        ];
-
-        $batches = array_chunk($userIds, self::BATCH_SIZE);
-
-        foreach ($batches as $batch) {
-            foreach ($batch as $userId) {
-                try {
-                    $this->eventDispatcher->dispatchAsync('notification.requested', [
-                        'user_id' => $userId,
-                        'type' => $type,
-                        'title' => $title,
-                        'message' => $message,
-                        'data' => []
-                    ]);
-                    $results['success']++;
-                } catch (\Exception $e) {
-                    $results['failed']++;
-                    $this->logger->error('bulk_notify.send_failed', [
-                        'user_id' => $userId,
-                        'error' => $e->getMessage()
-                    ]);
-                }
-            }
-        }
-
-        $this->logOperation('bulk_notify', 'notifications', $results);
-
-        return [
-            'success' => true,
-            'message' => "نوتیفیکیشن به {$results['success']} کاربر ارسال شد.",
-            'data' => $results
-        ];
-    }
-
-    /**
-     * اجرای کوئری سفارشی گروهی
-     * 
-     * @param string $sql
-     * @param array $batchParams آرایه‌ای از پارامترها
-     * @return array
-     */
-    public function executeCustomBulk(string $sql, array $batchParams): array
-    {
-        try {
-            $cleanedSql = \strtolower(\trim($sql));
-            if (\stripos($cleanedSql, 'update') !== 0) {
-                throw new \Core\Exceptions\BusinessException('Only UPDATE statements are allowed.');
-            }
-
-            $allowedTables = [
-                'users', 'transactions', 'submissions', 'content_submissions',
-                'custom_tasks', 'bug_reports', 'bulk_operations', 'content_revenues', 'banners'
-            ];
-            $isAllowed = false;
-            foreach ($allowedTables as $table) {
-                if (\strpos($cleanedSql, $table) !== false) {
-                    $isAllowed = true;
-                    break;
-                }
-            }
-
-            if (!$isAllowed) {
-                throw new \Core\Exceptions\BusinessException('Batch execution is only allowed on whitelisted tables.');
-            }
-
-            $this->db->beginTransaction();
-            $stmt = $this->db->prepare($sql);
-            $affected = 0;
-
-            foreach ($batchParams as $params) {
-                $stmt->execute($params);
-                $affected += $stmt->rowCount();
-            }
-            $this->db->commit();
-
-            return [
-                'success' => true,
-                'message' => "{$affected} رکورد تحت تأثیر قرار گرفت.",
-                'data' => ['affected' => $affected]
-            ];
-
-        } catch (\Exception $e) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            $this->logger->error('custom_bulk', $e);
-            
-            throw new \Core\Exceptions\BusinessException('خطا در اجرای عملیات گروهی.');
-        }
-    }
-
-    // ==================== Private Helper Methods ====================
-
-    /**
-     * به‌روزرسانی یک batch
-     */
-    private function updateBatch(
-        string $table,
-        array $ids,
-        array $data,
-        string $idColumn
-    ): int {
-        return $this->bulkOperationModel->applyBatchUpdate($table, $ids, $data, $idColumn);
-    }
-
-    /**
-     * حذف یک batch
-     */
-    private function deleteBatch(string $table, array $ids, string $idColumn): int
-    {
-        return $this->bulkOperationModel->applyBatchDelete($table, $ids, $idColumn);
-    }
-
-    /**
-     * پاک‌سازی نام فایل
-     */
-    private function sanitizeFilename(string $filename): string
-    {
-        return preg_replace('/[^a-zA-Z0-9_\-]/', '', $filename);
-    }
-
-    /**
-     * دریافت مسیر ذخیره‌سازی
-     */
-    private function getStoragePath(string $path): string
-    {
-        $basePath = __DIR__ . '/../../storage/';
-        return $basePath . ltrim($path, '/');
-    }
-
-    /**
-     * لاگ عملیات
-     */
-    private function logOperation(
-    string $operation,
-    string $target,
-    array $details = [],
-    string $level = 'info'
-): void {
-    $method = in_array($level, ['debug','info','notice','warning','error','critical','alert','emergency'], true)
-        ? $level
-        : 'info';
-
-    $this->logger->{$method}(sprintf(
-        'Operation: %s | Target: %s | Details: %s',
-        $operation,
-        $target,
-        json_encode($details, JSON_UNESCAPED_UNICODE)
-    ), [
-        'channel' => 'bulk_operations',
-        'operation' => $operation,
-        'target' => $target,
-        'details' => $details,
-    ]);
-}
-
-    /**
      * پاک‌سازی Cache
      */
     public function clearCache(string $pattern = '*'): void
     {
+        // FIX-R15C: wildcard flush در production می‌تواند session/lock/rate-limit و
+        // کل کش اپ را پاک کند. '*' فقط بیرون production مجاز است؛ در production
+        // الگوی هدفمند (پیشوند مشخص) الزامی است.
+        $isProduction = (config('app.env') === 'production' || env('APP_ENV') === 'production');
+        if ($isProduction && ($pattern === '*' || trim($pattern) === '')) {
+            $this->logger->error('bulk.clear_cache.wildcard_blocked', ['env' => 'production']);
+            throw new \Core\Exceptions\BusinessException('پاک‌سازی wildcard کلیدها در production مجاز نیست؛ الگوی هدفمند مشخص کنید.');
+        }
+
+        // FIX-R36-W3 (F-A11-21): گارد الگوهای امنیتی — پترن هدفمند مثل
+        // «chortke:lock:*» یا کلید تکی «chortke:lock:payment:user:123» قبلاً
+        // از گاردِ wildcard عبور می‌کرد و قفل زندهٔ عملیات مالی / شمارندهٔ
+        // rate-limit را حذف می‌کرد. پیشوندهای محافظت‌شده در همهٔ محیط‌ها بسته‌اند.
+        if ($this->isProtectedCachePattern($pattern)) {
+            $this->logger->warning('bulk.clear_cache.protected_pattern_blocked', ['pattern' => $pattern]);
+            throw new \Core\Exceptions\BusinessException('این الگو شامل کلیدهای امنیتی (قفل/rate-limit/breaker) است و حذفِ عمومی مجاز نیست.');
+        }
+
         if ($this->cache->driver() === 'redis') {
             $redis = $this->cache->redis();
             if ($redis) {
                 // ✅ Using scanKeys() instead of keys() for performance
-                $keys = $redis->scanKeys($pattern);
+                $keys = $this->scanRedisKeys($redis, $pattern);
                 if (!empty($keys)) {
                     $redis->del($keys);
                 }
@@ -619,4 +517,3 @@ class BulkOperationsService
         }
     }
 }
-

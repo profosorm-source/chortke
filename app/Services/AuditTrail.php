@@ -7,20 +7,69 @@ namespace App\Services;
 use App\Contracts\LoggerInterface;
 use App\Models\AuditTrail as AuditTrailModel;
 
-
 class AuditTrail
 {
     use \App\Traits\ClientInfoTrait;
 
-    private LoggerInterface $logger;
+    private ?LoggerInterface $logger;
     private AuditTrailModel $auditTrailModel;
+    private \Core\PathResolver $paths;
 
-    public function __construct(LoggerInterface $logger, AuditTrailModel $auditTrailModel)
-    {
-        $this->logger = $logger;
+    public function __construct(
+        AuditTrailModel $auditTrailModel,
+        \Core\PathResolver $paths,
+        ?LoggerInterface $logger = null
+    ) {
         $this->auditTrailModel = $auditTrailModel;
+        $this->paths = $paths;
+        $this->logger = $logger;
     }
 
+    private function getLogger(): ?LoggerInterface
+    {
+        return $this->logger;
+    }
+
+    /** @param array<string, mixed> $context */
+    /**
+     * Backward-compatible entry: ثبت یک رویداد audit از یک array واحد.
+     * این pattern در چند Listener استفاده شده و به record() نگاشت می‌شود.
+     * @param array<string, mixed> $payload
+     */
+    public function logEvent(array $payload): void
+    {
+        $rawEvent = $payload['action'] ?? $payload['event'] ?? 'audit.record';
+        $event = is_scalar($rawEvent) ? (string)$rawEvent : 'audit.record';
+        $userId = isset($payload['user_id']) && (is_int($payload['user_id']) || is_string($payload['user_id']))
+            ? (int)$payload['user_id'] : null;
+        $context = [];
+        foreach (['resource_id', 'metadata', 'details', 'ip', 'extra'] as $k) {
+            if (array_key_exists($k, $payload)) {
+                $context[$k] = $payload[$k];
+            }
+        }
+        $this->record($event, $userId, $context);
+    }
+
+    /** @param array<string, mixed> $context */
+    private function log(string $level, string $message, array $context = []): void
+    {
+        $l = $this->getLogger();
+        if ($l !== null) {
+            match($level) {
+                'info'    => $l->info($message, $context),
+                'warning' => $l->warning($message, $context),
+                'error'   => $l->error($message, $context),
+                'critical'=> $l->critical($message, $context),
+                default   => $l->info($message, $context),
+            };
+        } else {
+            error_log("[AuditTrail] [{$level}] {$message} " . json_encode($context, JSON_UNESCAPED_UNICODE));
+        }
+    }
+
+    /** @param array<string, mixed> $context
+     *  @return bool */
     public function record(
         string $event,
         ?int $userId = null,
@@ -32,9 +81,13 @@ class AuditTrail
             // A dedicated listener will persist the record to DB. This keeps audit as an event-driven source of truth.
             $eventObj = new \App\Events\AuditRecordedEvent($event, $userId, $context, $actorId);
             \Core\EventDispatcher::getInstance()->dispatch(\App\Events\AuditRecordedEvent::class, $eventObj);
-            return true;
+            // 🛡️ FIX-X217: بازگشت صادقانه — شنوندهٔ ماندگار نتیجهٔ واقعی INSERT را روی
+            // پرچم persisted می‌نویسد. اگر شنونده غایب باشد (باگ تاریخی X209) یا INSERT
+            // شکست بخورد، اینجا false برمی‌گردد نه «true دروغین».
+            return $eventObj->persisted;
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.record.publish_failed', [
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'audit_trail.record']);
+            $this->log('error', 'audit_trail.record.publish_failed', [
                 'channel' => 'audit_trail',
                 'event' => $event,
                 'user_id' => $userId,
@@ -51,45 +104,19 @@ class AuditTrail
     /**
      * Persist an audit record directly to storage. Intended for use by the audit event listener.
      */
-    public function persistRecord(
-        string $event,
-        ?int $userId = null,
-        array $context = [],
-        ?int $actorId = null
-    ): bool {
-        try {
-            $safeEvent = $this->sanitizeEvent($event);
-            $safeContext = $this->sanitizeContext($context);
-
-            $result = $this->auditTrailModel->createEntry([
-                'request_id' => $_SERVER['REQUEST_ID'] ?? null,
-                'event' => $safeEvent,
-                'user_id' => $userId,
-                'actor_id' => $actorId ?? $this->currentUserId(),
-                'context' => json_encode($safeContext, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                'ip_address' => $this->clientIp(),
-                'user_agent' => $this->userAgent(),
-                'created_at' => date('Y-m-d H:i:s'),
-            ]);
-
-            return (bool)$result;
-        } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.persist.failed', [
-                'channel' => 'audit_trail',
-                'event' => $event,
-                'user_id' => $userId,
-                'actor_id' => $actorId,
-                'error' => $e->getMessage(),
-                'exception' => get_class($e),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-            ]);
-            return false;
-        }
-    }
+    
 
     /**
-     * ثبت لاگ تغییرات ادمین در جدول اختصاصی admin_audit_log
+     * ثبت لاگ تغییرات ادمین — یکپارچه شده با Event-Driven AuditTrail
+     *
+     * 🛡️ Audit Fix: به جای INSERT مستقیم به admin_audit_log (جدول موازی)،
+     * از AuditTrail::record() استفاده می‌کند که از طریق AuditRecordedEvent
+     * در audit_trail ذخیره می‌شود.
+     */
+    /**
+     * @param array<string, mixed>|null $oldValues
+     * @param array<string, mixed>|null $newValues
+     * @return bool
      */
     public function logAdminAction(
         int $adminId,
@@ -103,27 +130,29 @@ class AuditTrail
         string $sessionId
     ): bool {
         try {
-            return (bool)db()->query(
-                "INSERT INTO admin_audit_log (admin_id, action, entity_type, entity_id, old_values, new_values, ip_address, user_agent, session_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    $adminId,
-                    $action,
-                    $entityType,
-                    $entityId,
-                    $oldValues !== null ? json_encode($oldValues, JSON_UNESCAPED_UNICODE) : null,
-                    $newValues !== null ? json_encode($newValues, JSON_UNESCAPED_UNICODE) : null,
-                    $ipAddress,
-                    $userAgent,
-                    $sessionId
-                ]
-            );
+            return $this->record('admin.' . $action, null, [
+                'admin_id' => $adminId,
+                'entity_type' => $entityType,
+                'entity_id' => $entityId,
+                'old_values' => $oldValues,
+                'new_values' => $newValues,
+                'ip_address' => $ipAddress,
+                'user_agent' => $userAgent,
+                'session_id' => $sessionId,
+            ], $adminId);
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.admin_action.failed', ['error' => $e->getMessage()]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'audit_trail.logAdminAction']);
+            $this->log('error', 'audit_trail.admin_action.failed', ['error' => $e->getMessage()]);
             return false;
         }
     }
 
+    /**
+     * @param array<string, mixed> $before
+     * @param array<string, mixed> $after
+     * @param list<string> $ignore
+     * @return bool
+     */
     public function diff(
         string $event,
         ?int $userId,
@@ -134,7 +163,7 @@ class AuditTrail
         $changes = [];
 
         // Check for modified or new keys
-        foreach ($after as $key => $newVal) {
+        foreach ((array)$after as $key => $newVal) {
             if (in_array($key, $ignore, true)) {
                 continue;
             }
@@ -145,7 +174,7 @@ class AuditTrail
         }
 
         // Check for deleted keys (present in $before but missing in $after)
-        foreach ($before as $key => $oldVal) {
+        foreach ((array)$before as $key => $oldVal) {
             if (in_array($key, $ignore, true)) {
                 continue;
             }
@@ -161,13 +190,12 @@ class AuditTrail
         return $this->record($event, $userId, ['changes' => $changes]);
     }
 
+    /** @return array<string, mixed> */
     public function archiveOlderThan(int $days = 30, int $chunkSize = 2000): array
     {
         try {
-            $cutoff = date('Y-m-d H:i:s', strtotime("-{$days} days"));
-            $archiveDir = function_exists('storage_path') 
-                ? storage_path('audit-archives') 
-                : dirname(__DIR__, 2) . '/storage/audit-archives';
+            $cutoff = date('Y-m-d H:i:s', (strtotime("-{$days} days") ?: time()));
+            $archiveDir = $this->paths->storage('audit-archives');
 
             if (!is_dir($archiveDir)) {
                 if (!mkdir($archiveDir, 0755, true) && !is_dir($archiveDir)) {
@@ -198,10 +226,24 @@ class AuditTrail
                 $jsonlFile = $archiveDir . "/audit_{$stamp}.jsonl";
                 $gzFile = $jsonlFile . '.gz';
 
-                $fp = fopen($jsonlFile, 'ab');
+                // 🛡️ FIX-R31R2 (NEW-8): فایل از «لحظهٔ تولد» 0600 ساخته می‌شود —
+                // قبلاً fopen با umask پیش‌فرض می‌ساخت (معمولاً 0644) و chmod بعدش
+                // می‌آمد: پنجرهٔ میکروثانیه‌ایِ خوانا-برای-همه روی میزبان‌های اشتراکی.
+                // umask(0177) حین ساخت ⇒ 0666 & ~0177 = 0600؛ umask فرایند در
+                // finally برمی‌گردد (اثر جانبی ندارد).
+                $prevUmask = @umask(0177);
+                try {
+                    $fp = fopen($jsonlFile, 'ab');
+                } finally {
+                    @umask($prevUmask);
+                }
                 if (!$fp) {
                     throw new \RuntimeException('Cannot create archive file');
                 }
+                // 🛡️ FIX-S31-13 (تکمیل): فایل خام JSONL حاوی IP/ایمیل/context است —
+                // مجوز 0600 هم‌زمان با ساخت (نه فقط پس از رمزنگاری) تا پنجرهٔ
+                // «متن آشکارِ قابل‌خواندن برای همه» بین ساخت و encrypt بسته شود.
+                @chmod($jsonlFile, 0600);
 
                 $total = 0;
                 $lastId = 0;
@@ -214,9 +256,10 @@ class AuditTrail
                     }
 
                     foreach ($rows as $row) {
-                        fwrite($fp, json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL);
+                        $rowArr = (array)$row;
+                        fwrite($fp, json_encode($rowArr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL);
                         $total++;
-                        $lastId = (int)($row['id'] ?? $lastId);
+                        $lastId = intval($rowArr['id'] ?? $lastId);
                     }
                 }
 
@@ -239,11 +282,21 @@ class AuditTrail
                     throw new \RuntimeException('Cannot open archive temp file');
                 }
 
-                $out = gzopen($gzFile, 'wb9');
+                // 🛡️ FIX-R31R2 (NEW-8): gzFile هم از لحظهٔ تولد 0600 (umask حین
+                // ساخت gzopen) — همان استدلال jsonlFile بالا.
+                $prevUmask = @umask(0177);
+                try {
+                    $out = gzopen($gzFile, 'wb9');
+                } finally {
+                    @umask($prevUmask);
+                }
                 if (!$out) {
                     fclose($in);
                     throw new \RuntimeException('Cannot create gzip archive');
                 }
+                // 🛡️ FIX-S31-13 (تکمیل): همان‌طور — فشردهٔ خام هم تا پیش از رمزنگاری
+                // فقط مالک قابل‌خواندن باشد.
+                @chmod($gzFile, 0600);
 
                 while (!feof($in)) {
                     $chunk = fread($in, 8192);
@@ -266,32 +319,55 @@ class AuditTrail
                     throw new \RuntimeException('Archive gzip file is invalid');
                 }
 
+                // 🛡️ FIX-S31-13: آرشیو رمزنگاری می‌شود (AES-256-CTR با کلید مشتق از
+                // APP_KEY) و با مجوز 0600 می‌ماند — پیش‌تر فایل gzip خام روی دیسک
+                // با مجوز پیش‌فرض بود (IP/ایمیل/context برای هر ریشهٔ دسترسی‌دار).
+                // IV ۱۶ بایتی در سرآیند فایل است؛ فرمت: [16B IV][ciphertext].
+                $encFile = $this->encryptArchiveFile($gzFile);
+                if ($encFile === null) {
+                    // رمزنگاری ممکن نبود (کلید نامعتبر/openssl غایب) — رها نکن؛
+                    // حداقل مجوز را ببند و در لاگ هشدار بده.
+                    @chmod($gzFile, 0600);
+                    $this->log('warning', 'audit_trail.archive.encryption_unavailable', [
+                        'channel' => 'audit_trail',
+                        'file' => basename($gzFile),
+                    ]);
+                    $finalFile = $gzFile;
+                } else {
+                    $finalFile = $encFile;
+                }
+
                 $deleted = 0;
                 do {
                     $batch = $this->auditTrailModel->deleteOlderThan($cutoff, 5000, true);
                     $deleted += $batch;
                 } while ($batch === 5000);
 
-                // L-SRV-02 Fix: پاکسازی خودکار آرشیوهای فشرده قدیمی‌تر از ۹۰ روز جهت جلوگیری از پر شدن تدریجی هارد دیسک
-                $purgedArchivesCount = $this->purgeOldArchiveFiles($archiveDir, 90);
+                // 🛡️ FIX-S31-13: نگهداری آرشیف قابل پیکربندی با حداقل ۳۶۵ روز —
+                // قبلاً ۹۰ روز بود و «حذف فیزیکی ممیزی ممنوع» عملاً ۱۲۰ روز می‌شد
+                // (ناقص برای الزامات انطباق مالی/امنیتی).
+                $retentionDays = max(365, int_value(config('audit.archive_retention_days', 365)));
+                // L-SRV-02 Fix: پاکسازی خودکار آرشیوهای قدیمی‌تر از بازهٔ نگهداری
+                $purgedArchivesCount = $this->purgeOldArchiveFiles($archiveDir, $retentionDays);
 
-                $this->logger->info('audit_trail.archive.completed', [
+                $this->log('info', 'audit_trail.archive.completed', [
                     'channel' => 'audit_trail',
                     'cutoff' => $cutoff,
                     'archived' => $total,
                     'deleted' => $deleted,
-                    'file' => basename($gzFile),
-                    'size' => filesize($gzFile),
-                    'sha256' => hash_file('sha256', $gzFile),
+                    'file' => basename($finalFile),
+                    'size' => filesize($finalFile),
+                    'sha256' => hash_file('sha256', $finalFile),
+                    'retention_days' => $retentionDays,
                     'purged_archives' => $purgedArchivesCount,
                 ]);
 
                 return [
                     'archived' => $total,
                     'deleted' => $deleted,
-                    'file' => $gzFile,
+                    'file' => $finalFile,
                     'cutoff' => $cutoff,
-                    'size' => filesize($gzFile),
+                    'size' => filesize($finalFile),
                     'purged_archives' => $purgedArchivesCount,
                 ];
             } finally {
@@ -300,7 +376,7 @@ class AuditTrail
                 fclose($lock);
             }
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.archive.failed', [
+            $this->log('error', 'audit_trail.archive.failed', [
                 'channel' => 'audit_trail',
                 'days' => $days,
                 'error' => $e->getMessage(),
@@ -317,12 +393,13 @@ class AuditTrail
             ];
         }
     }
+    /** @return list<\stdClass> */
     public function getForUser(int $userId, int $limit = 50): array
     {
         try {
             return $this->auditTrailModel->getForUser($userId, $limit);
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.get_for_user.failed', [
+            $this->log('error', 'audit_trail.get_for_user.failed', [
                 'channel' => 'audit_trail',
                 'user_id' => $userId,
                 'limit' => $limit,
@@ -332,6 +409,7 @@ class AuditTrail
         }
     }
 
+    /** @return array<string, mixed> */
     public function getAll(
         int $page = 1,
         int $perPage = 50,
@@ -344,7 +422,7 @@ class AuditTrail
         try {
             return $this->auditTrailModel->getAll($page, $perPage, $event, $userId, $search, $dateFrom, $dateTo);
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.get_all.failed', [
+            $this->log('error', 'audit_trail.get_all.failed', [
                 'channel' => 'audit_trail',
                 'error' => $e->getMessage(),
             ]);
@@ -360,12 +438,13 @@ class AuditTrail
     /**
      * لیست انواع eventهای موجود در audit_trail
      */
+    /** @return list<\stdClass> */
     public function getEventTypes(): array
     {
         try {
             return $this->auditTrailModel->getEventTypes();
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.get_event_types.failed', [
+            $this->log('error', 'audit_trail.get_event_types.failed', [
                 'channel' => 'audit_trail',
                 'error' => $e->getMessage(),
                 'exception' => get_class($e),
@@ -379,12 +458,13 @@ class AuditTrail
     /**
      * آمار کلی audit در بازه زمانی
      */
+    /** @return array<string, mixed> */
     public function getStats(?string $dateFrom = null, ?string $dateTo = null): array
     {
         try {
             return $this->auditTrailModel->getStats($dateFrom, $dateTo);
         } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.get_stats.failed', [
+            $this->log('error', 'audit_trail.get_stats.failed', [
                 'channel' => 'audit_trail',
                 'date_from' => $dateFrom,
                 'date_to' => $dateTo,
@@ -402,82 +482,65 @@ class AuditTrail
         }
     }
 
-    public function cleanup(int $days = 365, bool $bypassCompliance = false): int
-    {
-        try {
-            return $this->auditTrailModel->cleanupOlderThan($days, $bypassCompliance);
-        } catch (\Throwable $e) {
-            $this->logger->error('audit_trail.cleanup.failed', [
-                'channel' => 'audit_trail',
-                'days' => $days,
-                'error' => $e->getMessage(),
-            ]);
-            return 0;
-        }
-    }
-
-    private function sanitizeEvent(string $event): string
-    {
-        // حذف کاراکترهای خاص
-        $event = preg_replace('/[^a-zA-Z0-9_.\-:]/', '', $event);
-        
-        // محدود کردن طول
-        return substr($event, 0, 100);
-    }
-
-    private function sanitizeContext(array $context): array
-    {
-        $sensitiveKeys = ['password', 'token', 'secret', 'api_key', 'private_key', 'card_number', 'sheba', 'iban'];
-        
-        // Mask sensitive keys at any level recursively
-        $masked = $context;
-        array_walk_recursive($masked, function (&$value, $key) use ($sensitiveKeys) {
-            $k = strtolower((string)$key);
-            foreach ($sensitiveKeys as $field) {
-                if (str_contains($k, $field)) {
-                    $value = '[REDACTED]';
-                    return;
-                }
-            }
-
-            if (is_string($value) && mb_strlen($value) > 2000) {
-                $value = mb_substr($value, 0, 2000) . '...';
-            }
-        });
-
-        // Limit array depth to prevent size explosion
-        return $this->limitArrayDepth($masked, 5);
-    }
-
-    private function limitArrayDepth(array $array, int $maxDepth, int $currentDepth = 0): array
-    {
-        if ($currentDepth >= $maxDepth) {
-            return ['[MAX_DEPTH_REACHED]'];
-        }
-        
-        $result = [];
-        foreach ($array as $key => $value) {
-            if (is_array($value)) {
-                $result[$key] = $this->limitArrayDepth($value, $maxDepth, $currentDepth + 1);
-            } else {
-                $result[$key] = $value;
-            }
-        }
-        
-        return $result;
-    }
-
     /**
      * L-SRV-02 Fix: حذف فیزیکی فایل‌های فشرده آرشیو خیلی قدیمی جهت آزادسازی خودکار فضای دیسک
      */
-    private function purgeOldArchiveFiles(string $archiveDir, int $retentionDays = 90): int
+    /**
+     * 🛡️ FIX-S31-13: رمزنگاری آرشیو — AES-256-CTR با کلید sha256(APP_KEY).
+     * فرمت: [16 بایت IV][ciphertext]. خروجی: مسیر .enc یا null اگر ناموفق.
+     * فایل خام بعد از موفقیت unlink می‌شود.
+     */
+    private function encryptArchiveFile(string $gzFile): ?string
+    {
+        try {
+            $rawKey = str_value(env('APP_KEY', ''));
+            if ($rawKey === '') {
+                return null;
+            }
+            // پشتیبانی از پیشوندهای base64: (لاراول‌مانند) و hex خام ۶۴ نویسنده
+            if (str_starts_with($rawKey, 'base64:')) {
+                $decoded = base64_decode(substr($rawKey, 7), true);
+                $keyMaterial = is_string($decoded) && $decoded !== '' ? $decoded : $rawKey;
+            } else {
+                $keyMaterial = $rawKey;
+            }
+            $key = hash('sha256', $keyMaterial, true); // ۳۲ بایت برای AES-256
+            $iv = random_bytes(16);
+            $plain = (string)file_get_contents($gzFile);
+            if ($plain === '') {
+                return null;
+            }
+            $cipher = openssl_encrypt($plain, 'aes-256-ctr', $key, OPENSSL_RAW_DATA, $iv);
+            if ($cipher === false) {
+                return null;
+            }
+            $encFile = $gzFile . '.enc';
+            if (@file_put_contents($encFile, $iv . $cipher) === false) {
+                return null;
+            }
+            if (!@chmod($encFile, 0600)) {
+                // مجوز اعمال نشد (مثلاً fs خاص) — فایل معتبر است؛ هشدار در لاگ
+                $this->log('warning', 'audit_trail.archive.chmod_failed', ['file' => basename($encFile)]);
+            }
+            @unlink($gzFile);
+            return $encFile;
+        } catch (\Throwable $e) {
+            $this->log('warning', 'audit_trail.archive.encrypt_failed', ['error' => $e->getMessage()]);
+            return null;
+        }
+    }
+
+    private function purgeOldArchiveFiles(string $archiveDir, int $retentionDays = 365): int
     {
         $purged = 0;
         try {
             if (!is_dir($archiveDir)) {
                 return 0;
             }
-            $files = glob($archiveDir . '/audit_*.jsonl.gz');
+            $files = array_merge(
+                (array)(glob($archiveDir . '/audit_*.jsonl.gz') ?: []),
+                (array)(glob($archiveDir . '/audit_*.jsonl.gz.enc') ?: [])
+            );
             if (!$files) {
                 return 0;
             }
@@ -491,9 +554,8 @@ class AuditTrail
                 }
             }
         } catch (\Throwable $e) {
-            $this->logger->warning('audit_trail.purge_archives.failed', ['error' => $e->getMessage()]);
+            $this->log('warning', 'audit_trail.purge_archives.failed', ['error' => $e->getMessage()]);
         }
         return $purged;
     }
 }
-

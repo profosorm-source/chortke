@@ -28,6 +28,10 @@ class BehaviorAnalysisService
     /**
      * تحلیل کامل رفتار و برگرداندن گزارش + امتیاز
      */
+    /**
+     * @param array<string, mixed> $signals
+     * @return array<string, mixed>
+     */
     public function analyze(array $signals): array
     {
         $score = $this->scoring->calculateBehaviorScore($signals);
@@ -47,6 +51,10 @@ class BehaviorAnalysisService
         ];
     }
 
+    /**
+     * @param array<string, mixed> $signals
+     * @param list<string> $patterns
+     */
     public function isBotLike(array $signals, array $patterns = []): bool
     {
         if (!empty($patterns)) {
@@ -55,59 +63,86 @@ class BehaviorAnalysisService
                 || in_array('bot_straight_movement', $patterns, true);
         }
 
-        $variance = (float)($signals['touch_timing_variance'] ?? 999);
-        $tapCount = (int)($signals['tap_count'] ?? 0);
-        $scrollCount = (int)($signals['scroll_count'] ?? 0);
-        $avgDelay = (float)($signals['avg_action_delay_ms'] ?? 9999);
+        $variance = float_value($signals['touch_timing_variance'] ?? 999);
+        $tapCount = int_value($signals['tap_count'] ?? 0);
+        $scrollCount = int_value($signals['scroll_count'] ?? 0);
+        $swipeCount = int_value($signals['swipe_count'] ?? 0);
+        $avgDelay = float_value($signals['avg_action_delay_ms'] ?? 9999);
 
         if ($variance < 5 && $tapCount > 5) return true;
-        if ($tapCount === 0 && $scrollCount === 0) return true;
+        // FIX-R60-T28-15: «صفر تعامل» برای تسک‌های منفعلِ تماشا (watch/view/…)
+        // طبیعی است — ربات‌شدنِ آن فقط برای تسک‌های تعاملی معتبر است. نوع تسک
+        // از سرور تزریق می‌شود (SocialTaskService::getExecutionTaskType) و
+        // فهرست انواع منفعل از تنظیمات اداره می‌شود.
+        if ($tapCount === 0 && $scrollCount === 0 && !$this->isPassiveTask($signals)) return true;
         if ($avgDelay < 50 && $tapCount > 3) return true;
 
         return false;
     }
 
+    /**
+     * آیا تسکِ این سیگنال‌ها «منفعل» است (تماشا/مشاهده که تعاملِ صفر در آن
+     * طبیعی است)؟ FIX-R60-T28-15 — فهرست انواع از تنظیمات
+     * (behavior_passive_task_types) قابل گسترش است.
+     *
+     * @param array<string, mixed> $signals
+     */
+    private function isPassiveTask(array $signals): bool
+    {
+        $taskType = strtolower(trim(str_value($signals['task_type'] ?? '')));
+        if ($taskType === '') {
+            return false;
+        }
+        $passiveList = strtolower(trim(str_value($this->appSettings->get('behavior_passive_task_types', 'watch,view,impression,listen'))));
+        $passive = array_map('trim', explode(',', $passiveList));
+        return in_array($taskType, $passive, true);
+    }
+
+    /** @param array<string, mixed> $signals */
     public function isFarmLike(array $signals): bool
     {
-        $sessionDuration = (int)($signals['session_duration'] ?? 0);
-        $expectedTime = (int)($signals['expected_time'] ?? 0);
-        $variance = (float)($signals['scroll_speed_variance'] ?? 999);
-        $scrollCount = (int)($signals['scroll_count'] ?? 0);
-        $blurCount = (int)($signals['app_blur_count'] ?? 0);
+        $sessionDuration = int_value($signals['session_duration'] ?? 0);
+        $expectedTime = int_value($signals['expected_time'] ?? 0);
+        $variance = float_value($signals['scroll_speed_variance'] ?? 999);
+        $scrollCount = int_value($signals['scroll_count'] ?? 0);
+        $blurCount = int_value($signals['app_blur_count'] ?? 0);
 
-        // MED-10: Relax threshold from 1s to 3s to mitigate human false positives, adjustable from admin dashboard
-        $maxTimeDiff = (int)$this->appSettings->get('behavior_farm_time_threshold', 3);
-
-        if ($expectedTime > 0 && abs($sessionDuration - $expectedTime) <= $maxTimeDiff) return true;
+        // FIX-R60-T28-15: قاعدهٔ «تکمیلِ دقیقاً روی زمان موردانتظار = farm» حذف
+        // شد — کاربرِ صادقی که دکمه را بلافاصله پس از فعال‌شدن تایمر می‌زند
+        // همین الگو را تولید می‌کند؛ جریمهٔ رفتارِ درست بود (−۲۰). سیگنال‌های
+        // واقعی farm (اسکرول خطی + جلسهٔ بلند بدون blur) باقی‌اند.
         if ($scrollCount > 3 && $variance < 2) return true;
         if ($sessionDuration > 60 && $blurCount === 0 && $scrollCount === 0) return true;
 
         return false;
     }
 
+    /**
+     * @param array<string, mixed> $signals
+     * @return list<string>
+     */
     public function detectPatterns(array $signals): array
     {
         $patterns = [];
 
-        $tapCount = (int)($signals['tap_count'] ?? 0);
-        $scrollCount = (int)($signals['scroll_count'] ?? 0);
-        $swipeCount = (int)($signals['swipe_count'] ?? 0);
-        $variance = (float)($signals['touch_timing_variance'] ?? 999);
-        $avgDelay = (float)($signals['avg_action_delay_ms'] ?? 0);
-        $hesitation = (int)($signals['hesitation_count'] ?? 0);
-        $blurCount = (int)($signals['app_blur_count'] ?? 0);
-        $sessionDuration = (int)($signals['session_duration'] ?? 0);
-        $activeTime = (int)($signals['active_time'] ?? 0);
-        $expectedTime = (int)($signals['expected_time'] ?? 60);
-        $scrollVariance = (float)($signals['scroll_speed_variance'] ?? 999);
-        $cameraScore = (int)($signals['camera_score'] ?? -1);
-
-        $maxTimeDiff = (int)$this->appSettings->get('behavior_farm_time_threshold', 3);
+        $tapCount = int_value($signals['tap_count'] ?? 0);
+        $scrollCount = int_value($signals['scroll_count'] ?? 0);
+        $swipeCount = int_value($signals['swipe_count'] ?? 0);
+        $variance = float_value($signals['touch_timing_variance'] ?? 999);
+        $avgDelay = float_value($signals['avg_action_delay_ms'] ?? 0);
+        $hesitation = int_value($signals['hesitation_count'] ?? 0);
+        $blurCount = int_value($signals['app_blur_count'] ?? 0);
+        $sessionDuration = int_value($signals['session_duration'] ?? 0);
+        $activeTime = int_value($signals['active_time'] ?? 0);
+        $scrollVariance = float_value($signals['scroll_speed_variance'] ?? 999);
+        $cameraScore = int_value($signals['camera_score'] ?? -1);
 
         if ($variance < 5 && $tapCount > 5) $patterns[] = 'bot_fixed_timing';
-        if ($tapCount === 0 && $scrollCount === 0 && $swipeCount === 0) $patterns[] = 'bot_no_interaction';
+        // FIX-R60-T28-15: تسک‌های منفعلِ تماشا از این الگو مستثنا شدند
+        if ($tapCount === 0 && $scrollCount === 0 && $swipeCount === 0 && !$this->isPassiveTask($signals)) $patterns[] = 'bot_no_interaction';
         if ($avgDelay > 0 && $avgDelay < 80 && $tapCount > 3) $patterns[] = 'bot_straight_movement';
-        if ($expectedTime > 0 && abs($sessionDuration - $expectedTime) <= $maxTimeDiff && $sessionDuration > 0) $patterns[] = 'farm_exact_timing';
+        // FIX-R60-T28-15: الگوی farm_exact_timing حذف شد — تکمیلِ به‌موقعِ
+        // تسکِ تایمردار، رفتارِ موردانتظارِ کاربر صادق است نه شواهد فارمینگ.
         if ($scrollCount > 2 && $scrollVariance < 3) $patterns[] = 'farm_linear_scroll';
         if ($hesitation > 1 && $avgDelay > 300) $patterns[] = 'human_hesitation';
 
@@ -128,6 +163,7 @@ class BehaviorAnalysisService
         return $patterns;
     }
 
+    /** @param list<string> $patterns */
     public function needsCameraVerification(float $currentTaskScore, array $patterns): bool
     {
         if ($currentTaskScore < 50 && $currentTaskScore >= 25) {
@@ -139,20 +175,24 @@ class BehaviorAnalysisService
         return false;
     }
 
+    /**
+     * @param array<string, mixed> $signals
+     * @return array<string, mixed>
+     */
     public function summarize(array $signals): array
     {
         return [
-            'tap_count' => (int)($signals['tap_count'] ?? 0),
-            'scroll_count' => (int)($signals['scroll_count'] ?? 0),
-            'swipe_count' => (int)($signals['swipe_count'] ?? 0),
-            'session_duration' => (int)($signals['session_duration'] ?? 0),
-            'active_time' => (int)($signals['active_time'] ?? 0),
-            'app_blur_count' => (int)($signals['app_blur_count'] ?? 0),
-            'hesitation_count' => (int)($signals['hesitation_count'] ?? 0),
-            'avg_action_delay' => round((float)($signals['avg_action_delay_ms'] ?? 0)),
-            'touch_variance' => round((float)($signals['touch_timing_variance'] ?? 0), 2),
-            'scroll_variance' => round((float)($signals['scroll_speed_variance'] ?? 0), 2),
-            'camera_score' => (int)($signals['camera_score'] ?? -1),
+            'tap_count' => int_value($signals['tap_count'] ?? 0),
+            'scroll_count' => int_value($signals['scroll_count'] ?? 0),
+            'swipe_count' => int_value($signals['swipe_count'] ?? 0),
+            'session_duration' => int_value($signals['session_duration'] ?? 0),
+            'active_time' => int_value($signals['active_time'] ?? 0),
+            'app_blur_count' => int_value($signals['app_blur_count'] ?? 0),
+            'hesitation_count' => int_value($signals['hesitation_count'] ?? 0),
+            'avg_action_delay' => round(float_value($signals['avg_action_delay_ms'] ?? 0)),
+            'touch_variance' => round(float_value($signals['touch_timing_variance'] ?? 0), 2),
+            'scroll_variance' => round(float_value($signals['scroll_speed_variance'] ?? 0), 2),
+            'camera_score' => int_value($signals['camera_score'] ?? -1),
         ];
     }
 }

@@ -9,7 +9,6 @@ use App\Services\AntiFraud\BrowserFingerprintService;
 use App\Services\AntiFraud\SessionAnomalyService;
 use App\Services\AuditTrail;
 use App\Contracts\NotificationServiceInterface;
-use App\Models\SocialTaskExecutionModel;
 use App\Services\Settings\AppSettings;
 use App\Services\Gamification\TrustService;
 use App\Enums\ModuleContext;
@@ -31,95 +30,43 @@ class SilentAntiFraudService
         'clean'  => ['task_ratio' => 1.00, 'reward_ratio' => 1.00],
     ];
 
-    private SocialTaskExecutionModel $model;
-    private IPQualityService $ipService;
-    private SessionAnomalyService $sessionService;
     private TrustService $trustService;
     private UserService $userService;
     private AppSettings $appSettings;
+
+    #[\Core\Attributes\Inject]
+    protected \Core\Container $container;
+
     public function __construct(
-        SocialTaskExecutionModel $model,
-        IPQualityService $ipService,
-        SessionAnomalyService $sessionService,
         TrustService $trustService,
         UserService $userService,
-        AppSettings $appSettings
-    ) {        $this->model = $model;
-        $this->ipService = $ipService;
-        $this->sessionService = $sessionService;
-        $this->trustService = $trustService;
+        AppSettings $appSettings,
+        private ?\App\Jobs\SocialTask\CalculateSilentRiskScoreJob $calculateRiskScoreJob = null,
+        private ?\App\Jobs\SocialTask\DecideSilentAntiFraudJob $decideJob = null,
+    ) {        $this->trustService = $trustService;
         $this->userService = $userService;
         $this->appSettings = $appSettings;
-}
+        // 🧹 DI-CLEANUP (2026-08-24): سازنده فقط برای ساخت دستی (tests) است؛
+        // نمونههای تولیدی همیشه از کانتینر ساخته میشوند و #[Inject] پراپرتی را پر میکند.
+    }
 
     /**
      * Risk Score ترکیبی
      */
+    /**
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
     public function calculateRiskScore(int $userId, array $context = []): array
     {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\SocialTask\CalculateSilentRiskScoreJob::class);
+        $job = $this->calculateRiskScoreJob ?? $this->container->make(\App\Jobs\SocialTask\CalculateSilentRiskScoreJob::class);
         return $job->handle($userId, $context);
     }
 
 
-    private function _calculateRiskScore(int $userId, array $context = []): array
-    {
-        $ip = (string)($context['ip'] ?? '');
-        $sessionId = (string)($context['session_id'] ?? '');
-        $fingerprint = (string)($context['fingerprint'] ?? '');
-
-        $components = [];
-        $totalScore = 0.0;
-
-        // MED-19: Upgrade hardcoded risk components weights to dynamically fetch from system configuration
-        $weightIp      = (float)$this->appSettings->get('risk_weight_ip', 0.35);
-        $weightSession = (float)$this->appSettings->get('risk_weight_session', 0.25);
-        $weightMulti   = (float)$this->appSettings->get('risk_weight_multi', 0.25);
-        $weightPattern = (float)$this->appSettings->get('risk_weight_pattern', 0.15);
-
-        // ۱. IP Quality
-        if ($ip !== '') {
-            $ipResult = $this->ipService->check($ip);
-            $ipScore = (int)($ipResult['score'] ?? 0);
-            $components['ip'] = [
-                'score' => $ipScore,
-                'reasons' => $ipResult['reasons'] ?? [],
-            ];
-            $totalScore += $ipScore * $weightIp;
-        }
-
-        // ۲. Session Anomaly
-        if ($sessionId !== '') {
-            $sessionResult = $this->sessionService->analyze($userId, $sessionId);
-            $sessionScore = (int)($sessionResult['score'] ?? 0);
-            $components['session'] = [
-                'score' => $sessionScore,
-                'anomalies' => $sessionResult['anomalies'] ?? [],
-            ];
-            $totalScore += $sessionScore * $weightSession;
-        }
-
-        // ۳. Multi-Account Detection
-        $multiResult = $this->detectMultiAccount($userId, $ip, $fingerprint);
-        $components['multi_account'] = $multiResult;
-        $totalScore += $multiResult['score'] * $weightMulti;
-
-        // ۴. Pattern Anomaly
-        $patternResult = $this->detectPatternAnomaly($userId);
-        $components['pattern'] = $patternResult;
-        $totalScore += $patternResult['score'] * $weightPattern;
-
-        $finalScore = (int)min(100, $totalScore);
-
-        return [
-            'risk_score' => $finalScore,
-            'components' => $components,
-            'is_high_risk' => $finalScore > 50,
-        ];
-    }
-
     /**
-     * تصمیم نهایی برای یک execution
+     * @param array<string, mixed> $riskResult
+     * @return array<string, mixed>
      */
     public function decide(
         int   $userId,
@@ -127,20 +74,21 @@ class SilentAntiFraudService
         float $taskScore,
         array $riskResult
     ): array {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\SocialTask\DecideSilentAntiFraudJob::class);
+        $job = $this->decideJob ?? $this->container->make(\App\Jobs\SocialTask\DecideSilentAntiFraudJob::class);
         return $job->handle($userId, $executionId, $taskScore, $riskResult);
     }
 
 
+    /** @return array<string, mixed> */
     public function getRestrictionLevel(int $userId): array
     {
         $userObj = $this->userService->findById($userId);
         $trustScore = $userObj ? $this->trustService->getTrustScore($userObj, ModuleContext::SOCIAL_TASKS) : 50.0;
 
         // LOW-11: Scale static hardcoded boundaries into injectable dynamic thresholds
-        $highLimit   = (int)$this->appSettings->get('restriction_trust_limit_high', 20);
-        $mediumLimit = (int)$this->appSettings->get('restriction_trust_limit_medium', 40);
-        $lowLimit    = (int)$this->appSettings->get('restriction_trust_limit_low', 60);
+        $highLimit   = int_value($this->appSettings->get('restriction_trust_limit_high', 20));
+        $mediumLimit = int_value($this->appSettings->get('restriction_trust_limit_medium', 40));
+        $lowLimit    = int_value($this->appSettings->get('restriction_trust_limit_low', 60));
 
         if ($trustScore < $highLimit) {
             $level = 'high';
@@ -152,11 +100,14 @@ class SilentAntiFraudService
             $level = 'clean';
         }
 
-        $levels = $this->appSettings->get('antifraud_restriction_levels', self::DEFAULT_RESTRICTION_LEVELS);
+        $levelsRaw = $this->appSettings->get('antifraud_restriction_levels', self::DEFAULT_RESTRICTION_LEVELS);
+        $levels = is_array($levelsRaw) ? $levelsRaw : self::DEFAULT_RESTRICTION_LEVELS;
+        $selectedRaw = $levels[$level] ?? $levels['clean'] ?? self::DEFAULT_RESTRICTION_LEVELS['clean'];
+        $selected = is_array($selectedRaw) ? $selectedRaw : self::DEFAULT_RESTRICTION_LEVELS['clean'];
 
         return array_merge(
             ['level' => $level, 'trust_score' => $trustScore],
-            $levels[$level] ?? $levels['clean'] ?? self::DEFAULT_RESTRICTION_LEVELS['clean']
+            $selected
         );
     }
 
@@ -166,78 +117,36 @@ class SilentAntiFraudService
         return (int)ceil($available * $restriction['task_ratio']);
     }
 
-    public function adjustedReward(int $userId, float $originalReward): float
+    public function adjustedReward(int $userId, string $originalReward, string $currency = 'IRT'): string
     {
         $restriction = $this->getRestrictionLevel($userId);
-        return round($originalReward * $restriction['reward_ratio'], 2);
-    }
-
-    private function detectMultiAccount(int $userId, string $ip, string $fingerprint): array
-    {
-        $score = 0;
-        $reasons = [];
-
-        if ($ip !== '') {
-            $count = $this->model->getRecentExecutionsByIp($ip, $userId);
-
-            // MED-21: Convert fixed IP repetition counts to configurable admin rules
-            $highLimit = (int)$this->appSettings->get('antifraud_ip_threshold_high', 5);
-            $lowLimit  = (int)$this->appSettings->get('antifraud_ip_threshold_low', 2);
-
-            if ($count >= $highLimit) {
-                $score += 60;
-                $reasons[] = "IP مشترک با {$count} کاربر دیگر";
-            } elseif ($count >= $lowLimit) {
-                $score += 30;
-                $reasons[] = "IP مشترک با {$count} کاربر دیگر";
-            }
-        }
-
-        if ($fingerprint !== '') {
-            $fpCount = $this->model->getSharedFingerprintUsers($fingerprint, $userId);
-            if ($fpCount >= 1) {
-                $score += 50;
-                $reasons[] = "Device fingerprint با {$fpCount} حساب دیگر مشترک است";
-            }
-        }
-
-        return ['score' => min(100, $score), 'reasons' => $reasons];
-    }
-
-    private function detectPatternAnomaly(int $userId): array
-    {
-        $score = 0;
-        $reasons = [];
-
-        $recent = $this->model->getRapidTaskStats($userId, 10);
-        $cnt = (int)($recent->cnt ?? 0);
-        $stddev = (float)($recent->stddev_time ?? 999);
-        $avgTime = (float)($recent->avg_time ?? 0);
-
-        if ($cnt >= 5) {
-            $score += 40;
-            $reasons[] = "{$cnt} تسک در ۱۰ دقیقه اخیر";
-
-            if ($stddev < 2 && $avgTime > 0) {
-                $score += 30;
-                $reasons[] = 'زمان‌های انجام یکسان (الگوی Bot)';
-            }
-            $userObj = $this->userService->findById($userId);
-            if ($userObj) {
-                $this->trustService->evaluate($userObj, ModuleContext::SOCIAL_TASKS, 'minor_violation', ['reason' => 'rapid_task_pattern']);
-            }
-        }
-
-        return ['score' => min(100, $score), 'reasons' => $reasons, 'details' => ['tasks_in_10min' => $cnt]];
+        // FIX-R60-T28-15: ارزِ پاداش از فراخوان می‌آید — هاردکدِ IRT مبلغ USDT
+        // را با مقیاس/رندِ ریالی (scale ارز در Money) می‌شکست.
+        $money = \Core\ValueObjects\Money::of($originalReward, strtoupper($currency));
+        $percent = bcmul(str_value($restriction['reward_ratio']), '100', 4);
+        return $money->percentage($percent)->getAmount();
     }
 
     /**
-     * امتیازدهی به یک اجرا
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
      */
     public function scoreExecution(object $exec, array $payload): array
     {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\SocialTask\ScoreSilentAntiFraudExecutionJob::class);
-        return $job->handle($exec, $payload);
+        // 🛡️ Inline scoring — previously delegated to a broken Job that has been removed.
+        // This method is available but has 0 callers; wire it when silent anti-fraud scoring is needed.
+        $userId = (int)($exec->user_id ?? $payload['user_id'] ?? 0);
+        $score  = $this->calculateRiskScore($userId, $payload);
+        $modifier = $this->getTrustModifier($userId);
+
+        return [
+            'success'      => true,
+            'risk_score'   => $score['risk_score'] ?? 0,
+            'risk_level'   => $score['risk_level'] ?? 'low',
+            'trust_modifier' => $modifier,
+            'user_id'      => $userId,
+            'execution_id' => (int)($exec->id ?? 0),
+        ];
     }
 
 
@@ -246,16 +155,16 @@ class SilentAntiFraudService
         $userObj = $this->userService->findById($userId);
         $trust = $userObj ? $this->trustService->getTrustScore($userObj, ModuleContext::SOCIAL_TASKS) : 50.0;
 
-        $threshHigh = (float)$this->appSettings->get('trust_thresh_high', 80.0);
-        $threshMed  = (float)$this->appSettings->get('trust_thresh_med', 60.0);
-        $threshLow  = (float)$this->appSettings->get('trust_thresh_low', 40.0);
-        $threshCrit = (float)$this->appSettings->get('trust_thresh_crit', 20.0);
+        $threshHigh = float_value($this->appSettings->get('trust_thresh_high', 80.0));
+        $threshMed  = float_value($this->appSettings->get('trust_thresh_med', 60.0));
+        $threshLow  = float_value($this->appSettings->get('trust_thresh_low', 40.0));
+        $threshCrit = float_value($this->appSettings->get('trust_thresh_crit', 20.0));
 
-        $modHigh     = (float)$this->appSettings->get('trust_mod_high', 10.0);
-        $modMed      = (float)$this->appSettings->get('trust_mod_med', 5.0);
-        $modLow      = (float)$this->appSettings->get('trust_mod_low', 0.0);
-        $modCrit     = (float)$this->appSettings->get('trust_mod_crit', -5.0);
-        $modVeryCrit = (float)$this->appSettings->get('trust_mod_verycrit', -10.0);
+        $modHigh     = float_value($this->appSettings->get('trust_mod_high', 10.0));
+        $modMed      = float_value($this->appSettings->get('trust_mod_med', 5.0));
+        $modLow      = float_value($this->appSettings->get('trust_mod_low', 0.0));
+        $modCrit     = float_value($this->appSettings->get('trust_mod_crit', -5.0));
+        $modVeryCrit = float_value($this->appSettings->get('trust_mod_verycrit', -10.0));
 
         if ($trust >= $threshHigh) return $modHigh;
         if ($trust >= $threshMed)  return $modMed;
@@ -265,6 +174,10 @@ class SilentAntiFraudService
         return $modVeryCrit;
     }
 
+    /**
+     * @param array<string, mixed> $score
+     * @return array<string, mixed>
+     */
     public function decisionFromScore(array $score): array
     {
         // Simple mapping for now, can be expanded

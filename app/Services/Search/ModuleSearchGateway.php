@@ -19,6 +19,8 @@ use Core\Database;
  */
 final class ModuleSearchGateway extends AbstractSearchGateway
 {
+
+
     private AdminSearchGateway $reader;
     private SearchProjectionRepository $projection;
     private bool $projectionEnabled;
@@ -36,74 +38,130 @@ final class ModuleSearchGateway extends AbstractSearchGateway
         parent::__construct($db, $logger, $schema);
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchSocialTasks(array $filters, int $limit, int $offset): array
     {
         $filters['type'] = $filters['type'] ?? 'social_task';
-        return $this->reader->searchAdTasks((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->quickSearchAds(new SearchQuery(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset))->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchInfluencers(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchInfluencersAdmin((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->searchInfluencersAdmin(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, facets: array<mixed>, source?: string}
+     */
     public function searchVitrine(array $filters, int $limit, int $offset): array
     {
-        return $this->searchVitrineRead((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->searchVitrineRead(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchCustomTasks(array $filters, int $limit, int $offset): array
     {
         $filters['type'] = 'custom_task';
-        return $this->reader->searchAdTasks((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->quickSearchAds(new SearchQuery(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset))->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchInvestments(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchInvestments((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->searchInvestments(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchPredictions(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchRegistered('prediction', (string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
+        return $this->reader->searchRegistered('prediction', str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchLotteries(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchRegistered('lottery', (string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
+        return $this->reader->searchRegistered('lottery', str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchContents(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchContent((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->searchContent(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchCoupons(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchRegistered('coupons', (string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
+        return $this->reader->searchRegistered('coupons', str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchTickets(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchTicketsAdmin((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->searchTicketsAdmin(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchSeoAds(array $filters, int $limit, int $offset): array
     {
         $filters['type'] = 'seo';
-        return $this->reader->searchAdTasks((string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset);
+        return $this->reader->quickSearchAds(new SearchQuery(str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset))->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchDirectMessages(array $filters, int $limit, int $offset): array
     {
-        return $this->reader->searchRegistered('direct_messages', (string)($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
+        return $this->reader->searchRegistered('direct_messages', str_value($filters['q'] ?? $filters['search'] ?? ''), $filters, $limit, $offset)->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>}
+     */
     public function searchRegistered(string $module, string $term, array $filters = [], int $limit = 20, int $offset = 0): array
     {
         return $this->reader->searchRegistered($module, $term, $filters, $limit, $offset)->toArray();
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int, facets: array<mixed>, source?: string}
+     */
     private function searchVitrineRead(string $q, array $filters, int $limit, int $offset): array
     {
         $limit = max(1, min(100, $limit));
@@ -123,6 +181,8 @@ final class ModuleSearchGateway extends AbstractSearchGateway
 
         // ── مسیر fallback: جدول live با FULLTEXT (از طریق پایه) ──
         if (!$this->tableExists('vitrine_listings')) {
+            // FIX-M1M11: مسیر خروج زودهنگام هم cap سشن را بازنشانی می‌کند
+            $this->projection->resetGracefulTimeout();
             return ['items' => [], 'total' => 0, 'facets' => []];
         }
 
@@ -138,27 +198,53 @@ final class ModuleSearchGateway extends AbstractSearchGateway
             if (!empty($filters[$filter])) {
                 $key = 'f_' . $filter;
                 $where[] = "vl.{$filter} = :{$key}";
-                $params[$key] = (string)$filters[$filter];
+                $params[$key] = str_value($filters[$filter]);
             }
         }
 
         if (!empty($filters['min_price'])) {
             $where[] = 'vl.price_usdt >= :min_price';
-            $params['min_price'] = (float)$filters['min_price'];
+            $params['min_price'] = float_value($filters['min_price']);
         }
         if (!empty($filters['max_price'])) {
             $where[] = 'vl.price_usdt <= :max_price';
-            $params['max_price'] = (float)$filters['max_price'];
+            $params['max_price'] = float_value($filters['max_price']);
         }
 
         $whereSql = implode(' AND ', $where);
         try {
             $total = (int)$this->db->fetchColumn("SELECT COUNT(*) FROM vitrine_listings vl WHERE {$whereSql}", $params);
-            $items = $this->db->fetchAll("SELECT vl.* FROM vitrine_listings vl WHERE {$whereSql} ORDER BY vl.created_at DESC LIMIT {$limit} OFFSET {$offset}", $params);
-            return ['items' => $items, 'total' => $total, 'facets' => [], 'source' => 'live'];
+            $rawItems = $this->db->fetchAll("SELECT vl.* FROM vitrine_listings vl WHERE {$whereSql} ORDER BY vl.created_at DESC LIMIT {$limit} OFFSET {$offset}", $params);
         } catch (\Throwable $e) {
             $this->logger->warning('search.vitrine_failed', ['error' => $e->getMessage()]);
             return ['items' => [], 'total' => 0, 'facets' => []];
+        } finally {
+            // FIX-M1M11: cap دوثانیه‌ای سشن — درهمان اتصال بلافاصله بازنشانی می‌شود؛
+            // نشت به کوئری‌های بعدی/workerهای طولانی‌عمر بسته شد (تور نجات shutdown)
+            $this->projection->resetGracefulTimeout();
         }
+
+        // A malformed database result is an internal contract violation; do
+        // not hide it behind an empty search response.
+        $items = $this->toObjectArray($rawItems);
+        return ['items' => $items, 'total' => $total, 'facets' => [], 'source' => 'live'];
+    }
+
+    /** @return list<\stdClass> */
+    private function toObjectArray(mixed $rows): array
+    {
+        if (!is_array($rows) || !array_is_list($rows)) {
+            throw new \UnexpectedValueException('Vitrine database result must be an array of rows.');
+        }
+
+        /** @var list<\stdClass> $result */
+        $result = [];
+        foreach ($rows as $row) {
+            if (!$row instanceof \stdClass) {
+                throw new \UnexpectedValueException('Vitrine database rows must be stdClass values.');
+            }
+            $result[] = $row;
+        }
+        return $result;
     }
 }

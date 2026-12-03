@@ -11,23 +11,40 @@ use Core\Database;
 
 class WalletQueryService
 {
-private Wallet $walletModel;
+    /**
+     * Centralized toObject (root-cause normalization for DB results).
+     * Guarantees object (never array/mixed) before any ->prop access.
+     */
+    private function toObject(mixed $data): ?\stdClass
+    {
+        if ($data === null || $data === false) return null;
+        if ($data instanceof \stdClass) return $data;
+        if (is_object($data) || is_array($data)) return (object)(array)$data;
+        return (object)[$data];
+    }
+
+
+    private Wallet $walletModel;
     private Transaction $transactionModel;
+    private \App\Models\TransactionQuery $transactionQuery;
     private AppSettings $appSettings;
+    private Database $db;
 
     public function __construct(
         Database $db,
         Wallet $walletModel,
         Transaction $transactionModel,
+        \App\Models\TransactionQuery $transactionQuery,
         AppSettings $appSettings
     ) {
         $this->db = $db;
         $this->walletModel = $walletModel;
         $this->transactionModel = $transactionModel;
+        $this->transactionQuery = $transactionQuery;
         $this->appSettings = $appSettings;
     }
 
-    public function getOrCreateWallet(int $userId): ?object
+    public function getOrCreateWallet(int $userId): ?\stdClass
     {
         $sql = "INSERT IGNORE INTO wallets (user_id, created_at, updated_at)
                 VALUES (:user_id, NOW(), NOW())";
@@ -36,6 +53,7 @@ private Wallet $walletModel;
         return $this->walletModel->findByUserId($userId);
     }
 
+    /** @return array<string, string|null> */
     public function getWalletBalances(int $userId): array
     {
         $wallet = $this->getOrCreateWallet($userId);
@@ -45,11 +63,16 @@ private Wallet $walletModel;
 
         $irtBalance = (string)($wallet->balance_irt ?? '0');
         $irtLocked = (string)($wallet->locked_irt ?? '0');
-        $irtAvailable = \Core\ValueObjects\Money::fromString((string)($irtBalance))->subtract(\Core\ValueObjects\Money::fromString((string)($irtLocked)))->getAmount();
+        // S4-L3 FIX (S33-B4 audit): قرارداد کیف پول: هنگام hold، هم‌زمان
+        // balance -= amount و locked += amount می‌شود؛ یعنی balance از قبل
+        // locked را کسر کرده است. کسر مجدد locked اینجا، available را کمتر از
+        // واقعیت نشان می‌داد (available = balance).
+        $irtAvailable = $irtBalance;
 
         $usdtBalance = (string)($wallet->balance_usdt ?? '0');
         $usdtLocked = (string)($wallet->locked_usdt ?? '0');
-        $usdtAvailable = \Core\ValueObjects\Money::fromString((string)($usdtBalance))->subtract(\Core\ValueObjects\Money::fromString((string)($usdtLocked)))->getAmount();
+        // S4-L3 FIX: همان استدلال قرارداد hold برای USDT.
+        $usdtAvailable = $usdtBalance;
 
         return [
             'irt_balance'        => $irtBalance,
@@ -58,7 +81,7 @@ private Wallet $walletModel;
             'usdt_balance'       => $usdtBalance,
             'usdt_locked'        => $usdtLocked,
             'usdt_available'     => $usdtAvailable,
-            'last_withdrawal_at' => $wallet->last_withdrawal_at ?? null,
+            'last_withdrawal_at' => isset($wallet->last_withdrawal_at) ? str_value($wallet->last_withdrawal_at) : null,
         ];
     }
 
@@ -78,16 +101,24 @@ private Wallet $walletModel;
         return $wallet ? (bool)($wallet->is_frozen ?? 0) : false;
     }
 
+    /** @return array<string, mixed> */
     public function canWithdraw(int $userId, string $amount, string $currency = 'irt'): array
     {
         $result = ['can_withdraw' => false, 'message' => ''];
-        $scale = strtolower($currency) === 'usdt' ? 8 : 4;
+        // S4-L9 FIX (S33-B4 audit): یک‌بار normalize می‌شود تا مقایسهٔ بعدی
+        // min_withdraw (که قبلاً case-sensitive بود) با همان نسخهٔ نرمال‌شده انجام گیرد.
+        $currency = strtolower(trim((string)$currency));
+        // FIX-R36-W3 (F-A6a-07): dead local $scale removed (computed, never used).
 
         $balance = $this->db->inTransaction()
             ? $this->walletModel->getBalanceForUpdate($userId, $currency)
             : $this->walletModel->getBalance($userId, $currency);
-            
-        if (\Core\ValueObjects\Money::fromString((string)($amount))->isGreaterThan(\Core\ValueObjects\Money::fromString((string)($balance)))) {
+
+        $curLabel = $currency === 'usdt' ? 'USDT' : 'IRT';
+        // FIX-M12-03 (گزارش ماژول ۱۲): مقایسه‌ها ارز-آگاه — قبلاً fromString بدون currency
+        // بود و USDT در scale ۴ مقایسه می‌شد (ریزمقدار ۵ تا ۸ رقم صفر تلقی و برداشتِ
+        // معتبر رد می‌شد یا برعکس).
+        if (\Core\ValueObjects\Money::fromString((string)($amount), $curLabel)->isGreaterThan(\Core\ValueObjects\Money::fromString((string)($balance), $curLabel))) {
             $result['message'] = 'موجودی کافی نیست';
             return $result;
         }
@@ -97,12 +128,17 @@ private Wallet $walletModel;
             return $result;
         }
 
+        // FIX-R36-W3 (F-A6a-07): read the same keys the withdrawal guard and the validator
+        // enforce (min_withdrawal_irt / min_withdrawal_usdt, defaults 50000 / 10). The old keys
+        // (min_withdraw_irt default 10000 / min_withdraw_usdt default 5) were a second source of
+        // truth that told users 10,000 IRT sufficed while the guard rejected below 50,000.
         $minWithdrawal = ($currency === 'usdt')
-            ? (string)$this->appSettings->get('min_withdraw_usdt', '5.0')
-            : (string)$this->appSettings->get('min_withdraw_irt', '10000.0');
-            
-        if (\Core\ValueObjects\Money::fromString((string)($minWithdrawal))->isGreaterThan(\Core\ValueObjects\Money::fromString((string)($amount)))) {
-            $result['message'] = 'حداقل مبلغ برداشت ' . number_format((float)$minWithdrawal) . ' ' . ($currency === 'usdt' ? 'USDT' : 'تومان') . ' است';
+            ? str_value($this->appSettings->get('min_withdrawal_usdt', '10'))
+            : str_value($this->appSettings->get('min_withdrawal_irt', '50000'));
+
+        if (\Core\ValueObjects\Money::fromString((string)($minWithdrawal), $curLabel)->isGreaterThan(\Core\ValueObjects\Money::fromString((string)($amount), $curLabel))) {
+            $formattedMin = \Core\ValueObjects\Money::of((string)$minWithdrawal, $curLabel)->format();
+            $result['message'] = "حداقل مبلغ برداشت {$formattedMin} است";
             return $result;
         }
 
@@ -110,13 +146,14 @@ private Wallet $walletModel;
         return $result;
     }
 
-    public function getWalletSummary(int $userId): object
+    public function getWalletSummary(int $userId): \stdClass
     {
         $wallet = $this->getOrCreateWallet($userId);
-        $stats  = $this->transactionModel->getUserStats($userId);
+        $stats  = $this->transactionQuery->getUserStats($userId);
 
-        $totalIrt = \Core\ValueObjects\Money::fromString((string)((string)($wallet->balance_irt ?? '0')))->add(\Core\ValueObjects\Money::fromString((string)((string)($wallet->locked_irt ?? '0'))))->getAmount();
-        $totalUsdt = \Core\ValueObjects\Money::fromString((string)((string)($wallet->balance_usdt ?? '0')))->add(\Core\ValueObjects\Money::fromString((string)((string)($wallet->locked_usdt ?? '0'))))->getAmount();
+        // FIX-M12-03: جمع totals ارز-آگاه (قبلاً USDT در scale ۴ جمع می‌شد)
+        $totalIrt = \Core\ValueObjects\Money::fromString((string)((string)($wallet->balance_irt ?? '0')), 'IRT')->add(\Core\ValueObjects\Money::fromString((string)((string)($wallet->locked_irt ?? '0')), 'IRT'))->getAmount();
+        $totalUsdt = \Core\ValueObjects\Money::fromString((string)((string)($wallet->balance_usdt ?? '0')), 'USDT')->add(\Core\ValueObjects\Money::fromString((string)((string)($wallet->locked_usdt ?? '0')), 'USDT'))->getAmount();
 
         return (object)[
             'balance_irt'        => (string)($wallet->balance_irt ?? '0'),
@@ -126,29 +163,45 @@ private Wallet $walletModel;
             'total_irt'          => $totalIrt,
             'total_usdt'         => $totalUsdt,
             'is_frozen'          => (bool)($wallet->is_frozen ?? 0),
-            'last_withdrawal_at' => $wallet->last_withdrawal_at,
+            'last_withdrawal_at' => $wallet?->last_withdrawal_at,
             'can_withdraw_today' => $this->walletModel->canWithdrawToday($userId),
             'stats'              => $stats,
         ];
     }
 
+    /** آیا کاربر امروز حق برداشت جدید دارد؟ (FIX #6 — روزی یک برداشت) */
+    public function canWithdrawToday(int $userId): bool
+    {
+        return $this->walletModel->canWithdrawToday($userId);
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return list<\stdClass>
+     */
     public function getUserTransactions(int $userId, int $limit, int $offset, array $filters = []): array
     {
         $type = $filters['type'] ?? null;
         $currency = $filters['currency'] ?? null;
-        return $this->transactionModel->getUserTransactions($userId, $type, $currency, $limit, $offset);
+        return $this->transactionModel->getUserTransactions($userId, $type === null ? null : str_value($type), $currency === null ? null : str_value($currency), $limit, $offset);
     }
 
+    /** @param array<string, mixed> $filters */
     public function countUserTransactions(int $userId, array $filters = []): int
     {
         $type = $filters['type'] ?? null;
         $currency = $filters['currency'] ?? null;
-        return $this->transactionModel->countUserTransactions($userId, $type, $currency);
+        return $this->transactionModel->countUserTransactions($userId, $type === null ? null : str_value($type), $currency === null ? null : str_value($currency));
     }
 
-    public function getAllTransactions(?string $status = null, ?string $type = null, ?string $currency = null, int $limit = 50, int $offset = 0): array
+    /**
+     * @param array<string, string>|null $orderBy
+     * @return list<\stdClass>
+     */
+    public function getAllTransactions(?string $status = null, ?string $type = null, ?string $currency = null, int $limit = 50, int $offset = 0, ?array $orderBy = null): array
     {
-        return $this->transactionModel->getAll($status, $type, $currency, $limit, $offset);
+        // FIX-R16B (ITEM 7): passthrough مرتب‌سازی whitelist‌شدهٔ ادمین (پیش‌فرض = ترتیب فعلی)
+        return $this->transactionModel->getAll($status, $type, $currency, $limit, $offset, $orderBy);
     }
 
     public function countAllTransactions(?string $status = null, ?string $type = null, ?string $currency = null): int
@@ -156,11 +209,14 @@ private Wallet $walletModel;
         return $this->transactionModel->countAll($status, $type, $currency);
     }
 
-    public function findTransactionById(int $id): ?object
+    public function findTransactionById(int $id): ?\stdClass
     {
-        return $this->transactionModel->find($id);
+        $tx = $this->toObject($this->transactionModel->find($id));
+        if (!$tx) { return null; }
+        return $tx;
     }
 
+    /** @return list<\stdClass> */
     public function quickSearchTransactions(string $term, ?int $userId = null, int $limit = 5): array
     {
         $filters = [];
@@ -168,7 +224,6 @@ private Wallet $walletModel;
             $filters['user_id'] = $userId;
         }
         $res = $this->transactionModel->searchNative($term, $filters, $limit, 0);
-        return $res['items'] ?? [];
+        return $res['items'];
     }
 }
-

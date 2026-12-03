@@ -14,30 +14,38 @@ class DashboardService
 {
     private SentryModel $model;
     private CacheInterface $cache;
-    private \Core\Database $db;
+    private \Core\PathResolver $paths;
     public function __construct(
         SentryModel $model,
         CacheInterface $cache,
-        \Core\Database $db
-    ) {        $this->model = $model;
+        \Core\PathResolver $paths
+    ) {
+        $this->model = $model;
         $this->cache = $cache;
-        $this->db = $db;
-}
+        $this->paths = $paths;
+    }
 
     /**
      * 📊 Get Dashboard Overview
      */
+    /** @return array<string, mixed> */
     public function getOverview(): array
     {
         // AN2: Standardize with clean CacheInterface dependency using 300 seconds (PSR-16 bridge)
-        return $this->cache->getOrSet('sentry:dashboard:overview_v2', function() {
+        $value = $this->cache->getOrSet('sentry:dashboard:overview_v2', function() {
             return $this->buildOverviewData();
         }, 300);
+        if (!is_array($value)) {
+            $this->cache->delete('sentry:dashboard:overview_v2');
+            throw new \UnexpectedValueException('Sentry dashboard cache must contain an array.');
+        }
+        return $value;
     }
 
     /**
      * M29 Fix: تجمیع‌گر متمرکز ساختار داده‌های آماری
      */
+    /** @return array<string, mixed> */
     private function buildOverviewData(): array
     {
         // AN1: Defer synchronous filesystem/DB queries safely out of constructor into runtime context
@@ -56,6 +64,7 @@ class DashboardService
         ];
     }
 
+    /** @return array<string, mixed> */
     public function getFailedJobsOverview(): array
     {
         $summary = $this->model->getFailedJobsSummary();
@@ -86,6 +95,7 @@ class DashboardService
         ];
     }
 
+    /** @return array{items: list<\stdClass>, total: int, total_pages: int} */
     public function getFailedJobsList(int $page, int $perPage = 20, ?string $queue = null): array
     {
         $offset = ($page - 1) * $perPage;
@@ -117,6 +127,7 @@ class DashboardService
         return $this->model->forgetFailedJob($id);
     }
 
+    /** @return array<string, mixed> */
     public function getOutboxSummary(): array
     {
         $summary = $this->model->getOutboxDLQSummary();
@@ -145,6 +156,7 @@ class DashboardService
         ];
     }
 
+    /** @return array{items: list<\stdClass>, total: int, total_pages: int} */
     public function getOutboxDLQList(int $page, int $perPage = 20): array
     {
         $offset = ($page - 1) * $perPage;
@@ -161,9 +173,47 @@ class DashboardService
         ];
     }
 
+    // ── 🛡️ FIX-OUTBOX-DLQ-MANAGEMENT (ممیزی outbox ۲۰۲۶-۰۸-۲۸) ────────────────
+    public function retryOutboxEvent(int $id): bool
+    {
+        return $this->model->retryOutboxEvent($id);
+    }
+
+    public function deleteOutboxEvent(int $id): bool
+    {
+        return $this->model->deleteOutboxEvent($id);
+    }
+
+    /**
+     * 🛡️ FIX-EVENT-FAILURES-VISIBILITY: صفحه‌بندی خطاهای listener
+     * (جدول event_failures که EventDispatcher پر می‌کند و تا امروز نامرئی بود).
+     *
+     * @return array<string, mixed>
+     */
+    public function getEventFailuresList(int $page, int $perPage = 20): array
+    {
+        $offset = max(0, ($page - 1) * $perPage);
+        $items = $this->model->getEventFailuresPaged($perPage, $offset);
+        $total = $this->model->countEventFailures();
+
+        return [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'per_page' => $perPage,
+            'total_pages' => (int)ceil(max(1, $total) / $perPage),
+        ];
+    }
+
+    public function deleteEventFailure(int $id): bool
+    {
+        return $this->model->deleteEventFailure($id);
+    }
+
     /**
      * 📈 Get Summary
      */
+    /** @return array<string, mixed> */
     public function getSummary(): array
     {
         $today = $this->model->getDailySummary();
@@ -174,7 +224,7 @@ class DashboardService
                 'error_issues' => (int)($today->error_issues ?? 0),
                 'error_events' => (int)($today->error_events ?? 0),
                 'transactions' => (int)($today->transactions ?? 0),
-                'avg_response_time' => round((float)($today->avg_response_time ?? 0), 2),
+                'avg_response_time' => round(floatval($today->avg_response_time ?? 0), 2),
             ],
             'yesterday' => [
                 'error_issues' => (int)($yesterday->error_issues ?? 0),
@@ -190,24 +240,25 @@ class DashboardService
     /**
      * 💚 Calculate Health Score (0-100)
      */
+    /** @return array<string, mixed> */
     public function calculateHealthScore(): array
     {
         $weights = ['error_rate' => 0.35, 'performance' => 0.25, 'uptime' => 0.20, 'response_time' => 0.20];
 
-        // AN3: Coalesce multiple metrics calls to dismantle N+1 bottlenecks by reading bundled aggregates
+        // AN3: Coalesce multiple metrics calls — bundle شامل p95_duration واقعی است
         $metrics = $this->model->getHealthMetricsBundle(60);
 
         $errorCount = (int)($metrics->error_count ?? 0);
         $errorScore = max(0, 100 - ($errorCount * 2));
 
-        $avgDuration = (float)($metrics->avg_duration ?? 0);
+        $avgDuration = floatval($metrics->avg_duration ?? 0);
         $performanceScore = max(0, 100 - ($avgDuration / 20));
 
         $uptime = $this->model->getUptimeStatus(5) ? 100.0 : 0.0;
         $uptimeScore = $uptime;
 
-        // P95 derived algebraically in memory from average duration constant to avoid redundant secondary query
-        $p95Duration = $avgDuration * 1.5;
+        // P95 واقعی از bundle (محاسبه‌شده در SentryModel::getP95ResponseTime)
+        $p95Duration = floatval($metrics->p95_duration ?? $avgDuration * 2.0);
         $responseScore = max(0, 100 - ($p95Duration / 30));
 
         $totalScore = ($errorScore * $weights['error_rate']) + ($performanceScore * $weights['performance']) + ($uptimeScore * $weights['uptime']) + ($responseScore * $weights['response_time']);
@@ -228,6 +279,7 @@ class DashboardService
     /**
      * 🚨 Get Error Statistics
      */
+    /** @return array<string, mixed> */
     public function getErrorStatistics(): array
     {
         $stats = $this->model->getErrorDistributionByLevel(24);
@@ -245,6 +297,7 @@ class DashboardService
     /**
      * 🚀 Get Performance Statistics
      */
+    /** @return array<string, mixed> */
     public function getPerformanceStatistics(): array
     {
         $stats = $this->model->getPerformanceStatsSummary(24);
@@ -252,9 +305,9 @@ class DashboardService
 
         return [
             'total_transactions' => $total,
-            'avg_duration' => round((float)($stats->avg_duration ?? 0), 2),
-            'max_duration' => round((float)($stats->max_duration ?? 0), 2),
-            'avg_queries' => round((float)($stats->avg_queries ?? 0), 2),
+            'avg_duration' => round(floatval($stats->avg_duration ?? 0), 2),
+            'max_duration' => round(floatval($stats->max_duration ?? 0), 2),
+            'avg_queries' => round(floatval($stats->avg_queries ?? 0), 2),
             'slow_count' => (int)($stats->slow_count ?? 0),
             'slow_percentage' => $total > 0 ? round(((int)($stats->slow_count ?? 0) / $total) * 100, 2) : 0,
         ];
@@ -263,6 +316,7 @@ class DashboardService
     /**
      * 📈 Get Time Series Data
      */
+    /** @return list<array<string, mixed>> */
     public function getTimeSeriesData(string $metric, string $period = '24h', string $interval = '1h'): array
     {
         $intervalMinutes = match($interval) { '5m' => 5, '15m' => 15, '30m' => 30, '1h' => 60, '6h' => 360, '1d' => 1440, default => 60 };
@@ -273,17 +327,28 @@ class DashboardService
             return array_map(fn($item) => ['timestamp' => $item->time_bucket, 'value' => (int)$item->count, 'level' => $item->level ?? null], $data);
         } elseif ($metric === 'performance') {
             $data = $this->model->getPerformanceTimeSeries($periodHours, $intervalMinutes);
-            return array_map(fn($item) => ['timestamp' => $item->time_bucket, 'value' => round((float)($item->avg_duration ?? 0), 2), 'count' => (int)$item->count], $data);
+            return array_map(fn($item) => ['timestamp' => $item->time_bucket, 'value' => round(floatval($item->avg_duration ?? 0), 2), 'count' => (int)$item->count], $data);
         }
 
         return [];
     }
 
+    /** @return list<\stdClass> */
     public function getTopSlowestEndpoints(int $limit = 10): array
     {
         return $this->model->getTopSlowestEndpoints($limit);
     }
 
+    /**
+     * 🔥 Top Error Sources — بیشترین منابع خطا بر اساس culprit
+     */
+    /** @return list<\stdClass> */
+    public function getTopErrorSources(int $limit = 15): array
+    {
+        return $this->model->getTopErrorSources($limit);
+    }
+
+    /** @return array{items: list<\stdClass>, total: int, total_pages: int} */
     public function getIssuesList(int $page, string $status, ?string $level, int $perPage = 20): array
     {
         $offset = ($page - 1) * $perPage;
@@ -304,7 +369,7 @@ class DashboardService
         ];
     }
 
-    public function getIssueDetails(int $id): ?object
+    public function getIssueDetails(int $id): ?\stdClass
     {
         $details = $this->model->getIssueWithEvents($id, 50);
         return $details ?: null;
@@ -317,11 +382,33 @@ class DashboardService
 
     public function muteIssue(int $issueId, string $duration = '7d'): bool
     {
-        $days = (int)filter_var($duration, FILTER_SANITIZE_NUMBER_INT);
-        if ($days <= 0) $days = 7;
-        return $this->model->muteSentryIssue($issueId, $days);
+        // 🛡️ FIX-S31-20 (متوسط): پارس مدت با regex و تبدیل به «ثانیه». قبلاً
+        // (int)filter_var($duration, FILTER_SANITIZE_NUMBER_INT) روی «12h» فقط
+        // «12» را نگه می‌داشت و واحد حذف می‌شد؛ عدد هم به‌عنوان «روز» تفسیر می‌شد
+        // (بی‌صدایی ۱۲ ساعته ⇒ ۱۲ روز!) و سقفی وجود نداشت. اکنون:
+        //   - واحد s/m/h/d/w محترم شمرده می‌شود (بدون واحد ⇒ روز)؛
+        //   - ورودی نامعتبر/غیرمثبت ⇒ پیش‌فرض ۷d؛
+        //   - سقف ۳۰ روز؛ کلمپِ حداقل ۶۰ ثانیه در SentryModel::muteIssueFor انجام می‌شود.
+        $seconds = null;
+        if (preg_match('/^(\d{1,4})(s|m|h|d|w)?$/', trim($duration), $m) === 1) {
+            $unit = $m[2] ?? 'd';
+            $multiplier = match ($unit) {
+                's' => 1,
+                'm' => 60,
+                'h' => 3600,
+                'w' => 604800,
+                default => 86400, // 'd' و هر حالت دفاعی دیگر
+            };
+            $seconds = ((int)$m[1]) * $multiplier;
+        }
+        if ($seconds === null || $seconds <= 0) {
+            $seconds = 7 * 86400; // پیش‌فرض: ۷ روز (رفتار دکمهٔ UI)
+        }
+        $seconds = min($seconds, 30 * 86400); // سقف ۳۰ روز
+        return $this->model->muteIssueFor($issueId, $seconds);
     }
 
+    /** @return array{value: float, direction: string} */
     private function calculateChange(int $current, int $previous): array
     {
         if ($previous == 0) return ['value' => $current > 0 ? 100 : 0, 'direction' => $current > 0 ? 'up' : 'stable'];
@@ -340,103 +427,26 @@ class DashboardService
     }
     private function syncEmergencyLogs(): void
     {
-        // Adjust path safely from app/Services/Sentry/Analytics to root
-        $emergencyFile = dirname(__DIR__, 4) . '/storage/logs/sentry_emergency.jsonl';
-        
-        if (!file_exists($emergencyFile)) {
-            return;
-        }
-
-        try {
-            $content = file_get_contents($emergencyFile);
-            // Delete now to prevent infinite repetition if DB blocks
-            @unlink($emergencyFile);
-
-            if (empty($content)) {
-                return;
-            }
-
-            $lines = explode("\n", trim($content));
-            // Group all db failures under one consistent fingerprint
-            $fingerprint = hash('sha256', 'emergency_database_bootstrap_failed');
-            $environment = 'production'; // Fixed fallback for core bootstrap
-
-            // Check if issue bucket exists
-            $existing = $this->model->findExistingIssue($fingerprint, $environment);
-            
-            if ($existing) {
-                $issueId = (int)$existing->id;
-            } else {
-                $issueId = $this->model->createIssue([
-                    'fingerprint' => $fingerprint,
-                    'level' => 'critical',
-                    'title' => 'Critical: Database Connection Bootstrap Failure',
-                    'culprit' => 'Core\Application::__construct',
-                    'environment' => $environment,
-                    'release' => 'unknown',
-                    'metadata' => [
-                        'exception_type' => 'RuntimeException',
-                        'source' => 'emergency_log'
-                    ]
-                ]);
-            }
-
-            foreach ($lines as $line) {
-                $data = json_decode($line, true);
-                if (empty($data) || !isset($data['message'])) {
-                    continue;
-                }
-
-                if ($existing) {
-                    $this->model->updateIssueStats($issueId, 'critical');
-                }
-
-                $this->model->storeEventRecord([
-                    'event_id' => bin2hex(random_bytes(16)),
-                    'issue_id' => $issueId,
-                    'level' => 'critical',
-                    'message' => $data['message'],
-                    'exception_type' => 'RuntimeException',
-                    'stack_trace' => json_encode([
-                        'frames' => [[
-                            'file' => 'Application.php',
-                            'line' => 0,
-                            'function' => '__construct'
-                        ]]
-                    ]),
-                    'breadcrumbs' => json_encode([]),
-                    'user_context' => json_encode([]),
-                    'request_context' => json_encode([
-                        'ip' => $data['ip'] ?? 'unknown',
-                        'via' => 'offline_emergency_queue'
-                    ]),
-                    'device_context' => json_encode([]),
-                    'tags' => json_encode(['automated' => true, 'subsystem' => 'core']),
-                    'extra' => json_encode([
-                        'trace' => $data['trace'] ?? 'No trace provided',
-                        'offline_time' => isset($data['timestamp']) ? date('Y-m-d H:i:s', (int)$data['timestamp']) : 'unknown'
-                    ]),
-                    'environment' => $environment,
-                    'release_version' => 'unknown',
-                    'user_id' => null,
-                    'ip_address' => $data['ip'] ?? null,
-                    'user_agent' => 'Backend Internal Sync',
-                ]);
-            }
-        } catch (\Throwable $ignore) {
-            // Never crash the dashboard even if restore fails
-        }
+        // 🛡️ FIX-S31-38 (متوسط): بلعِ فایل اضطراری storage/logs/sentry_emergency.jsonl
+        // به کرون منتقل شد (storage/cron/sentry-monitor.php → ingestEmergencyLogs).
+        // این متد قبلاً روی «هر GET داشبورد» اجرا می‌شد و فایل را همان‌جا unlink
+        // می‌کرد — دو درخواست هم‌زمان (بدون قفل/اتمیکی) خطوط را گم می‌کردند و
+        // صرفِ بازدید ادمین، صف اضطراریِ آفلاین را مصرف می‌کرد. کرون اکنون همان
+        // کار را با ادعای rename اتمیک (.processing) + persist کامل + حذف فقط
+        // پس از موفقیت (و پارک به .failed پس از ۳ شکست) انجام می‌دهد.
+        // متد عمداً no-op مانده تا buildOverviewData و فراخوانش بی‌تغییر کار کند.
     }
 
     /**
      * M28 Fix: استخراج آخرین پالس سلامت اجرای سیستم زمانبندی (Cron Job Heartbeat)
      */
+    /** @return array<string, mixed> */
     private function getCronHeartbeatStatus(): array
     {
         try {
-            $lastLog = $this->db->query("SELECT created_at FROM activity_logs WHERE action = 'cron' ORDER BY id DESC LIMIT 1")->fetch();
+            $lastLog = $this->model->getLastCronRun();
             
-            if (!$lastLog || !isset($lastLog->created_at)) {
+            if (!$lastLog) {
                 return ['status' => 'inactive', 'message' => 'بدون اجرای اخیر', 'delay_minutes' => null];
             }
 

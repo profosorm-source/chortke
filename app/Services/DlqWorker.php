@@ -14,12 +14,16 @@ class DlqWorker
 
     private \App\Contracts\LoggerInterface $logger;
     private Queue $queue;
+
+    #[\Core\Attributes\Inject]
+    private Container $container;
+
     public function __construct(
         \App\Contracts\LoggerInterface $logger,
         Queue $queue
-    )
-    {        $this->logger = $logger;
+    ) {        $this->logger = $logger;
         $this->queue = $queue;
+        $this->container = Container::getInstance();
 
                 $this->registerGracefulShutdownHandler();
     }
@@ -39,8 +43,17 @@ class DlqWorker
     }
 
     /**
+     * آیا ورکر درخواست توقف دریافت کرده؟ (برای حلقهٔ دیمن در DlqWorkCommand)
+     */
+    public function shouldQuit(): bool
+    {
+        return $this->shouldQuit;
+    }
+
+    /**
      * اجرای ورکر DLQ برای پردازش پیام‌های مرده
      */
+    /** @return array<string, mixed> */
     public function work(int $limit = 10): array
     {
         $processed = 0;
@@ -61,13 +74,32 @@ class DlqWorker
             }
 
             try {
-                $this->processDlqJob($job);
+                $status = $this->processDlqJob($job);
                 $processed++;
+                if ($status === 'compensated') {
+                    $compensated++;
+                } elseif ($status === 'archived') {
+                    $archived++;
+                }
             } catch (\Throwable $e) {
                 $this->logger->critical('dlq_worker.unhandled_exception', [
                     'dlq_job_id' => $job['id'] ?? null,
                     'error' => $e->getMessage()
                 ]);
+                // رزرو را آزاد کن تا ردیف در 'processing' قفل نشود و گم نشود
+                // FIX-C04: آزادسازی گیت‌شده با توکن مالکیت — ورکر stall‌شده نمی‌تواند
+                // رزرو ورکر جدید را آزاد/نابود کند.
+                if (isset($job['id']) && is_int($job['id'])) {
+                    try {
+                        $claimToken = is_string($job['claim_token'] ?? null) ? $job['claim_token'] : null;
+                        $this->queue->releaseDlqReservation($job['id'], $claimToken);
+                    } catch (\Throwable $releaseError) {
+                        $this->logger->error('dlq_worker.reservation_release_failed', [
+                            'dlq_job_id' => $job['id'],
+                            'error' => $releaseError->getMessage()
+                        ]);
+                    }
+                }
             } finally {
                 $this->performMemoryCleanup();
             }
@@ -80,11 +112,41 @@ class DlqWorker
         ];
     }
 
-    private function processDlqJob(array $job): void
+    /**
+     * ماشین وضعیت DLQ — تصمیم نهایی برای هر ردیف failed_jobs:
+     *
+     *   ۱. پیام سمی قطعی (Validation/TypeError/Parse): آرشیو و حذف.
+     *   ۲. وضعیت‌های قابل بازیابی (retrying/pending_analysis) تا سقف ۳ چرخهٔ DLQ:
+     *      بازگرداندن به صف اصلی با تاخیر نمایی و حافظهٔ تلاش پایدار
+     *      (data.attempts + _dlq_retry_count + ستون retry_count).
+     *   ۳. وضعیت پایانی (dead_letter) یا اتمام سقف: اجرای compensate() در صورت
+     *      وجود، سپس آرشیو و اطلاع به ادمین.
+     *
+     * ترتیب عملیات: ابتدا صف، سپس حذف ردیف (at-least-once) — اگر ورکر بین
+     * این دو بخوابد، ردیف رزروشده توسط بازیابی زامبی popDlq برمی‌گردد.
+     */
+    /** @param array<string, mixed> $job */
+    private function processDlqJob(array $job): string
     {
-        $jobClass = (string) ($job['job'] ?? '');
-        $data = (array) ($job['data'] ?? []);
-        $exceptionStr = (string) ($job['exception'] ?? '');
+        $jobId = int_value($job['id'] ?? 0);
+        $jobClassValue = $job['job'] ?? '';
+        $jobClass = is_string($jobClassValue) ? $jobClassValue : '';
+        $dataValue = $job['data'] ?? [];
+        $data = is_array($dataValue) ? $dataValue : [];
+        $exceptionValue = $job['exception'] ?? '';
+        $exceptionStr = is_scalar($exceptionValue) ? (string)$exceptionValue : '';
+        $status = is_string($job['status'] ?? null) ? (string)$job['status'] : 'pending_analysis';
+
+        // FIX-C04: توکن مالکیت رزرو برای گیت‌کردن همهٔ deleteها
+        $claimToken = is_string($job['claim_token'] ?? null) && $job['claim_token'] !== ''
+            ? $job['claim_token']
+            : null;
+
+        // حافظهٔ تلاش DLQ — یک منبع حقیقت واحد برای هر سه کلید
+        $retryMemory = max(
+            int_value($job['retry_count'] ?? ($job['attempts'] ?? 0)),
+            (int)($data['attempts'] ?? 0)
+        );
 
         // تشخیص اینکه آیا خطا سینتکس یا ولی‌دیشن است (Poison Message قطعی)
         if (str_contains($exceptionStr, 'ValidationException') || 
@@ -92,40 +154,67 @@ class DlqWorker
             str_contains($exceptionStr, 'ParseError')) {
             
             // پیام سمی غیرقابل بازیابی
+            $this->queue->deleteFailedJob($jobId, $claimToken);
             $this->queue->archiveDlqJob($job, 'unrecoverable_poison_message');
-            return;
+            return 'archived';
         }
 
-        // تلاش مجدد با Exponential Backoff
-        $attempts = (int)($job['attempts'] ?? 1);
-        if ($attempts < 5) {
-            $delay = (int)pow(2, $attempts) * 60; // 2, 4, 8, 16 دقیقه
-            $data['attempts'] = $attempts + 1; // آپدیت تعداد تلاش‌ها در دیتای جاب
-            
-            // بازگردانی به صف اصلی با تاخیر
-            $this->queue->push($jobClass, $data, null, $delay);
-            
+        // بازیابی هوشمند: فقط وضعیت‌های قابل بازیابی و تا سقف ۳ چرخهٔ DLQ
+        // (سقف با QueueWorker::handleFailure هم‌راستا است — رفع حلقهٔ بی‌نهایت)
+        $requeueable = in_array($status, ['retrying', 'pending_analysis'], true);
+        if ($requeueable && $retryMemory < 3) {
+            $delay = (int)pow(2, $retryMemory) * 60; // 1, 2, 4 دقیقه
+            $data['attempts'] = $retryMemory + 1; // آپدیت تعداد تلاش‌ها در دیتای جاب
+            $data['_dlq_retry_count'] = $retryMemory + 1; // شمارندهٔ پایدار برای QueueWorker
+
+            // FIX-R2-13: نام صف اصلی حفظ می‌شود — popDlq مقدار queue ردیف را
+            // برمی‌گرداند اما اینجا null پاس داده می‌شد و resolveQueueName جاب‌های
+            // صف سفارشی را به صف پیش‌فرض می‌فرستاد (routing/SLA خراب می‌شد).
+            $originalQueue = is_string($job['queue'] ?? null) && trim((string)$job['queue']) !== ''
+                ? trim((string)$job['queue'])
+                : null;
+
+            // بازگردانی به صف اصلی با تاخیر (ابتدا صف، سپس حذف ردیف — at-least-once)
+            $this->queue->push($jobClass, $data, $originalQueue, $delay);
+            $this->queue->deleteFailedJob($jobId, $claimToken);
+
             $this->logger->info('dlq_worker.requeued_with_backoff', [
                 'job' => $jobClass,
                 'delay_seconds' => $delay,
-                'next_attempt' => $data['attempts']
+                'next_attempt' => $data['attempts'],
+                'dlq_status' => $status
             ]);
             
             $this->queue->archiveDlqJob($job, 'requeued_to_main_with_backoff');
-            return;
+            return 'requeued';
         }
 
+        // وضعیت پایانی (dead_letter) یا اتمام سقف بازیابی: تلاش برای اجرای جبران (Compensation)
         if (class_exists($jobClass)) {
+            // FIX (Round-18 P2): همان گیت allowlist صف (QueueWorker::handleJob) —
+            // کلاسِ جابِ دست‌کاری‌شده در ردیف failed_jobs هرگز instantiate نمی‌شود؛
+            // جابِ غیرمجاز → لاگ + آرشیو به‌عنوان failed، بدون make().
+            if (!$this->isAllowedJob($jobClass)) {
+                $this->logger->warning('dlq_worker.compensation_blocked_by_allowlist', [
+                    'job' => $jobClass,
+                    'dlq_job_id' => $jobId,
+                ]);
+                $this->queue->deleteFailedJob($jobId, $claimToken);
+                $this->queue->archiveDlqJob($job, 'compensation_blocked_disallowed_job');
+                return 'archived';
+            }
+
             try {
-                $handler = Container::getInstance()->make($jobClass);
+                $handler = $this->container->make($jobClass);
                 
                 // ۲. تلاش برای اجرای جبران (Compensation)
                 if (method_exists($handler, 'compensate')) {
                     $this->logger->info('dlq_worker.running_compensation', ['job' => $jobClass]);
                     $handler->compensate($data, new \RuntimeException($exceptionStr));
                     
+                    $this->queue->deleteFailedJob($jobId, $claimToken);
                     $this->queue->archiveDlqJob($job, 'compensated_successfully');
-                    return;
+                    return 'compensated';
                 }
             } catch (\Throwable $e) {
                 $this->logger->error('dlq_worker.compensation_failed', [
@@ -138,9 +227,27 @@ class DlqWorker
         // اگر نه Poison Message قطعی بود و نه متد جبرانی داشت،
         // فقط آرشیو می‌کنیم و برای مدیر نوتیفیکیشن می‌فرستیم.
         $this->notifyAdmin($job);
+        $this->queue->deleteFailedJob($jobId, $claimToken);
         $this->queue->archiveDlqJob($job, 'archived_pending_manual_review');
+        return 'archived';
     }
 
+    /**
+     * FIX (Round-18 P2): allowlist gate identical to QueueWorker's
+     * (config('queue.allowed_jobs')). Malformed config = fail-loud:
+     * DLQ compensation must never instantiate an unverified class.
+     * FIX-R36-W3 (F-A11-07): *missing* config now falls back to the same
+     * shared hardcoded allowlist QueueWorker uses (unified source) instead of
+     * a DlqWorker-only silent fail-closed.
+     */
+    private function isAllowedJob(string $jobClass): bool
+    {
+        // FIX-C130: منبع واحد allowlist — همان QueueWorker::isJobAllowed()
+        // (fail-loud روی config خراب؛ fallback مشترک وقتی config غایب است).
+        return \App\Services\QueueWorker::isJobAllowed($jobClass);
+    }
+
+    /** @param array<string, mixed> $job */
     private function notifyAdmin(array $job): void
     {
         // در صورت نیاز ارسال ایمیل یا پیامک به ادمین برای بررسی دستی
@@ -149,6 +256,31 @@ class DlqWorker
             'job_class' => $job['job'],
             'failed_at' => $job['failed_at']
         ]);
+
+        // FIX-R36-W3 (F-A11-08): «اطلاع به ادمین» قبلاً فقط یک alert لاگ بود —
+        // پیام‌های «archived_pending_manual_review» تا بازبینیِ دستیِ لاگ دیده
+        // نمی‌شدند. اکنون اعلان in-app به ادمین‌ها هم best-effort ارسال می‌شود؛
+        // شکستِ اعلان هرگز آرشیو/جریان DLQ را نمی‌شکند (لاگ warning + ادامه).
+        try {
+            /** @var \App\Contracts\NotificationServiceInterface $notifications */
+            $notifications = $this->container->make(\App\Contracts\NotificationServiceInterface::class);
+            $notifications->sendToAdmins(
+                'dlq_pending_manual_review',
+                'پیام مردهٔ صف نیازمند بازبینی دستی',
+                'یک پیام مرده بدون جبرانِ موفق آرشیو شد و به بازبینی دستی نیاز دارد.',
+                [
+                    'dlq_job_id' => is_scalar($job['id'] ?? null) ? (string)$job['id'] : '',
+                    'job_class'  => is_scalar($job['job'] ?? null) ? (string)$job['job'] : '',
+                    'failed_at'  => is_scalar($job['failed_at'] ?? null) ? (string)$job['failed_at'] : '',
+                ],
+                'high'
+            );
+        } catch (\Throwable $notifyError) {
+            $this->logger->warning('dlq_worker.admin_notification_failed', [
+                'dlq_job_id' => $job['id'] ?? null,
+                'error' => $notifyError->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -156,7 +288,7 @@ class DlqWorker
      */
     private function performMemoryCleanup(): void
     {
-        $container = Container::getInstance();
+        $container = $this->container;
 
         if (method_exists($container, 'flushScoped')) {
             $container->flushScoped();
@@ -176,7 +308,7 @@ class DlqWorker
                 if (method_exists($app, 'forgetUser')) {
                     $app->forgetUser();
                 }
-            } catch (\Throwable $ignored) {}
+            } catch (\Throwable $ignored) { /* intentional: non-blocking operation */ }
         }
 
         if (function_exists('gc_collect_cycles')) {

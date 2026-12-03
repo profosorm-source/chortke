@@ -12,11 +12,16 @@ use App\Exceptions\PaymentVerificationException;
 
 /**
  * NextPayGateway - درگاه نکست‌پی
- * 
- * یک درگاه پیمنٹ ایرانی سریع و قابل اعتماد۔
- * 
- * نوٹ: Amount Rial میں ہے لیکن NextPay Toman میں چاہتا ہے (divide by 10)
- * 
+ *
+ * قرارداد واحد پول (W4-D، قانون کانونی تک‌ارز):
+ *   مبلغ داخلی سایت همیشه «تومان» (IRT) است و واحد مستند این آداپتور برای
+ *   NextPay هم «تومان» است ⇒ در مرز این درگاه هیچ تبدیل ×۱۰/÷۱۰ انجام
+ *   نمی‌شود (خروجی create = ورودی verify = همان تومانِ داخلی؛ پاسخ بانک هم
+ *   ۱:۱ با تومان مقایسه می‌شود). هدرِ قبلی که می‌گفت «divide by 10» نادرست
+ *   بود — چنین تقسیمی در کد وجود ندارد. اگر روابط عمومی/پشتیبانی بانک،
+ *   حسابِ پذیرندگی را ریالی کند، تبدیل باید فقط و فقط در همین فایل و در هر دو
+ *   مسیر (create + verify) هم‌زمان اضافه شود، نه در لایهٔ سرویس.
+ *
  * Retry Strategy:
  * - Connection timeouts: Retry 3x with exponential backoff
  * - Server errors (5xx): Retry 3x with exponential backoff
@@ -24,18 +29,14 @@ use App\Exceptions\PaymentVerificationException;
  */
 class NextPayGateway extends BasePaymentGateway
 {
-    private \App\Models\PaymentGateway $paymentGatewayModel;
-    private ?object $config;
-    private \App\Services\Settings\AppSettings $appSettings;
+    private ?\stdClass $config;
 
     public function __construct(
-        \App\Models\PaymentGateway   $paymentGatewayModel,
-        \App\Services\Settings\AppSettings $appSettings,
-        CircuitBreaker               $circuitBreaker
+        \App\Models\PaymentGateway $paymentGatewayModel,
+        CircuitBreaker $circuitBreaker,
+        \App\Contracts\LoggerInterface $logger
     ) {
-        parent::__construct($context, $circuitBreaker);
-        $this->paymentGatewayModel = $paymentGatewayModel;
-        $this->appSettings = $appSettings;
+        parent::__construct($logger, $circuitBreaker);
         $this->config = $paymentGatewayModel->getActiveGateway('nextpay');
     }
 
@@ -52,7 +53,7 @@ class NextPayGateway extends BasePaymentGateway
      * - Server errors (5xx): ✅ Retry
      * - Invalid API key: ❌ Do not retry
      */
-    public function createPayment(float $amount, string $description, string $callbackUrl, array $options = []): array
+    public function createPayment(string $amount, string $description, string $callbackUrl, array $options = []): array
     {
         if (!$this->config) {
             return [
@@ -61,23 +62,18 @@ class NextPayGateway extends BasePaymentGateway
             ];
         }
 
-        // Input validation (should not retry)
-        if ($amount <= 0) {
-            $this->logger->warning('payment.nextpay.invalid_amount', ['amount' => $amount]);
-            throw new \InvalidArgumentException('Amount must be greater than 0');
-        }
+        $amount = $this->normalizePositiveTomanAmount($amount);
 
-        // NextPay expects amount in Toman, input is in Toman
-        // Conversion: Toman → Toman (No conversion needed)
+        // NextPay expects amount in Toman, input is in Toman.
         $data = [
             'api_key' => $this->config->api_key,
-            'amount' => (int)$amount, // NextPay requires Toman
+            'amount' => (int)$amount,
             'order_id' => \uniqid('nextpay_'),
             'callback_uri' => $callbackUrl,
             'customer_phone' => $options['mobile'] ?? '',
         ];
 
-        $url = 'https://nextpay.org/nx/gateway/token';
+        $url = str_value(config('payment.nextpay.token_url'));
 
         try {
             // 🔄 Execute with Circuit Breaker + retry and exponential backoff (Using explicitly mapped 'form' payload type)
@@ -91,10 +87,14 @@ class NextPayGateway extends BasePaymentGateway
                 ];
             }
 
-            $result = $response['data'];
+            $result = is_array($response['data'] ?? null) ? $response['data'] : [];
+            $rawCode = $result['code'] ?? null;
+            // FIX-S33-R02: تجزیهٔ سخت‌گیرانه — (int)"garbage" قبلاً 0 (کد موفق create) می‌شد
+            $code = self::parseGatewayStatusCode($rawCode);
+            $rawTransId = $result['trans_id'] ?? null;
+            $transId = is_scalar($rawTransId) ? trim((string)$rawTransId) : '';
 
-            if (isset($result['code']) && $result['code'] == -1) {
-                $transId = $result['trans_id'];
+            if ($code === -1 && $transId !== '') {
                 $this->logger->info('payment.nextpay.payment_created', [
                     'trans_id' => $transId,
                     'amount_toman' => (int)$amount
@@ -103,14 +103,14 @@ class NextPayGateway extends BasePaymentGateway
                 return [
                     'success' => true,
                     'authority' => $transId,
-                    'url' => "https://nextpay.org/nx/gateway/payment/{$transId}",
+                    'url' => rtrim(str_value(config('payment.nextpay.payment_url')), '/') . '/' . rawurlencode($transId),
                     'message' => 'موفق'
                 ];
             }
 
             return [
                 'success' => false,
-                'message' => 'خطا در ایجاد تراکنش'
+                'message' => $code === -1 ? 'شناسه تراکنش درگاه نامعتبر است' : 'خطا در ایجاد تراکنش'
             ];
 
         } catch (PaymentGatewayConnectionException $e) {
@@ -121,6 +121,7 @@ class NextPayGateway extends BasePaymentGateway
                 'message' => 'خطا در برقراری ارتباط با درگاه (بعد از تلاش مجدد)'
             ];
         } catch (\Exception $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'payment.nextpay.createPayment']);
             $this->logger->error('payment.nextpay.request_failed', ['error' => $e->getMessage()]);
             return [
                 'success' => false,
@@ -137,7 +138,7 @@ class NextPayGateway extends BasePaymentGateway
      * - Server errors (5xx): ✅ Retry
      * - Invalid transaction: ❌ Do not retry
      */
-    public function verifyPayment(string $authority, float $amount): array
+    public function verifyPayment(string $authority, string $amount): array
     {
         if (!$this->config) {
             return [
@@ -151,18 +152,16 @@ class NextPayGateway extends BasePaymentGateway
             throw new \InvalidArgumentException('Authority cannot be empty');
         }
 
-        if ($amount <= 0) {
-            throw new \InvalidArgumentException('Amount must be greater than 0');
-        }
+        $amount = $this->normalizePositiveTomanAmount($amount);
 
-        // NextPay expects amount in Toman, input is in Toman
+        // NextPay expects amount in Toman, input is in Toman.
         $data = [
             'api_key' => $this->config->api_key,
             'trans_id' => $authority,
             'amount' => (int)$amount, // Toman amount for verification
         ];
 
-        $url = 'https://nextpay.org/nx/gateway/verify';
+        $url = str_value(config('payment.nextpay.verify_url'));
 
         try {
             // 🔄 Execute with Circuit Breaker + retry and exponential backoff
@@ -177,33 +176,47 @@ class NextPayGateway extends BasePaymentGateway
                 );
             }
 
-            $result = $response['data'];
+            $result = is_array($response['data'] ?? null) ? $response['data'] : [];
+            $rawCode = $result['code'] ?? null;
+            // FIX-S33-R02: تجزیهٔ سخت‌گیرانه — (int)"garbage" قبلاً 0 (کد موفق verify) می‌شد
+            $code = self::parseGatewayStatusCode($rawCode);
+            $rawRefId = $result['Shaparak_Ref_Id'] ?? null;
+            $refId = is_scalar($rawRefId) ? trim((string)$rawRefId) : '';
+            $rawAmount = $result['amount'] ?? null;
+            $verifiedAmount = is_int($rawAmount) || is_float($rawAmount) || is_string($rawAmount)
+                ? trim((string)$rawAmount)
+                : '';
 
-            if (isset($result['code']) && $result['code'] == 0) {
+            if ($code === 0 && $refId !== '' && is_numeric($verifiedAmount)) {
+                if (bccomp($verifiedAmount, $amount, 4) !== 0) {
+                    return ['success' => false, 'message' => 'مبلغ تأییدشده با مبلغ درخواست مطابقت ندارد'];
+                }
                 $this->logger->info('payment.nextpay.verified', [
-                    'authority' => $authority,
-                    'ref_id' => $result['Shaparak_Ref_Id'] ?? 'unknown'
+                    'authority' => $this->maskAuthority($authority),
+                    'ref_id' => $refId,
                 ]);
 
                 return [
                     'success' => true,
-                    'ref_id' => $result['Shaparak_Ref_Id'] ?? $authority,
-                    'amount' => isset($result['amount']) ? (float)$result['amount'] : $amount,
+                    'ref_id' => $refId,
+                    'amount' => $verifiedAmount,
                     'message' => 'پرداخت با موفقیت انجام شد'
                 ];
             }
 
             return [
                 'success' => false,
-                'message' => 'تراکنش ناموفق'
+                'message' => $code === 0 ? 'پاسخ تأیید درگاه ناقص است' : 'تراکنش ناموفق'
             ];
 
-        } catch (PaymentGatewayConnectionException $e) {
+        } catch (PaymentGatewayConnectionException | \Core\Exceptions\CircuitBreakerOpenException $e) {
             // Connection failed after retries
             $this->logger->error('payment.nextpay.verification_connection_failed', ['error' => $e->getMessage()]);
+            // FIX-R34-A: گذرا (شبکه/timeout/5xx/مدار-باز) — هم‌قرارداد با IDPay/DgPay/ZarinPal.
             return [
-                'success' => false,
-                'message' => 'خطا در تأیید پرداخت (خطای شبکه)'
+                'success'   => false,
+                'transient' => true,
+                'message'   => 'خطا در تأیید پرداخت (خطای شبکه)'
             ];
         } catch (PaymentVerificationException $e) {
             $this->logger->warning('payment.nextpay.verification_failed', ['error' => $e->getMessage()]);
@@ -212,6 +225,7 @@ class NextPayGateway extends BasePaymentGateway
                 'message' => 'خطا در تأیید پرداخت'
             ];
         } catch (\Exception $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'payment.nextpay.verifyPayment']);
             $this->logger->error('payment.nextpay.verify_failed', ['error' => $e->getMessage()]);
             return [
                 'success' => false,

@@ -18,7 +18,7 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         ?\App\Services\Settings\AppSettings $appSettings = null
     ) {        $this->gateway = $gateway;
 
-        parent::__construct($context, $cache, $logger, $settingService);
+        parent::__construct($logger, $cache, $appSettings);
     }
 
     public function supports(string $scope): bool
@@ -28,7 +28,16 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
 
     public function search(\App\Services\Search\SearchQuery $query): \App\Services\Search\SearchResult
     {
-        $scope = $query->getFilters()['scope'] ?? 'admin';
+        // FIX-R36-W3 (F-A14-16): assertion دفاع-در-عمق — Provider هیچ چک نقشی
+        // نداشت و به caller اعتماد می‌کرد (امروز فقط SearchController ادمین
+        // زیر میدل‌ور $admin اینجا می‌رسد؛ با یک caller آیندهٔ بی‌احتیاط
+        // scope='admin' = نشتی کل دادهٔ ادمین). غیر-ادمین → نتیجهٔ خالی.
+        // CLI (کرون/کنسول) مستثناست.
+        if (PHP_SAPI !== 'cli' && function_exists('is_admin') && !is_admin()) {
+            return new \App\Services\Search\SearchResult([], 0, ['warning' => 'admin_search_forbidden']);
+        }
+
+        $scope = str_value($query->getFilters()['scope'] ?? 'admin');
         
         if (str_starts_with($scope, 'admin_module:')) {
             $module = str_replace('admin_module:', '', $scope);
@@ -37,9 +46,11 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
             $result = $this->searchAdmin($query);
         }
 
+        $items = is_array($result['items'] ?? null) ? $result['items'] : [];
+        $total = int_value($result['total'] ?? count($items));
         return new \App\Services\Search\SearchResult(
-            $result['items'] ?? $result, // Use items if available, else raw
-            $result['total'] ?? (isset($result['items']) ? count($result['items']) : count($result)),
+            $items,
+            $total,
             $result
         );
     }
@@ -47,9 +58,17 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
     /**
      * جستجوی سراسری ادمین در کل جداول سیستم
      */
+    /** @return array<string, mixed> */
     public function searchAdmin(SearchQuery $query): array
     {
-        $this->logSearch('admin', $query, null);
+        // FIX-R36-W3 (F-A14-16): این همان مسیرِ زندهٔ جستجوی ادمین است
+        // (SearchController:66 → Orchestrator::searchAdmin) — assertion نقش باید
+        // اینجا هم باشد، نه فقط در search().
+        if (PHP_SAPI !== 'cli' && function_exists('is_admin') && !is_admin()) {
+            return $this->emptyGlobalResult();
+        }
+
+        $this->logSearch('admin', $query->getTerm() ?? '', null);
 
         $limit = $query->getLimit();
         $offset = $query->getOffset();
@@ -88,8 +107,8 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         ];
 
         $total = 0;
-        foreach ($results as $domain => $items) {
-            $count = is_array($items) ? count($items) : (isset($items['items']) ? count($items['items']) : 0);
+        foreach ((array)$results as $domain => $items) {
+            $count = is_array($items) ? count($items) : 0;
             $total += $count;
         }
         $results['total'] = $total;
@@ -100,6 +119,10 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         return $results;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchBanners(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('banners', $q, null);
@@ -114,10 +137,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchBanners($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('banners'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('banners'), $tags);
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchContent(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('content', $q, null);
@@ -132,10 +159,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchContent($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('seo'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('seo'), $tags);
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchContentForExport(string $q, array $filters = [], int $limit = 1000, int $offset = 0): array
     {
         $this->logSearch('content_export', $q, null);
@@ -150,10 +181,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchContentExport($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('seo'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('seo'), $tags);
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchTokens(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('tokens', $q, null);
@@ -168,10 +203,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchTokens($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('settings'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('settings'), $tags);
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchEmails(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('emails', $q, null);
@@ -186,28 +225,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchEmails($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('transactions'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('transactions'), $tags);
         return $result;
     }
 
-    public function searchAdTasks(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
-    {
-        $this->logSearch('ad_tasks', $q, null);
-        $limit = min($limit, self::MAX_LIMIT);
-        $offset = max(0, $offset);
-
-        $cacheKey = $this->generateCacheKey('ad_tasks', array_merge(['q' => $q], $filters), $limit, $offset);
-        $tags = $this->searchTags('search:admin', 'search:ad_tasks');
-        $cached = $this->cacheGet($cacheKey, $tags);
-        if ($cached !== null) return $cached;
-
-        $q = $this->sanitize($q);
-        $result = $this->gateway->searchAdTasks($q, $filters, $limit, $offset);
-
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('ads'), $tags);
-        return $result;
-    }
-
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchInvestments(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('investments', $q, null);
@@ -222,10 +247,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchInvestments($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('lottery'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('lottery'), $tags);
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchTickets(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('tickets', $q, null);
@@ -240,10 +269,14 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchTicketsAdmin($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('tickets'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('tickets'), $tags);
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchInfluencers(string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
         $this->logSearch('influencers', $q, null);
@@ -258,13 +291,23 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         $q = $this->sanitize($q);
         $result = $this->gateway->searchInfluencersAdmin($q, $filters, $limit, $offset);
 
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL('influencers'), $tags);
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL('influencers'), $tags);
         return $result;
     }
 
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
     public function searchRegisteredModule(string $module, string $q, array $filters = [], int $limit = self::DEFAULT_LIMIT, int $offset = 0): array
     {
+        // FIX-R36-W3 (F-A14-16): مسیر زندهٔ دوم — Orchestrator::searchAdminModule
+        // (InvestmentController:61) مستقیم به اینجا می‌رسد، نه از سرِ search().
+        if (PHP_SAPI !== 'cli' && function_exists('is_admin') && !is_admin()) {
+            return ['items' => [], 'total' => 0, 'warning' => 'admin_search_forbidden'];
+        }
+
         $this->logSearch('admin_registered:' . $module, $q, null);
         $limit = min($limit, self::MAX_LIMIT);
         $offset = max(0, $offset);
@@ -275,54 +318,73 @@ class AdminSearchProvider extends BaseSearchProvider implements \App\Contracts\S
         if ($cached !== null) return $cached;
 
         $searchResult = $this->gateway->searchRegistered($module, $this->sanitize($q), $filters, $limit, $offset);
-        $result = $searchResult instanceof \App\Services\Search\SearchResult ? $searchResult->toArray() : (array)$searchResult;
-        $this->cacheSetSeconds($cacheKey, $result, $this->getCacheTTL($module), $tags);
+        $result = $searchResult->toArray();
+        $this->cacheSetSeconds($cacheKey, $result, $this->adminTTL($module), $tags);
         return $result;
     }
 
+    /** @return list<string> */
     public function registeredModules(): array
     {
         return $this->gateway->registeredModules();
     }
 
+    /**
+     * FIX-R36-W3 (F-A14-05): سقف TTL جستجوی ادمین = ۱۵ ثانیه — سیاست اعلام‌شده
+     * در searchAdmin «real-time، TTL=1s» است ولی getCacheTTL(module) تا ۳۶۰۰
+     * ثانیه کش می‌کرد (نتایج ماژولی ادمین تا یک ساعت کهان).
+     */
+    private function adminTTL(string $module): int
+    {
+        return min($this->getCacheTTL($module), 15);
+    }
+
     // Internal delegators
 
+    /** @return list<\stdClass> */
     private function searchUsers(string $q, int $limit): array
     {
         return $this->gateway->quickSearchUsers(new SearchQuery($q, [], $limit, 0))->toArray()['items'] ?? [];
     }
 
+    /** @return list<\stdClass> */
     private function searchTransactions(string $q, int $limit): array
     {
         return $this->gateway->quickSearchTransactions(new SearchQuery($q, [], $limit, 0))->toArray()['items'] ?? [];
     }
 
+    /** @return list<\stdClass> */
     private function searchTicketsGlobal(string $q, int $limit): array
     {
         return $this->gateway->quickSearchTickets(new SearchQuery($q, [], $limit, 0))->toArray()['items'] ?? [];
     }
 
+    /** @return list<\stdClass> */
     private function searchWithdrawals(string $q, int $limit): array
     {
         return $this->gateway->quickSearchWithdrawals(new SearchQuery($q, [], $limit, 0))->toArray()['items'] ?? [];
     }
 
+    /** @return list<\stdClass> */
     private function searchDeposits(string $q, int $limit): array
     {
         return $this->gateway->quickSearchDeposits(new SearchQuery($q, [], $limit, 0)); // Already returns array of items
     }
 
+    /** @return list<\stdClass> */
     private function searchAds(string $q, int $limit): array
     {
         return $this->gateway->quickSearchAds(new SearchQuery($q, [], $limit, 0))->toArray()['items'] ?? [];
     }
 
+    /** @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>} */
     public function quickSearchAds(string $q, ?int $userId, int $limit): array
     {
         $filters = $userId ? ['user_id' => $userId] : [];
         return $this->gateway->quickSearchAds(new SearchQuery($q, $filters, $limit, 0))->toArray();
     }
 
+    /** @return array{items: list<\stdClass>, total: int, metadata: array<string, mixed>} */
     public function quickSearchSubmissions(string $q, ?int $userId, int $limit): array
     {
         return $this->gateway->quickSearchSubmissions($q, $userId, $limit);
