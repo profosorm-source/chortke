@@ -2,6 +2,7 @@
 namespace App\Controllers;
 
 use App\Controllers\BaseController;
+use App\Validators\Requests\ContactMessageRequest;
 
 /**
  * Contact Form Controller
@@ -10,8 +11,7 @@ class ContactController extends BaseController
 {
     private \App\Services\ContactService $contactService;
 
-    public function __construct(\App\Services\ContactService $contactService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(\App\Services\ContactService $contactService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->contactService = $contactService;
     }
@@ -19,12 +19,15 @@ class ContactController extends BaseController
     /**
      * ارسال پیام تماس
      */
-    public function send()
+    public function send(): void
     {
         $this->validateCsrf();
 
-        // 🛡️ MED-03: استفاده از نام‌های فیلد گمراه‌کننده جهت جلوگیری از دور زدن Honeypot توسط بات‌های هوشمند
-        $honeypots = ['user_name', 'confirm_email', 'address', 'phone_number_ext'];
+        // 🛡️ MED-03 + 🛡️ FIX-S30-28 (R78): نام‌های هانی‌پات نباید با autofill مرورگر
+        // یکی باشند — «user_name/address/confirm_email» را مرورگر برای کاربر واقعی
+        // پر می‌کرد و پیامِ سالم با پاسخ کاذب «موفق» دور ریخته می‌شد. نام‌های
+        // پسوند‌دار برای بات همچنان فریبنده‌اند ولی autofillشان نمی‌شناسد.
+        $honeypots = ['contact_pref_x', 'delivery_note_x', 'fax_extension_x', 'referrer_code_x'];
         foreach ($honeypots as $field) {
             if (!empty($this->request->input($field))) {
                 // لاگ آی‌پی بات
@@ -32,49 +35,39 @@ class ContactController extends BaseController
                 $this->logger->warning('honeypot_triggered', ['ip' => $ip, 'field' => $field]);
                 
                 // بازگشت پاسخ موفق دروغین به بات‌ها
-                return $this->response->json([
+                $this->response->json([
                     'success' => true,
                     'message' => 'پیام شما با موفقیت ارسال شد. به زودی پاسخ خواهیم داد.'
                 ]);
             }
         }
 
-        $name = (string)$this->request->input('name');
-        $subject = (string)$this->request->input('subject');
-        $email = trim((string)$this->request->input('email'));
-        $message = (string)$this->request->input('message');
-
-        // 🛡️ MED-09: اعتبارسنجی طول فیلدهای نام و موضوع جهت مقابله با سرریز حافظه
-        if (mb_strlen($name) < 2 || mb_strlen($name) > 100) {
-            return $this->response->json([
+        $formRequest = new ContactMessageRequest($this->request->all());
+        if (!$formRequest->validate()) {
+            $errors = $formRequest->errors();
+            $first = reset($errors);
+            $firstError = is_array($first) ? reset($first) : $first;
+            $this->response->json([
                 'success' => false,
-                'message' => 'نام باید بین ۲ تا ۱۰۰ کاراکتر باشد.'
+                'message' => $firstError ?: 'اطلاعات ورودی نامعتبر است',
+                'errors'  => $errors,
             ], 422);
+            return;
         }
-        if (mb_strlen($subject) < 5 || mb_strlen($subject) > 200) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'موضوع باید بین ۵ تا ۲۰۰ کاراکتر باشد.'
-            ], 422);
-        }
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'ایمیل معتبر الزامی است.'
-            ], 422);
-        }
-        if (mb_strlen($message) < 10 || mb_strlen($message) > 5000) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'متن پیام باید بین ۱۰ تا ۵۰۰۰ کاراکتر باشد.'
-            ], 422);
-        }
+        $validated = $formRequest->safeValidated();
+        $name    = str_value($validated['name'] ?? '');
+        $subject = str_value($validated['subject'] ?? '');
+        $email   = str_value($validated['email'] ?? '');
+        $message = str_value($validated['message'] ?? '');
 
         $data = [
             'name' => $name,
             'email' => $email,
             'subject' => $subject,
             'message' => $message,
+            // 🛡️ FIX-S30-10 (R75): IP و UA سمت سرور برای صندوق ادمین و ردیابی اسپم
+            'ip_address' => str_value($this->request->ip()),
+            'user_agent' => mb_substr(str_value($this->request->header('User-Agent') ?? ''), 0, 500),
             'website' => $this->request->input('website'),
             'captcha_token' => $this->request->input('captcha_token'),
             'captcha_response' => $this->request->input('captcha_response'),
@@ -83,9 +76,11 @@ class ContactController extends BaseController
         $result = $this->contactService->sendMessage($data);
 
         if (!$result['success']) {
-            return $this->response->json(['success' => false, 'message' => $result['message'], 'errors' => $result['errors'] ?? []], $result['status_code'] ?? 422);
+            $statusCode = int_value($result['status_code'] ?? 422);
+            $this->response->json(['success' => false, 'message' => $result['message'], 'errors' => $result['errors'] ?? []], $statusCode);
+            return;
         }
 
-        return $this->response->json(['success' => true, 'message' => $result['message']]);
+        $this->response->json(['success' => true, 'message' => $result['message']]);
     }
 }

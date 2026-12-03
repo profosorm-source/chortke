@@ -9,8 +9,7 @@ class CaptchaController extends BaseController
 {
     private CaptchaService $captchaService;
 
-    public function __construct(CaptchaService $captchaService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(CaptchaService $captchaService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->captchaService = $captchaService;
     }
@@ -25,7 +24,7 @@ class CaptchaController extends BaseController
             exit;
         }
 
-        $type = in_array($_GET['type'] ?? '', ['math', 'image']) ? $_GET['type'] : 'math';
+        $type = in_array($this->request->query('type', ''), ['math', 'image']) ? $this->request->str('type') : 'math';
 
         $captcha = $this->captchaService->generate($type);
 
@@ -38,7 +37,7 @@ class CaptchaController extends BaseController
                 'token'    => $captcha['token'],
             ], JSON_UNESCAPED_UNICODE);
         } else {
-            $image    = (string)($captcha['image'] ?? '');
+            $image    = str_value($captcha['image'] ?? '');
             $filename = basename(ltrim($image, '/'));
             echo json_encode([
                 'image_url' => url('file/view/captcha/' . $filename),
@@ -59,7 +58,7 @@ class CaptchaController extends BaseController
             return;
         }
 
-        $token = trim((string)($_POST['captcha_token'] ?? ''));
+        $token = trim($this->request->str('captcha_token'));
         if ($token === '') {
             $this->json(false, 'Token missing', [], 422);
             return;
@@ -70,8 +69,9 @@ class CaptchaController extends BaseController
             return;
         }
 
-        $currentState = trim((string)($_POST['behavioral_state'] ?? ''));
-        $result = $this->captchaService->pingBehavioral($currentState);
+        $currentState = trim($this->request->str('behavioral_state'));
+        // FIX-M2M9: توکن چالش به ping پاس می‌شود تا state با nonce آن مقید شود
+        $result = $this->captchaService->pingBehavioral($currentState, $token);
 
         $this->json(true, 'ok', [
             'interactions'     => $result['interactions'],

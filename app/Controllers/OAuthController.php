@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Services\Auth\OAuthService;
+use App\Validators\Requests\OAuthCallbackRequest;
+use App\Validators\Requests\OAuthLinkAccountRequest;
 use Core\Request;
 use Core\Response;
 use App\Constants\SessionKeys;
@@ -15,11 +17,19 @@ use App\Constants\SessionKeys;
 class OAuthController extends BaseController
 {
     private OAuthService $oauthService;
+    private \App\Services\Auth\AuthService $authService;
+    private \App\Models\User $userModel;
 
-    public function __construct(OAuthService $oauthService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(
+        OAuthService $oauthService,
+        \App\Services\Auth\AuthService $authService,
+        \App\Models\User $userModel,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
         $this->oauthService = $oauthService;
+        $this->authService = $authService;
+        $this->userModel = $userModel;
     }
 
     /**
@@ -27,8 +37,14 @@ class OAuthController extends BaseController
      */
     public function loginGoogle(): void
     {
+        // FIX-X47: بدون client_id هرگز به گوگل ریدایرکت نکن؛ کاربر صفحهٔ خطای گوگل می‌دید.
+        if (!$this->oauthService->isGoogleConfigured()) {
+            $this->session->setFlash('error', 'ورود با گوگل در حال حاضر فعال نیست. لطفاً با ایمیل و رمز عبور وارد شوید.');
+            $this->response->redirect(url('login'));
+            return;
+        }
         $url = $this->oauthService->getGoogleAuthUrl();
-        $this->response->redirect($url);
+        $this->response->redirectExternal($url);
     }
 
     /**
@@ -36,8 +52,14 @@ class OAuthController extends BaseController
      */
     public function loginFacebook(): void
     {
+        // FIX-X47: گارد مشابه گوگل
+        if (!$this->oauthService->isFacebookConfigured()) {
+            $this->session->setFlash('error', 'ورود با فیسبوک در حال حاضر فعال نیست. لطفاً با ایمیل و رمز عبور وارد شوید.');
+            $this->response->redirect(url('login'));
+            return;
+        }
         $url = $this->oauthService->getFacebookAuthUrl();
-        $this->response->redirect($url);
+        $this->response->redirectExternal($url);
     }
 
     /**
@@ -45,22 +67,28 @@ class OAuthController extends BaseController
      */
     public function callbackGoogle(): void
     {
-        $code = (string)$this->request->get('code');
-        $state = (string)$this->request->get('state');
-
-        if (empty($code) || empty($state)) {
+        $callbackRequest = new OAuthCallbackRequest([
+            'code'  => $this->request->str('code'),
+            'state' => $this->request->str('state'),
+        ]);
+        if (!$callbackRequest->validate()) {
             $this->jsonError('پارامترهای بازگشتی نامعتبر است', [], 400);
             return;
         }
+        $validated = $callbackRequest->safeValidated();
+        $code  = str_value($validated['code'] ?? '');
+        $state = str_value($validated['state'] ?? '');
 
         $result = $this->oauthService->handleGoogleCallback($code, $state);
 
         if ($result['success']) {
             $this->session->regenerate(true);
-            app(\Core\CSRF::class)->regenerate();
+            $this->csrf->regenerate();
             // 🛡️ Security Hardening: Handling 2FA checkpoints for social logins
             if (!empty($result['requires_2fa'])) {
-                $this->session->set(SessionKeys::PENDING_2FA_USER_ID, (int)($result['user_id'] ?? $result['user']->id));
+                $pendingUser = $result['user'] ?? null;
+                $pendingUserId = int_value($result['user_id'] ?? (is_object($pendingUser) ? ($pendingUser->id ?? 0) : 0));
+                $this->session->set(SessionKeys::PENDING_2FA_USER_ID, $pendingUserId);
                 if ($this->request->isAjax()) {
                     $this->jsonSuccess('', ['redirect' => url('verify-2fa')]);
                     return;
@@ -69,9 +97,12 @@ class OAuthController extends BaseController
                 return;
             }
 
-            $message = ($result['is_new'] ?? false) 
-                ? 'خوش آمدید! حساب کاربری جدید شما ساخته شد.'
-                : 'خوش آمدید!';
+            // S7-FIX (F-A7-02): پیامِ مرتبط با linkingِ idempotent، از نتیجه، اولویت دارد
+            $message = str_value($result['message'] ?? '') !== '' && !empty($result['already_linked'])
+                ? str_value($result['message'])
+                : (($result['is_new'] ?? false)
+                    ? 'خوش آمدید! حساب کاربری جدید شما ساخته شد.'
+                    : 'خوش آمدید!');
 
             if ($this->request->isAjax()) {
                 $this->jsonSuccess($message, ['redirect' => url('dashboard')]);
@@ -84,7 +115,7 @@ class OAuthController extends BaseController
 
         if (!empty($result['requires_password_confirmation'])) {
             if ($this->request->isAjax()) {
-                $this->jsonSuccess($result['message'] ?? '', ['redirect' => url('auth/oauth-confirm')]);
+                $this->jsonSuccess(str_value($result['message'] ?? ''), ['redirect' => url('auth/oauth-confirm')]);
                 return;
             }
             $this->session->setFlash('warning', $result['message'] ?? '');
@@ -93,7 +124,7 @@ class OAuthController extends BaseController
         }
 
         if ($this->request->isAjax()) {
-            $this->jsonError($result['message'] ?? 'خطا در لاگین با گوگل');
+            $this->jsonError(str_value($result['message'] ?? 'خطا در لاگین با گوگل'));
             return;
         }
         $this->session->setFlash('error', $result['message'] ?? 'خطا در لاگین با گوگل');
@@ -106,22 +137,28 @@ class OAuthController extends BaseController
      */
     public function callbackFacebook(): void
     {
-        $code = (string)$this->request->get('code');
-        $state = (string)$this->request->get('state');
-
-        if (empty($code) || empty($state)) {
+        $callbackRequest = new OAuthCallbackRequest([
+            'code'  => $this->request->str('code'),
+            'state' => $this->request->str('state'),
+        ]);
+        if (!$callbackRequest->validate()) {
             $this->jsonError('پارامترهای بازگشتی نامعتبر است', [], 400);
             return;
         }
+        $validated = $callbackRequest->safeValidated();
+        $code  = str_value($validated['code'] ?? '');
+        $state = str_value($validated['state'] ?? '');
 
         $result = $this->oauthService->handleFacebookCallback($code, $state);
 
         if ($result['success']) {
             $this->session->regenerate(true);
-            app(\Core\CSRF::class)->regenerate();
+            $this->csrf->regenerate();
             // 🛡️ Security Hardening: Handling 2FA checkpoints for social logins
             if (!empty($result['requires_2fa'])) {
-                $this->session->set(SessionKeys::PENDING_2FA_USER_ID, (int)($result['user_id'] ?? $result['user']->id));
+                $pendingUser = $result['user'] ?? null;
+                $pendingUserId = int_value($result['user_id'] ?? (is_object($pendingUser) ? ($pendingUser->id ?? 0) : 0));
+                $this->session->set(SessionKeys::PENDING_2FA_USER_ID, $pendingUserId);
                 if ($this->request->isAjax()) {
                     $this->jsonSuccess('', ['redirect' => url('verify-2fa')]);
                     return;
@@ -130,9 +167,12 @@ class OAuthController extends BaseController
                 return;
             }
 
-            $message = ($result['is_new'] ?? false) 
-                ? 'خوش آمدید! حساب کاربری جدید شما ساخته شد.'
-                : 'خوش آمدید!';
+            // S7-FIX (F-A7-02): پیامِ مرتبط با linkingِ idempotent، از نتیجه، اولویت دارد
+            $message = str_value($result['message'] ?? '') !== '' && !empty($result['already_linked'])
+                ? str_value($result['message'])
+                : (($result['is_new'] ?? false)
+                    ? 'خوش آمدید! حساب کاربری جدید شما ساخته شد.'
+                    : 'خوش آمدید!');
 
             if ($this->request->isAjax()) {
                 $this->jsonSuccess($message, ['redirect' => url('dashboard')]);
@@ -145,7 +185,7 @@ class OAuthController extends BaseController
 
         if (!empty($result['requires_password_confirmation'])) {
             if ($this->request->isAjax()) {
-                $this->jsonSuccess($result['message'] ?? '', ['redirect' => url('auth/oauth-confirm')]);
+                $this->jsonSuccess(str_value($result['message'] ?? ''), ['redirect' => url('auth/oauth-confirm')]);
                 return;
             }
             $this->session->setFlash('warning', $result['message'] ?? '');
@@ -154,7 +194,7 @@ class OAuthController extends BaseController
         }
 
         if ($this->request->isAjax()) {
-            $this->jsonError($result['message'] ?? 'خطا در لاگین با فیسبوک');
+            $this->jsonError(str_value($result['message'] ?? 'خطا در لاگین با فیسبوک'));
             return;
         }
         $this->session->setFlash('error', $result['message'] ?? 'خطا در لاگین با فیسبوک');
@@ -170,7 +210,7 @@ class OAuthController extends BaseController
         $this->requireAuth();
         $this->requirePermission('user.manage_social_accounts');
 
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         $accounts = $this->oauthService->getLinkedAccounts($userId);
         
         $this->jsonSuccess('', ['accounts' => $accounts]);
@@ -184,7 +224,7 @@ class OAuthController extends BaseController
         $this->requireAuth();
         $this->requirePermission('user.manage_social_accounts');
 
-        $provider = (string)$this->request->post('provider');
+        $provider = $this->request->str('provider');
 
         if (empty($provider)) {
             $this->jsonError('انتخاب سرویس‌دهنده الزامی است');
@@ -210,21 +250,21 @@ class OAuthController extends BaseController
         $this->requireAuth();
         $this->requirePermission('user.manage_social_accounts');
 
-        $provider = (string)$this->request->post('provider');
+        $provider = $this->request->str('provider');
         if (empty($provider)) {
             $this->jsonError('انتخاب سرویس‌دهنده الزامی است');
             return;
         }
 
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         // بررسی محدودیت‌های حذف (اختیاری در اینجا، منطق در سرویس است)
         $result = $this->oauthService->unlinkSocialAccount($userId, $provider);
 
         if ($result['success']) {
-            $this->jsonSuccess($result['message'] ?? 'اتصال حساب قطع شد');
+            $this->jsonSuccess(str_value($result['message'] ?? 'اتصال حساب قطع شد'));
             return;
         }
-        $this->jsonError($result['message'] ?? 'خطا در قطع اتصال');
+        $this->jsonError(str_value($result['message'] ?? 'خطا در قطع اتصال'));
     }
 
     /**
@@ -232,8 +272,10 @@ class OAuthController extends BaseController
      */
     public function showConfirmPassword(): void
     {
-        $pending = $this->session->get('oauth_pending_link');
-        if (!$pending || empty($pending['email']) || empty($pending['provider'])) {
+        $pendingValue = $this->session->get('oauth_pending_link');
+        $pending = is_array($pendingValue) ? $pendingValue : [];
+        $createdAt = int_value($pending['created_at'] ?? 0);
+        if (!$pending || empty($pending['email']) || empty($pending['provider']) || $createdAt <= 0 || (time() - $createdAt) > 600) {
             $this->session->remove('oauth_pending_link');
             $this->response->redirect(url('login'));
             return;
@@ -251,8 +293,10 @@ class OAuthController extends BaseController
      */
     public function confirmPassword(): void
     {
-        $pending = $this->session->get('oauth_pending_link');
-        if (!$pending || empty($pending['email']) || empty($pending['provider']) || empty($pending['data'])) {
+        $pendingValue = $this->session->get('oauth_pending_link');
+        $pending = is_array($pendingValue) ? $pendingValue : [];
+        $createdAt = int_value($pending['created_at'] ?? 0);
+        if (!$pending || empty($pending['email']) || empty($pending['provider']) || empty($pending['data']) || $createdAt <= 0 || (time() - $createdAt) > 600) {
             $this->session->remove('oauth_pending_link');
             if ($this->request->isAjax()) {
                 $this->jsonError('نشست تأیید منقضی یا نامعتبر است');
@@ -263,7 +307,7 @@ class OAuthController extends BaseController
             return;
         }
 
-        $password = (string)$this->request->post('password');
+        $password = $this->request->str('password');
         if (empty($password)) {
             if ($this->request->isAjax()) {
                 $this->jsonError('وارد کردن رمز عبور الزامی است');
@@ -275,11 +319,11 @@ class OAuthController extends BaseController
         }
 
         // Verify password using AuthService
-        $authService = app(\App\Services\Auth\AuthService::class);
-        $userModel = app(\App\Models\User::class);
-        $user = $userModel->findByEmail($pending['email']);
+        $authService = $this->authService;
+        $userModel = $this->userModel;
+        $user = $userModel->findByEmail(str_value($pending['email']));
 
-        if (!$user || !$authService->verifyPassword($password, $user->password, (int)$user->id)) {
+        if (!$user || !$authService->verifyPassword($password, $user->password)) {
             if ($this->request->isAjax()) {
                 $this->jsonError('رمز عبور وارد شده اشتباه است');
                 return;
@@ -290,7 +334,12 @@ class OAuthController extends BaseController
         }
 
         // Confirm user status before logging in
-        if (in_array($user->status, ['locked', 'banned', 'suspended', 'locked_2fa'], true)) {
+        // FIX-R36-W3 (F-A7-11): هم‌ترازی گاردِ پیش از لینک با hardBlockedStatuses
+        // loginDirectly — قبلاً 'deleted' در این فهرست غایب بود و INSERT
+        // social_accounts برای حسابِ حذف‌نرم، قبل از ردِ loginDirectly اجرا می‌شد.
+        // deleted_at هم fail-closed چک می‌شود (هر ردیف soft-deleted با هر status).
+        $isSoftDeleted = isset($user->deleted_at) && $user->deleted_at !== null && $user->deleted_at !== '';
+        if ($isSoftDeleted || in_array($user->status, ['locked', 'banned', 'suspended', 'locked_2fa', 'deleted'], true)) {
             $this->session->remove('oauth_pending_link');
             $msg = 'حساب کاربری شما مسدود، قفل یا غیرفعال شده است.';
             if ($this->request->isAjax()) {
@@ -303,10 +352,10 @@ class OAuthController extends BaseController
         }
 
         // Link the social account
-        $linkResult = $this->oauthService->linkSocialAccountSafe((int)$user->id, $pending['provider'], $pending['data']);
+        $linkResult = $this->oauthService->linkSocialAccountSafe((int)$user->id, str_value($pending['provider'] ?? ''), is_array($pending['data'] ?? null) ? $pending['data'] : []);
         if (!$linkResult['success']) {
             if ($this->request->isAjax()) {
-                $this->jsonError($linkResult['message']);
+                $this->jsonError(str_value($linkResult['message']));
                 return;
             }
             $this->session->setFlash('error', $linkResult['message']);
@@ -320,7 +369,7 @@ class OAuthController extends BaseController
         // Login the user via direct login method (handles sessions, events and 2FA perfectly)
         $loginResult = $authService->loginDirectly($user);
         if (!$loginResult['success']) {
-            $msg = $loginResult['message'] ?? 'خطا در ورود به حساب کاربری';
+            $msg = str_value($loginResult['message'] ?? 'خطا در ورود به حساب کاربری');
             if ($this->request->isAjax()) {
                 $this->jsonError($msg);
                 return;

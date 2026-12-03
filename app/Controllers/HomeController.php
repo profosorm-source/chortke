@@ -3,192 +3,115 @@
 namespace App\Controllers;
 
 use App\Controllers\BaseController;
+use App\Services\Analytics\AnalyticsService;
+use App\Services\BannerService;
+use App\Services\InfluencerService;
+use App\Models\LotteryRound;
 
 class HomeController extends BaseController
 {
-    // BaseController will handle dependency injection automatically
-    // No need to define __construct() here
+    private AnalyticsService $analyticsService;
+    private BannerService $bannerService;
+    private InfluencerService $influencerService;
+    private LotteryRound $lotteryModel;
 
-    public function index()
+    public function __construct(
+        AnalyticsService $analyticsService,
+        BannerService $bannerService,
+        InfluencerService $influencerService,
+        LotteryRound $lotteryModel
+    ) {
+        parent::__construct();
+        $this->analyticsService  = $analyticsService;
+        $this->bannerService     = $bannerService;
+        $this->influencerService = $influencerService;
+        $this->lotteryModel      = $lotteryModel;
+    }
+
+    public function index(): mixed
     {
-        // ═══ داده‌های تستی (بعداً از دیتابیس خوانده می‌شوند) ═══
-        
-        // آیا کاربر لاگین کرده است
+        // Public homepage must never stay unavailable because an optional
+        // dashboard/marketing data source is slow or temporarily unavailable.
+        // Each dynamic block is loaded independently with safe fallbacks.
+        $stats = (object)[
+            'users'        => 0,
+            'tasks'        => 0,
+            'transactions' => 0,
+            'winners'      => 0,
+        ];
+        $banners = [];
+        $influencers = [];
+        $winners = [];
+
+        try {
+            // 🛡️ FIX-QA5-1 (راند ۱۰): قبلاً getDashboardSummary(['users','task',…])
+            // صدا زده می‌شد ولی امضای متد هیچ آرگومانی نمی‌گیرد و ساختار خروجی آن
+            // (key_kpis/kyc_completion_rate/…) هیچ‌کدام از کلیدهای انتظاری اینجا
+            // (users.total و…) را ندارد → آمار صفحهٔ اصلی برای همیشه «۰» می‌ماند.
+            // اکنون از متدهای متریک واقعی AnalyticsService با کلیدهای تضمین‌شده
+            // (getUserMetrics/getTaskMetrics/getTransactionMetrics/getLotteryStats)
+            // استفاده می‌شود.
+            $userMetrics   = $this->analyticsService->getUserMetrics();
+            $taskMetrics   = $this->analyticsService->getTaskMetrics();
+            $financials    = $this->analyticsService->getTransactionMetrics();
+            $financialsUsdt = $this->analyticsService->getTransactionMetrics('usdt');
+            $lotteryStats  = $this->analyticsService->getLotteryStats();
+
+            // H-04 (گزارش بخش ۳۲): شمارندهٔ «تراکنش‌ها» قبلاً جمع سه کلید
+            // همیشه-صفر (deposits/withdrawals/payments count از کلیدهای ناموجودِ
+            // mv_dashboard_stats) بود. اکنون total_transactions واقعی (IRT+USDT،
+            // هر دو کش‌شده) خوانده می‌شود.
+            $txCount = int_value($financials['total_transactions'] ?? 0)
+                + int_value($financialsUsdt['total_transactions'] ?? 0);
+
+            $stats = (object)[
+                // برچسب ویو «کاربر فعال» است؛ اگر فعال تعریف‌نشده بود به کل کاربران برمی‌گردیم
+                'users'        => int_value($userMetrics['active_users'] ?? $userMetrics['total_users'] ?? 0),
+                'tasks'        => int_value($taskMetrics['completed_total'] ?? 0),
+                'transactions' => $txCount,
+                'winners'      => int_value($lotteryStats['completed_rounds'] ?? 0),
+            ];
+        } catch (\Throwable $e) {
+            $this->logger->warning('home.analytics_unavailable', ['error' => $e->getMessage()]);
+        }
+
+        // R33: اسلاگ جایگاه بنر صفحهٔ اصلی با جدول banner_placements هم‌تراز شد —
+        // قبلاً 'home' درخواست می‌شد که در placements وجود ندارد ⇒ ویجت بنر صفحهٔ
+        // اصلی برای هیچ بنری رندر نمی‌شد و کلیکِ آن (fetch صفحهٔ اصلی) هم مرده بود.
+        $bannerData = $this->bannerService->getActiveBanners('home_hero');
+        $banners = $bannerData['banners'] ?? [];
+
+        try {
+            $rawInfluencers = $this->influencerService->listVerifiedProfiles([], 'priority', 10);
+            $influencers = array_map(function($inf) {
+                return (object)[
+                    'id'                 => $inf->id ?? 0,
+                    'instagram_username' => $inf->username ?? '',
+                    'follower_count'     => $inf->follower_count ?? 0,
+                    'story_price'        => $inf->story_price_24h ?? 0,
+                    'avatar'             => $inf->profile_image ?? null,
+                ];
+            }, is_array($rawInfluencers) ? $rawInfluencers : []);
+        } catch (\Throwable $e) {
+            $this->logger->warning('home.influencers_unavailable', ['error' => $e->getMessage()]);
+        }
+
+        try {
+            $rawWinners = $this->lotteryModel->getCompletedRounds(5);
+            $winners = array_map(function($w) {
+                return (object)[
+                    'id'           => $w->id ?? 0,
+                    'full_name'    => $w->winner_name ?? 'کاربر',
+                    'prize_amount' => $w->prize_amount ?? 0,
+                    'created_at'   => $w->end_date ?? date('Y-m-d'),
+                ];
+            }, is_array($rawWinners) ? $rawWinners : []);
+        } catch (\Throwable $e) {
+            $this->logger->warning('home.lottery_winners_unavailable', ['error' => $e->getMessage()]);
+        }
+
         $isLoggedIn = auth() !== null;
 
-        // آمار زنده
-        $stats = (object)[
-            'users'        => 12583,
-            'tasks'        => 45720,
-            'transactions' => 8234,
-            'winners'      => 3150,
-        ];
-
-        // بنرهای تبلیغاتی
-        $banners = [
-            (object)[
-                'id'          => 1,
-                'title'       => 'فروشگاه اینترنتی دیجی‌استایل',
-                'description' => 'بزرگترین فروشگاه اینترنتی پوشاک با تخفیف‌های ویژه تا ۷۰ درصد! ارسال رایگان به سراسر ایران. همین الان از تخفیف‌های باورنکردنی بهره‌مند شوید.',
-                'image_path'  => '',
-                'link'        => 'https://example.com/shop1',
-                'price'       => 0,
-                'active'      => 1,
-            ],
-            (object)[
-                'id'          => 2,
-                'title'       => 'آکادمی آموزش برنامه‌نویسی',
-                'description' => 'یادگیری برنامه‌نویسی از صفر تا صد با بهترین اساتید ایران. دوره‌های PHP، JavaScript، Python و React با گواهینامه معتبر.',
-                'image_path'  => '',
-                'link'        => 'https://example.com/academy',
-                'price'       => 50000,
-                'active'      => 1,
-            ],
-            (object)[
-                'id'          => 3,
-                'title'       => 'اپلیکیشن مدیریت مالی هوشمند',
-                'description' => 'با اپلیکیشن ما درآمد و هزینه‌های خود را هوشمندانه مدیریت کنید. رایگان دانلود کنید و از امکانات حرفه‌ای بهره‌مند شوید.',
-                'image_path'  => '',
-                'link'        => 'https://example.com/app',
-                'price'       => 0,
-                'active'      => 1,
-            ],
-        ];
-
-        // اینفلوئنسرها
-        $influencers = [
-            (object)[
-                'id'                 => 1,
-                'instagram_username' => 'fashion_style_ir',
-                'follower_count'     => 520000,
-                'story_price'        => 850000,
-                'status'             => 'verified',
-                'full_name'          => 'سارا محمدی',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 2,
-                'instagram_username' => 'tech_review_fa',
-                'follower_count'     => 380000,
-                'story_price'        => 650000,
-                'status'             => 'verified',
-                'full_name'          => 'علی رضایی',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 3,
-                'instagram_username' => 'cook_with_maryam',
-                'follower_count'     => 290000,
-                'story_price'        => 450000,
-                'status'             => 'verified',
-                'full_name'          => 'مریم احمدی',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 4,
-                'instagram_username' => 'fitness_iran_pro',
-                'follower_count'     => 215000,
-                'story_price'        => 380000,
-                'status'             => 'verified',
-                'full_name'          => 'رضا کریمی',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 5,
-                'instagram_username' => 'travel_with_amir',
-                'follower_count'     => 175000,
-                'story_price'        => 320000,
-                'status'             => 'verified',
-                'full_name'          => 'امیر حسینی',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 6,
-                'instagram_username' => 'beauty_tips_naz',
-                'follower_count'     => 145000,
-                'story_price'        => 280000,
-                'status'             => 'verified',
-                'full_name'          => 'نازنین عباسی',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 7,
-                'instagram_username' => 'car_magazine_ir',
-                'follower_count'     => 130000,
-                'story_price'        => 250000,
-                'status'             => 'verified',
-                'full_name'          => 'محمد طاهری',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 8,
-                'instagram_username' => 'music_daily_fa',
-                'follower_count'     => 98000,
-                'story_price'        => 180000,
-                'status'             => 'verified',
-                'full_name'          => 'فاطمه نوری',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 9,
-                'instagram_username' => 'startup_hub_ir',
-                'follower_count'     => 85000,
-                'story_price'        => 150000,
-                'status'             => 'verified',
-                'full_name'          => 'حسین جعفری',
-                'avatar'             => '',
-            ],
-            (object)[
-                'id'                 => 10,
-                'instagram_username' => 'pet_lovers_iran',
-                'follower_count'     => 72000,
-                'story_price'        => 120000,
-                'status'             => 'verified',
-                'full_name'          => 'زهرا صادقی',
-                'avatar'             => '',
-            ],
-        ];
-
-        // برندگان قرعه‌کشی
-        $winners = [
-            (object)[
-                'id'           => 1,
-                'user_id'      => 101,
-                'full_name'    => 'محمد رضایی',
-                'prize_amount' => 5000000,
-                'created_at'   => '2025-06-15 14:30:00',
-            ],
-            (object)[
-                'id'           => 2,
-                'user_id'      => 205,
-                'full_name'    => 'علی کریمی',
-                'prize_amount' => 2000000,
-                'created_at'   => '2025-06-14 18:45:00',
-            ],
-            (object)[
-                'id'           => 3,
-                'user_id'      => 312,
-                'full_name'    => 'فاطمه محمدی',
-                'prize_amount' => 1500000,
-                'created_at'   => '2025-06-13 20:10:00',
-            ],
-            (object)[
-                'id'           => 4,
-                'user_id'      => 418,
-                'full_name'    => 'سارا احمدی',
-                'prize_amount' => 1000000,
-                'created_at'   => '2025-06-12 16:20:00',
-            ],
-            (object)[
-                'id'           => 5,
-                'user_id'      => 527,
-                'full_name'    => 'رضا حسینی',
-                'prize_amount' => 750000,
-                'created_at'   => '2025-06-11 12:00:00',
-            ],
-        ];
-
-        // سوالات متداول
         $faqs = [
             [
                 'question' => 'چرتکه چیست؟',
@@ -220,64 +143,15 @@ class HomeController extends BaseController
             ],
         ];
 
-        // کارت های درآمد
-        $earningCards = [
-            [
-                'gradient' => 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                'icon'     => 'task_alt',
-                'title'    => 'انجام تسک‌ها',
-                'desc'     => 'تسک‌های اجتماعی رو انجام بدید و جوایز کسب کنید',
-                'features' => ['تسک‌های متنوع', 'پرداخت سریع', 'بدون محدودیت'],
-                'btn'      => $isLoggedIn ? 'شروع کنید' : 'ثبت‌نام کنید',
-            ],
-            [
-                'gradient' => 'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)',
-                'icon'     => 'trending_up',
-                'title'    => 'سرمایه‌گذاری',
-                'desc'     => 'درآمد پسیو کسب کنید و سرمایه خود را رشد دهید',
-                'features' => ['بازده منصفانه', 'ریسک کم', 'تضمین سود'],
-                'btn'      => $isLoggedIn ? 'سرمایه‌گذاری کنید' : 'ثبت‌نام کنید',
-            ],
-            [
-                'gradient' => 'linear-gradient(135deg, #4facfe 0%, #00f2fe 100%)',
-                'icon'     => 'card_giftcard',
-                'title'    => 'قرعه‌کشی روزانه',
-                'desc'     => 'هر روز شانس برنده شدن جایزه عظیم دارید',
-                'features' => ['برندگان متعدد', 'جوایز بزرگ', 'حق‌الزحمه نیست'],
-                'btn'      => $isLoggedIn ? 'شرکت کنید' : 'ثبت‌نام کنید',
-            ],
-            [
-                'gradient' => 'linear-gradient(135deg, #fa709a 0%, #fee140 100%)',
-                'icon'     => 'share',
-                'title'    => 'معرفی دوستان',
-                'desc'     => 'هرکی رو دعوت کنید و کمیسیون درآمد کنید',
-                'features' => ['کمیسیون بالا', 'بدون سقف', 'درآمد مادام‌العمر'],
-                'btn'      => $isLoggedIn ? 'دعوت کنید' : 'ثبت‌نام کنید',
-            ],
-        ];
-
-        // کارت های چرا چرتکه
-        $whyCards = [
-            ['icon' => 'verified_user', 'color' => '#2196f3', 'title' => 'معتبریت', 'desc' => 'سایت ثبت‌شده در دولت، مجوزهای الزامی و تایید شده'],
-            ['icon' => 'security', 'color' => '#4caf50', 'title' => 'امنیت بالا', 'desc' => 'رمزنگاری SSL، احراز هویت دو‌مرحله‌ای و حفاظت داده'],
-            ['icon' => 'speed', 'color' => '#ff9800', 'title' => 'سرعت بالا', 'desc' => 'سرورهای نمایندگی جهانی و CDN سریع'],
-            ['icon' => 'shield', 'color' => '#f44336', 'title' => 'ضد تقلب هوشمند', 'desc' => 'تحلیل رفتاری، اثرانگشت دستگاه، نظارت چندلایه'],
-            ['icon' => 'headset_mic', 'color' => '#9c27b0', 'title' => 'پشتیبانی ۲۴/۷', 'desc' => 'تیم پشتیبانی از طریق تیکت، چت و شبکه‌های اجتماعی'],
-            ['icon' => 'diversity_3', 'color' => '#009688', 'title' => 'جامعه بزرگ', 'desc' => 'هزاران کاربر فعال و درآمدزا هر روز'],
-        ];
-
-        // برندگان (نمونه)
-        // $winners has been initialized above at line 153
-
-        return view('welcome', [
+        // view() در این پروژه خودش خروجی را echo می‌کند و string هم برمی‌گرداند.
+        // اگر آن string را از action برگردانیم، Router دوباره echo می‌کند و صفحه دوبار رندر می‌شود.
+        view('welcome', [
             'stats'        => $stats,
             'banners'      => $banners,
             'influencers'  => $influencers,
             'winners'      => $winners,
             'faqs'         => $faqs,
-            'earningCards' => $earningCards,
-            'whyCards'     => $whyCards,
         ]);
+        return null;
     }
-	
 }

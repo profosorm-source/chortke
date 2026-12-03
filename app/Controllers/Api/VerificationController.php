@@ -13,8 +13,7 @@ class VerificationController extends BaseApiController
 {
     private VerificationService $verification;
 
-    public function __construct(VerificationService $verification, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(VerificationService $verification, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->verification = $verification;
     }
@@ -25,12 +24,12 @@ class VerificationController extends BaseApiController
     public function generateCode(): void
     {
         try {
-            $userId = $this->userId();
+            $userId = (int)$this->userId();
             if (!$userId) {
                 $this->error('Unauthorized', 401);
             }
 
-            $profileId = (int)$this->request->post('profile_id');
+            $profileId = $this->request->int('profile_id');
             if ($profileId <= 0) {
                 $this->error('Invalid profile_id', 400);
             }
@@ -44,7 +43,10 @@ class VerificationController extends BaseApiController
             // ✅ Generate code
             $result = $this->verification->generateVerificationCode($profileId);
             if (!$result['ok']) {
-                $this->error($result['message'] ?? 'Generation failed', 400);
+                // 🛡️ FIX-S10-16: قراردادِ خطا هم‌تراز شد — سرویس کلیدِ error می‌دهد؛
+                // کنترلر message می‌خواند و پیامِ واقعی («سقف تلاش»/«کد یافت نشد»)
+                // هرگز به کلاینت نمی‌رسید.
+                $this->error(str_value($result['error'] ?? $result['message'] ?? 'خطا در تولید کد تایید'), 400);
             }
 
             $this->logger->info('verification.code_generated', [
@@ -56,12 +58,18 @@ class VerificationController extends BaseApiController
                 'code'         => $result['code'],
                 'instructions' => 'Post this code in your Instagram/TikTok bio or in the first comment on a recent post',
                 'expires_in'   => 86400,
-                'platform'     => $profile['platform'] ?? 'instagram'
+                'platform'     => ($profile->platform ?? 'instagram')
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            // 🛡️ FIX-M10-C3 (گزارش جامع M10): پاسخِ موفق/۴xx دوباره پرتاب می‌شود؛
+            // قبلاً catch عمومی آن را می‌بلعید و به ۵۰۰ تبدیل می‌کرد.
+            throw $e;
+        } catch (\Throwable $e) {
+            // 🛡️ FIX-S10-16: \Throwable — با strict_types، TypeError (Error، نه
+            // Exception) از catch رد می‌شد و ۵۰۰ خام می‌ساخت.
             $this->logger->error('verification.generate_code_failed', ['error' => $e->getMessage()]);
-            $this->error('Generation failed', 500);
+            $this->error('خطا در تولید کد تایید', 500);
         }
     }
 
@@ -71,12 +79,12 @@ class VerificationController extends BaseApiController
     public function getStatus(): void
     {
         try {
-            $userId = $this->userId();
+            $userId = (int)$this->userId();
             if (!$userId) {
                 $this->error('Unauthorized', 401);
             }
 
-            $profileId = (int)$this->request->query('profile_id');
+            $profileId = int_value($this->request->query('profile_id'));
             if ($profileId <= 0) {
                 $this->error('Invalid profile_id', 400);
             }
@@ -99,7 +107,9 @@ class VerificationController extends BaseApiController
                 'rejection_reason' => $status['rejection_reason'] ?? null
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e; // FIX-M10-C3
+        } catch (\Throwable $e) {
             $this->logger->error('verification.get_status_failed', ['error' => $e->getMessage()]);
             $this->error('Get status failed', 500);
         }
@@ -111,13 +121,13 @@ class VerificationController extends BaseApiController
     public function submitProof(): void
     {
         try {
-            $userId = $this->userId();
+            $userId = (int)$this->userId();
             if (!$userId) {
                 $this->error('Unauthorized', 401);
             }
 
-            $profileId = (int)$this->request->post('profile_id');
-            $proofUrl = trim((string)$this->request->post('proof_url'));
+            $profileId = $this->request->int('profile_id');
+            $proofUrl = trim($this->request->str('proof_url'));
 
             if ($profileId <= 0 || empty($proofUrl)) {
                 $this->error('Invalid parameters', 400);
@@ -132,7 +142,8 @@ class VerificationController extends BaseApiController
             // ✅ Submit proof
             $result = $this->verification->submitVerificationProof($profileId, $userId, $proofUrl);
             if (!$result['ok']) {
-                $this->error($result['message'] ?? 'Submission failed', 400);
+                // 🛡️ FIX-S10-16: هم‌ترازیِ قراردادِ خطا (سرویس: error).
+                $this->error(str_value($result['error'] ?? $result['message'] ?? 'خطا در ارسال اثبات'), 400);
             }
 
             $this->logger->info('verification.proof_submitted', [
@@ -146,7 +157,9 @@ class VerificationController extends BaseApiController
                 'status'  => 'submitted'
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e; // FIX-M10-C3
+        } catch (\Throwable $e) {
             $this->logger->error('verification.submit_proof_failed', ['error' => $e->getMessage()]);
             $this->error('Submission failed', 500);
         }
@@ -158,13 +171,13 @@ class VerificationController extends BaseApiController
     public function getHistory(): void
     {
         try {
-            $userId = $this->userId();
+            $userId = (int)$this->userId();
             if (!$userId) {
                 $this->error('Unauthorized', 401);
             }
 
-            $profileId = (int)$this->request->query('profile_id');
-            $limit = min((int)($this->request->query('limit') ?? 10), 50);
+            $profileId = int_value($this->request->query('profile_id'));
+            $limit = min(int_value($this->request->query('limit') ?? 10), 50);
 
             if ($profileId <= 0) {
                 $this->error('Invalid profile_id', 400);
@@ -184,7 +197,9 @@ class VerificationController extends BaseApiController
                 'count'   => count($history)
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e; // FIX-M10-C3
+        } catch (\Throwable $e) {
             $this->logger->error('verification.get_history_failed', ['error' => $e->getMessage()]);
             $this->error('Get history failed', 500);
         }

@@ -9,6 +9,7 @@ use Core\Response;
 use App\Services\Shared\PolicyService;
 use App\Policies\RolePolicy;
 use App\Contracts\LoggerInterface;
+use App\Contracts\ValidatorFactoryInterface;
 
 /**
  * BaseController — پایه تمام کنترلرهای پروژه
@@ -39,12 +40,20 @@ abstract class BaseController
     protected PolicyService $policyService;
     protected LoggerInterface $logger;
     protected \Core\CSRF $csrf;
+    protected \Core\UrlGenerator $urlGenerator;
 
     /**
-     * وابستگی‌ها از طریق Constructor Dependency Injection
-     * Container خودکار این dependencies را resolve می‌کند (Auto-wiring)
-     * 
-     * توجه: اگر parameters null باشند، resolveFromContainer استفاده می‌شود
+     * وابستگی‌های اجباری کنترلر — Constructor Dependency Injection
+     *
+     * رفع ریشه‌ای: اگر parameter های null پاس داده شوند (مثلاً توسط
+     * کنترلرهای فرزندی که فقط logger را تزریق می‌کنند)، از app() helper
+     * و در نتیجه Container، dependency resolve می‌شود.
+     *
+     * این روش:
+     *  ۱. جلوی null بودن property را می‌گیرد (رفع Call to member on null)
+     *  ۲. نیاز به lazy accessor متدها را حذف می‌کند (جلوگیری از تصادف نام متد)
+     *  ۳. ۲۳۷۱+ دسترسی مستقیم $this->session-> بدون تغییر کار می‌کند
+     *  ۴. در تست‌ها همچنان می‌توان mock پاس داد
      */
     public function __construct(
         ?Session $session = null,
@@ -52,14 +61,18 @@ abstract class BaseController
         ?Response $response = null,
         ?PolicyService $policyService = null,
         ?LoggerInterface $logger = null,
-        ?\Core\CSRF $csrf = null
+        ?\Core\CSRF $csrf = null,
+        ?ValidatorFactoryInterface $validatorFactory = null,
+        ?\Core\UrlGenerator $urlGenerator = null
     ) {
-        $this->session = $session ?? $this->resolveFromContainer(\Core\Session::class);
-        $this->request = $request ?? $this->resolveFromContainer(\Core\Request::class);
-        $this->response = $response ?? $this->resolveFromContainer(\Core\Response::class);
-        $this->policyService = $policyService ?? $this->resolveFromContainer(\App\Services\Shared\PolicyService::class);
-        $this->logger = $logger ?? $this->resolveFromContainer(\App\Contracts\LoggerInterface::class);
-        $this->csrf = $csrf ?? $this->resolveFromContainer(\Core\CSRF::class);
+        $this->session       = $session       ?? app(Session::class);
+        $this->request       = $request       ?? app(Request::class);
+        $this->response      = $response      ?? app(Response::class);
+        $this->policyService = $policyService ?? app(PolicyService::class);
+        $this->logger        = $logger        ?? app(\App\Contracts\LoggerInterface::class);
+        $this->csrf = $csrf ?? app(\Core\CSRF::class);
+        $this->validatorFactory = $validatorFactory ?? app(ValidatorFactoryInterface::class);
+        $this->urlGenerator = $urlGenerator ?? app(\Core\UrlGenerator::class);
     }
     
     /**
@@ -68,15 +81,6 @@ abstract class BaseController
     protected function validateCsrf(): void
     {
         $this->csrf->validate();
-    }
-    
-    /**
-     * Helper method برای resolve کردن dependencies از Container
-     * استفاده می‌شود زمانی که parameters null باشند
-     */
-    protected function resolveFromContainer(string $class): object
-    {
-        return \Core\Container::getInstance()->make($class);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -87,20 +91,18 @@ abstract class BaseController
     protected function userId(): ?int
     {
         $id = $this->session->get('user_id');
-        return $id ? (int) $id : null;
+        return $id ? int_value($id) : null;
     }
 
     /** اگر لاگین نباشد → redirect به login */
     protected function requireAuth(): void
     {
-        if (!$this->userId()) {
+        if (!(int)$this->userId()) {
             if (is_ajax()) {
                 $this->response->error('احراز هویت لازم است', [], 401);
-                exit;
             }
             $this->session->setFlash('error', 'ابتدا وارد حساب کاربری خود شوید.');
             $this->response->redirect(url('login'));
-            exit;
         }
     }
 
@@ -109,7 +111,7 @@ abstract class BaseController
     /** اگر admin نباشد → 403 */
     protected function requireAdmin(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         if (!$userId) {
             $this->requireAuth();
             return;
@@ -119,17 +121,37 @@ abstract class BaseController
         if (!$this->policyService->isAdminById($userId)) {
             if (is_ajax()) {
                 $this->response->error('دسترسی غیرمجاز', [], 403);
-                exit;
             }
             $this->response->redirect(url('dashboard'));
-            exit;
+        }
+    }
+
+    /**
+     * L-04: گیتِ «ورود به ناحیهٔ ادمین» — نقشِ محدودِ support را هم می‌پذیرد.
+     * فقط برای کنترلرهایی که آگاهانه به support مجاز شده‌اند (تیکت/مدیریت‌پیام/گزارش‌باگ)
+     * و در ادامه با authorizeById عملیات را ریزدانه محدود می‌کنند. سایر کنترلرها همچنان
+     * از requireAdmin() (فقط admin/super_admin) استفاده می‌کنند.
+     */
+    protected function requireAdminArea(): void
+    {
+        $userId = (int)$this->userId();
+        if (!$userId) {
+            $this->requireAuth();
+            return;
+        }
+
+        if (!$this->policyService->isAdminAreaById($userId)) {
+            if (is_ajax()) {
+                $this->response->error('دسترسی غیرمجاز', [], 403);
+            }
+            $this->response->redirect(url('dashboard'));
         }
     }
 
     /** بررسی permission خاص */
     protected function requirePermission(string $permission): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         if (!$userId) {
             $this->requireAuth();
             return;
@@ -139,11 +161,9 @@ abstract class BaseController
         if (!$this->policyService->authorizeById($permission, $userId)) {
             if (is_ajax()) {
                 $this->response->error('مجوز کافی ندارید', [], 403);
-                exit;
             }
             $this->session->setFlash('error', 'مجوز کافی ندارید.');
             $this->back();
-            exit;
         }
     }
 
@@ -151,6 +171,7 @@ abstract class BaseController
     // Response Helpers
     // ─────────────────────────────────────────────────────────────
 
+    /** @param array<string, mixed> $data */
     protected function json(bool $success, string $message = '', array $data = [], int $code = 200): void
     {
         // H10 Fix: تجمیع متد اختصاصی کنترلر در شیء Response مرکزی جهت فعال شدن معماری Exception-based
@@ -162,11 +183,13 @@ abstract class BaseController
         // متد بالا اتوماتیک HttpResponseException شلیک کرده و اجرا را متوقف می‌کند.
     }
 
+    /** @param array<string, mixed> $data */
     protected function jsonSuccess(string $message = '', array $data = []): void
     {
         $this->json(true, $message, $data, 200);
     }
 
+    /** @param array<string, mixed> $data */
     protected function jsonError(string $message, array $data = [], int $code = 422): void
     {
         $this->json(false, $message, $data, $code);
@@ -174,21 +197,23 @@ abstract class BaseController
 
     /** redirect به صفحه قبلی (یا fallback) */
    protected function back(string $fallback = '/'): void {
-    $ref = $_SERVER['HTTP_REFERER'] ?? '';
+    $ref = str_value($this->request->header('referer', ''));
     
-    // ✅ اعتبارسنجی اینکه HTTP_REFERER مربوط به همین دامنه است
-    if (!empty($ref)) {
-        // تنها URL‌هایی که با app.url شروع می‌شوند
-        $appUrl = config('app.url') ?: url('/');
-        if (strpos($ref, $appUrl) === 0) {
-            $this->response->redirect($ref);
-            exit;
+    // اعتبارسنجی origin دقیق؛ prefix comparison می‌تواند
+    // https://example.test.attacker را به اشتباه same-origin بداند.
+    if ($ref !== '') {
+        $scheme = parse_url($ref, PHP_URL_SCHEME);
+        $host = parse_url($ref, PHP_URL_HOST);
+        $port = parse_url($ref, PHP_URL_PORT);
+        if (is_string($scheme) && is_string($host)) {
+            $refererOrigin = strtolower($scheme . '://' . $host . (is_int($port) ? ':' . $port : ''));
+            if (hash_equals(strtolower($this->urlGenerator->origin()), $refererOrigin)) {
+                $this->response->redirect($ref);
+            }
         }
     }
-    
-    // fallback به صفحه پیشفرض
-    $this->response->redirect(url($fallback));
-    exit;
+
+    $this->response->redirect($this->urlGenerator->to($fallback));
 }
 
     /** flash + redirect ترکیبی */
@@ -196,24 +221,51 @@ abstract class BaseController
     {
         $this->session->setFlash('error', $message);
         $to ? $this->response->redirect(url($to)) : $this->back();
-        exit;
     }
 
     protected function redirectWithSuccess(string $message, string $to = ''): void
     {
         $this->session->setFlash('success', $message);
         $to ? $this->response->redirect(url($to)) : $this->back();
-        exit;
     }
 
     /** render view با داده */
-    protected function view(string $template, array $data = []): void
+    /** @param array<string, mixed> $data */
+    protected function view(string $template, array $data = []): string
     {
-        view($template, $data);
+        // FIX-M1M24 (گزارش ماژول ۱، M24): قرارداد return برقرار می‌شود — helper
+        // قدیمی echo می‌کند و '' برمی‌گرداند؛ اینجا HTML واقعی گرفته می‌شود و
+        // یک‌بار emit + return انجام می‌شود (Router با hash marker دوباره emit نمی‌کند)
+        ob_start();
+        $returned = view($template, $data);
+        $echoed = ob_get_clean();
+        $html = is_string($echoed) && $echoed !== '' ? $echoed : (is_string($returned) ? $returned : '');
+        echo $html;
+        // FIX-R42: نشانهٔ «قبلاً emit شده» را پس از emit خودمان دوباره می‌نشانیم.
+        // در طول رندر view ممکن است یک dispatch داخلی (مثلاً صفحهٔ خطای مسیر جانبی
+        // در حین رندر) از Router::handleResult عبور کند که همین global را unset
+        // می‌کند؛ نتیجه برای صفحهٔ لاتاری render کامل دوباره (doctype=2) و
+        // «Identifier '__rvBodyOrigHtml_boost' has already been declared» در
+        // کنسول مرورگر بود. نشانه‌گذاری مجدد پس از emit، تضمین می‌کند Router
+        // رشتهٔ برگشتی را emit دوم نکند.
+        $GLOBALS['_last_view_helper_echo_hash'] = hash('sha256', $html);
+        return $html;
     }
 
     /**
-     * اعتبارسنجی خودکار یک داده ورودی با کلاس FormRequest
+     * Helper برای استخراج امن page و limit/perPage جهت محاسبه offset (حل باگ Finding #18 & #19)
+     * @return array{0: int, 1: int, 2: int} [$page, $limit, $offset]
+     */
+    protected function pageParams(int $defaultLimit = 20, int $maxLimit = 100): array
+    {
+        $page  = $this->request->page();
+        $limit = $this->request->limit('limit', $defaultLimit, $maxLimit);
+        $offset = ($page - 1) * $limit;
+        return [$page, $limit, $offset];
+    }
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
      */
     protected function validateRequest(string $formRequestClass, array $data = []): array
     {
@@ -223,6 +275,14 @@ abstract class BaseController
 
         if (!class_exists($formRequestClass)) {
             throw new \InvalidArgumentException("کلاس اعتبارسنجی {$formRequestClass} یافت نشد.");
+        }
+
+        // FIX-C92 (یافتهٔ ۹۲): گارد قرارداد — class_exists کافی نیست؛ کلاس باید
+        // واقعاً از BaseFormRequest ارث‌بری کند تا متد validate()/errors() با
+        // قرارداد تضمین‌شده موجود باشد (ضد تزریق کلاسِ ناسازگار اگر نام روزی
+        // دینامیک شود). نام فرم‌ریکوئست در فراخوانی‌ها همیشه ::class ثابت است.
+        if (!is_a($formRequestClass, \App\Validators\BaseFormRequest::class, true)) {
+            throw new \InvalidArgumentException("کلاس {$formRequestClass} باید از BaseFormRequest ارث‌بری کند.");
         }
 
         /** @var \App\Validators\BaseFormRequest $request */
@@ -236,7 +296,18 @@ abstract class BaseController
                 $this->json(false, 'داده‌های ورودی نامعتبر است', ['errors' => $errors], 422);
                 return [];  // Exit execution to prevent validated() from running
             } else {
-                $firstError = is_array($errors) ? (reset($errors)[0] ?? reset($errors)) : 'داده‌های ورودی نامعتبر است';
+                $firstError = 'داده‌های ورودی نامعتبر است';
+                if (is_array($errors) && $errors !== []) {
+                    $first = reset($errors);
+                    if (is_string($first)) {
+                        $firstError = $first;
+                    } elseif (is_array($first)) {
+                        $candidate = reset($first);
+                        if (is_string($candidate)) {
+                            $firstError = $candidate;
+                        }
+                    }
+                }
                 $this->session->setFlash('error', $firstError);
                 $this->session->setFlash('errors', $errors);
                 $this->session->setFlash('old', $data);
@@ -245,6 +316,10 @@ abstract class BaseController
             }
         }
 
-        return $request->validated();
+        // FIX-X19 (راند ۱۵): خروجی مرکزی validateRequest به safeValidated مهاجرت کرد —
+        // تنها فراخوان فعلی (Admin\UserController::update با UserUpdateRequest) فرم‌های
+        // ادمین فقط فیلدهای rules را ارسال می‌کنند (email/full_name/password/role/status)
+        // پس تغییر صفر-رگرسیون است و برای فراخوان‌های آینده هم mass-assignment را می‌بندد.
+        return $request->safeValidated();
     }
 }

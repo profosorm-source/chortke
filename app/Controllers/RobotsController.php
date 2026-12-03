@@ -9,10 +9,9 @@ class RobotsController extends BaseController
     /**
      * نمایش robots.txt داینامیک
      */
-    public function index()
+    public function index(): void
     {
-        $baseUrl = config('app.url') ?: setting('site_url', 'https://chortke.com');
-        $baseUrl = rtrim($baseUrl, '/');
+        $baseUrl = $this->urlGenerator->base();
 
         $content = "# robots.txt for Chortke\n\n";
         $content .= "User-agent: *\n\n";
@@ -33,7 +32,10 @@ class RobotsController extends BaseController
         $content .= "# Sitemap\n";
         $content .= "Sitemap: {$baseUrl}/sitemap.xml\n";
 
-        $this->response->header('Content-Type', 'text/plain; charset=utf-8');
+        // X39: هدر باید قبل از اولین echo با header() بومی ارسال شود
+        if (!headers_sent()) {
+            header('Content-Type: text/plain; charset=utf-8');
+        }
         echo $content;
     }
 }

@@ -19,8 +19,7 @@ class SearchController extends BaseController
     public function __construct(
         SearchOrchestrator $searchService,
         \Core\RateLimiter $rateLimiter
-    , ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    , ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->searchService = $searchService;
         $this->rateLimiter = $rateLimiter;
@@ -31,7 +30,15 @@ class SearchController extends BaseController
      */
     public function adminSearch(): void
     {
-        $query = trim($this->request->get('q') ?? '');
+        $query = trim($this->request->str('q', ''));
+
+        // 🛡️ M-05/L-01 (بخش ۳۲): اعتبارسنجی قبل از rate-limit — عبارت کوتاه/خالی
+        // نباید سهمیهٔ limiter را بسوزاند؛ mb_strlen به‌جای strlen (کاراکتر نه بایت —
+        // یک حرف فارسی ۲ بایت است و strlen آن را «۲ کاراکتر» می‌شمرد).
+        if (mb_strlen((string)$query, 'UTF-8') < 2) {
+            $this->response->json(['success' => true, 'query' => $query, 'results' => []]);
+            return;
+        }
 
         // Rate Limit چندلایه برای ادمین (IP + User ID + Global)
         $userId = user_id();
@@ -48,20 +55,15 @@ class SearchController extends BaseController
             'admin_search_fingerprint:' . $fingerprint => [(int)$admFp['max_attempts'],   (int)$admFp['decay_minutes']],
         ];
 
-        foreach ($limits as $key => $conf) {
+        foreach ((array)$limits as $key => $conf) {
             if (!$this->rateLimiter->attempt($key, $conf[0], $conf[1])) {
                 $this->response->json(['success' => false, 'message' => 'Too many requests'], 429);
                 return;
             }
         }
 
-        if (strlen($query) < 2) {
-            $this->response->json(['success' => true, 'query' => htmlspecialchars($query), 'results' => []]);
-            return;
-        }
-
-        $page = max(1, (int)$this->request->get('page', 1));
-        $limit = max(1, min(50, (int)$this->request->get('limit', 5)));
+        $page = max(1, $this->request->int('page', 1));
+        $limit = max(1, min(50, $this->request->int('limit', 5)));
         $offset = ($page - 1) * $limit;
 
         $results = $this->searchService->searchAdmin(\App\Services\Search\SearchQuery::fromArray(['q' => $query, 'limit' => $limit, 'offset' => $offset]));
@@ -72,7 +74,7 @@ class SearchController extends BaseController
 
         $this->response->json([
             'success' => true,
-            'query'   => htmlspecialchars($query),
+            'query'   => $query,
             'results' => $results,
         ]);
     }
@@ -83,7 +85,14 @@ class SearchController extends BaseController
     public function userSearch(): void
     {
         $userId = (int)user_id();
-        $query = trim($this->request->get('q') ?? '');
+        $query = trim($this->request->str('q', ''));
+
+        // 🛡️ M-05/L-01 (بخش ۳۲): اعتبارسنجی قبل از rate-limit (strlen → mb_strlen).
+        if (mb_strlen((string)$query, 'UTF-8') < 2) {
+            $this->response->json(['success' => true, 'query' => $query, 'results' => []]);
+            return;
+        }
+
         $ip = get_client_ip();
         $fingerprint = function_exists('generate_device_fingerprint') ? generate_device_fingerprint() : md5($ip);
 
@@ -99,29 +108,39 @@ class SearchController extends BaseController
             $limits['user_search_user:' . $userId] = [(int)$advCfg['max_attempts'], (int)$advCfg['decay_minutes']];
         }
 
-        foreach ($limits as $key => $conf) {
+        foreach ((array)$limits as $key => $conf) {
             if (!$this->rateLimiter->attempt($key, $conf[0], $conf[1])) {
                 $this->response->json(['success' => false, 'message' => 'Too many requests'], 429);
                 return;
             }
         }
 
-        if (strlen($query) < 2) {
-            $this->response->json(['success' => true, 'query' => htmlspecialchars($query), 'results' => []]);
-            return;
-        }
-
-        $page = max(1, (int)$this->request->get('page', 1));
-        $limit = max(1, min(50, (int)$this->request->get('limit', 5)));
+        $page = max(1, $this->request->int('page', 1));
+        $limit = max(1, min(50, $this->request->int('limit', 5)));
         $offset = ($page - 1) * $limit;
 
         $results = $this->searchService->searchUser(\App\Services\Search\SearchQuery::fromArray(['q' => $query, 'limit' => $limit, 'offset' => $offset]), $userId);
-        $total   = array_sum(array_map(fn($v) => is_array($v) ? count($v) : 0, $results));
+
+        // 🛡️ M-05 (بخش ۳۲): سهمیهٔ limiter داخلی Provider (search:user:{id}) قبلاً با
+        // success:true و نتیجهٔ خالی پاسخ داده می‌شد — اکنون HTTP 429 صادقانه.
+        if (!empty($results['rate_limited'])) {
+            $this->response->json(['success' => false, 'message' => 'Too many requests'], 429);
+            return;
+        }
+
+        // 🛡️ M-05 (بخش ۳۲): total واقعی — شمارش آیتم‌های دامنه‌ها داخل items (قبلاً
+        // array_map روی ['items'=>…, 'total'=>…] می‌شمرد و count(items) = تعداد
+        // دامنه‌ها می‌شد، نه تعداد نتایج).
+        $domainItems = is_array($results['items'] ?? null) ? $results['items'] : [];
+        $total = array_sum(array_map(
+            static fn(mixed $v): int => is_array($v) ? count($v) : 0,
+            array_values($domainItems)
+        ));
         $results['total'] = $total;
 
         $this->response->json([
             'success' => true,
-            'query'   => htmlspecialchars($query),
+            'query'   => $query,
             'results' => $results,
         ]);
     }
@@ -132,14 +151,25 @@ class SearchController extends BaseController
     public function fullResults(): void
     {
         $userId = (int)user_id();
-        $query = trim($this->request->get('q') ?? '');
+        $query = trim($this->request->str('q', ''));
         $ip = get_client_ip();
         $fingerprint = function_exists('generate_device_fingerprint') ? generate_device_fingerprint() : md5($ip);
 
         // اگر AJAX / JSON بخواند
-        $accept = $_SERVER['HTTP_ACCEPT'] ?? '';
+        $accept = str_value($this->request->header('accept'));
         if (str_contains($accept, 'application/json')) {
             $this->userSearch();
+            return;
+        }
+
+        // 🛡️ M-05/L-01 (بخش ۳۲): اعتبارسنجی قبل از rate-limit (strlen → mb_strlen).
+        if (mb_strlen((string)$query, 'UTF-8') < 2) {
+            view('user.search.results', [
+                'title'   => 'نتایج جستجو',
+                'query'   => $query,
+                'results' => [],
+                'page'    => 1,
+            ]);
             return;
         }
 
@@ -155,7 +185,7 @@ class SearchController extends BaseController
             $limits['full_search_user:' . $userId] = [(int)$advCfg['max_attempts'] + 10, (int)$advCfg['decay_minutes']];
         }
 
-        foreach ($limits as $key => $conf) {
+        foreach ((array)$limits as $key => $conf) {
             if (!$this->rateLimiter->attempt($key, $conf[0], $conf[1])) {
                 $this->session->setFlash('error', 'تعداد درخواست‌های شما بیش از حد مجاز است.');
                 $this->response->redirect(url('/'));
@@ -163,18 +193,32 @@ class SearchController extends BaseController
             }
         }
 
-        $results = [];
-        $page = max(1, (int)$this->request->get('page', 1));
+        $page = max(1, $this->request->int('page', 1));
         $perPage = 20;
 
-        if (strlen($query) >= 2) {
-            $results = $this->searchService->searchUser($query, $userId, $perPage, ($page - 1) * $perPage);
+        $searchQuery = \App\Services\Search\SearchQuery::fromArray([
+            'q' => $query, 'limit' => $perPage, 'offset' => ($page - 1) * $perPage
+        ]);
+        $results = $this->searchService->searchUser($searchQuery, $userId);
+
+        // 🛡️ M-05 (بخش ۳۲): سهمیهٔ limiter داخلی Provider — همان رفتار limiter سطح
+        // کنترلر (پیام خطا + ریدایرکت)، نه صفحهٔ خالیِ «نتیجه‌ای یافت نشد».
+        if (!empty($results['rate_limited'])) {
+            $this->session->setFlash('error', 'تعداد درخواست‌های شما بیش از حد مجاز است.');
+            $this->response->redirect(url('/'));
+            return;
         }
 
         view('user.search.results', [
             'title'   => 'نتایج جستجو',
-            'query'   => htmlspecialchars($query),
-            'results' => $results,
+            // FIX (Task 4-a-1 / F-6): عبارت خام پاس داده می‌شود (JSON و ویو) —
+            // escaping فقط در لایهٔ خروجی (e() در ویو)؛ قبلاً htmlspecialchars
+            // اینجا + e() در ویو دوبار escape می‌کرد و «&amp;» نمایش می‌داد.
+            'query'   => $query,
+            // 🛡️ M-05 (بخش ۳۲): خروجی searchUser قالب {items, total} دارد — ویو
+            // آرایهٔ دامنه-کلیددار می‌خواهد؛ قبلاً کل شکل پاسخ داده می‌شد و هیچ
+            // بخشی رندر نمی‌شد ($results['transactions'] همیشه null).
+            'results' => is_array($results['items'] ?? null) ? $results['items'] : [],
             'page'    => $page,
         ]);
     }
