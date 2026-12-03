@@ -3,7 +3,6 @@
 namespace App\Data;
 
 use Core\Cache;
-use Core\Database;
 
 /**
  * Common Passwords Database - بهبود یافته
@@ -13,16 +12,18 @@ use Core\Database;
  * 
  * بهبود‌ها:
  * 1. Cache normalized = بدون تکرار array_map
- * 2. Database option = 10K+ پسورد
- * 3. Bloom Filter option = بسیار سریع
+ * 2. Bloom Filter option = بسیار سریع
  */
 class CommonPasswords
 {
+    /** @var array<string, true>|null */
     private static ?array $normalizedCache = null;
     
     /**
      * لیست ۱۰۰ پسورد پرتکرار
      * در production باید از یک دیتابیس ۱۰۰۰۰+ تایی استفاده شود
+     *
+     * @var list<string>
      */
     private static array $passwords = [
         // Top 20 Most Common
@@ -74,6 +75,7 @@ class CommonPasswords
      * ✅ بهبور #1: دریافت لیست normalized (یک بار cache می‌شود)
      * بدون تکرار array_map هر بار
      */
+    /** @return array<string, true> */
     private static function getNormalizedPasswords(): array
     {
         // In-memory cache
@@ -93,7 +95,7 @@ class CommonPasswords
      */
     public static function isCommon(string $password): bool
     {
-        $lower = strtolower($password);
+        $lower = strtolower((string)$password);
         
         // ✅ بهبور: O(1) lookup instead of array_map + in_array
         $normalized = self::getNormalizedPasswords();
@@ -115,36 +117,12 @@ class CommonPasswords
     }
     
     /**
-     * ✅ بهبور #2: بررسی در Database (اختیاری)
-     * برای داتاست بزرگ 10,000+ تایی
-     * 
-     * منظور: اگر شما قصد دارید بسیار محکم تر باشی، این پسوردها را درجدول 
-     * بگذار و از این متد استفاده کن
-     */
-    public static function isCommonFromDatabase(string $password): bool
-    {
-        try {
-            $db = app()->make('database');
-            
-            $result = $db->fetch(
-                "SELECT id FROM common_passwords 
-                 WHERE password_hash = ? LIMIT 1",
-                [hash('sha256', strtolower($password))]
-            );
-            
-            return !empty($result);
-        } catch (\Throwable $e) {
-            // اگر database فعال نیست، fallback به array
-            return self::isCommon($password);
-        }
-    }
-    
-    /**
-     * ✅ بهبور #3: Bloom Filter (اختیاری)
-     * برای سرعت ultimate - فقط اگر بخواهی خیلی سریع باشی
-     * 
-     * منظور: این فیلتر کوچک است (512 KB) ولی بسیار سریع.
-     * اگر cache تو Redis داشتی، این را استفاده کن.
+     * Bloom Filter (اختیاری) — ابزار کمکی نگه‌داشته‌شده به تصمیم کاربر (C-S20-7)
+     *
+     * FIX-S20-C7: قرارداد اصلاح شد — فیلتر بلوم فقط «پیش‌فیلتر» است؛ خروجی منفی
+     * یعنی قطعاً در لیست نیست (بررسی الگوها جداگانه اجرا می‌شود) و خروجی مثبت
+     * (که می‌تواند false-positive باشد) با isCommon() دقیق تأیید می‌شود.
+     * بنابراین معناشناسی این متد دقیقاً برابر isCommon() است، با fast-path سرعت.
      */
     public static function isCommonBloomFilter(string $password): bool
     {
@@ -152,32 +130,29 @@ class CommonPasswords
         if (!$cache) {
             return self::isCommon($password);
         }
-        
+
         // Bloom filter stored in Redis
         $bloom = $cache->get('bloom:common_passwords');
-        if (!$bloom) {
+        if (!is_string($bloom)) {
             // یک بار ساخت و cache
             $bloom = self::buildBloomFilter(self::$passwords);
             $cache->set('bloom:common_passwords', $bloom, 604800); // 7 days
         }
-        
-        return self::checkBloomFilter($bloom, strtolower($password));
-    }
-    
-    /**
-     * دریافت Cache instance
-     */
-    private static function getCache(): ?\Core\Cache
-    {
-        try {
-            return \Core\Cache::getInstance();
-        } catch (\Throwable $e) {
-            return null;
+
+        $lower = strtolower((string)$password);
+        if (!self::checkBloomFilter($bloom, $lower)) {
+            // قطعاً در لیست نیست — اما الگوهای عددی/کیبوردی مستقل از لیست‌اند
+            return self::isSimpleNumericPattern($lower) || self::isKeyboardPattern($lower);
         }
+
+        // مثبت بلوم (احتمال false-positive) → تأیید دقیق
+        return self::isCommon($password);
     }
-    
+
     /**
      * ساخت Bloom Filter
+     *
+     * @param list<string> $passwords
      */
     private static function buildBloomFilter(array $passwords): string
     {
@@ -202,27 +177,47 @@ class CommonPasswords
     }
     
     /**
+     * دریافت Cache instance
+     */
+    private static function getCache(): ?\Core\Cache
+    {
+        try {
+            $cache = cache();
+            if ($cache instanceof \Core\Cache) {
+                return $cache;
+            }
+            return null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
      * بررسی در Bloom Filter
+     *
+     * FIX-S20-C7 (رفع باگ): خواندن بایت با cast (int) انجام می‌شد که برای هر
+     * رشتهٔ غیرعددی همیشه 0 می‌دهد — بیت اشتباه خوانده می‌شد و فیلتر عملاً
+     * برای تقریباً هر ورودی «ناموجود» برمی‌گشت. قرارداد صحیح: ord().
      */
     private static function checkBloomFilter(string $bloom, string $password): bool
     {
         $bits = base64_decode($bloom);
-        $size = strlen($bits);
-        
+        $size = strlen((string)$bits);
+
         for ($i = 0; $i < 7; $i++) {
             $hash = crc32($password . $i);
             $index = abs($hash) % ($size * 8);
             $byteIndex = intdiv($index, 8);
             $bitIndex = $index % 8;
-            
-            if (!($bits[$byteIndex] & (1 << $bitIndex))) {
+
+            if (!((ord((string)$bits[$byteIndex]) >> $bitIndex) & 1)) {
                 return false;
             }
         }
-        
+
         return true;
     }
-    
+
     /**
      * بررسی الگوهای عددی ساده
      */
@@ -230,13 +225,13 @@ class CommonPasswords
     {
         // فقط عدد
         if (preg_match('/^\d+$/', $password)) {
-            $length = strlen($password);
-            
+            $length = strlen((string)$password);
+
             // تکرار یک رقم
             if (preg_match('/^(\d)\1+$/', $password)) {
                 return true;
             }
-            
+
             // الگوی صعودی: 12345678
             if ($length >= 6) {
                 $isAscending = true;
@@ -248,7 +243,7 @@ class CommonPasswords
                 }
                 if ($isAscending) return true;
             }
-            
+
             // الگوی نزولی: 87654321
             if ($length >= 6) {
                 $isDescending = true;
@@ -261,22 +256,23 @@ class CommonPasswords
                 if ($isDescending) return true;
             }
         }
-        
+
         return false;
     }
-    
+
     /**
      * بررسی الگوهای کیبوردی
      */
     private static function isKeyboardPattern(string $password): bool
     {
+        /** @var list<string> $keyboardPatterns */
         $keyboardPatterns = [
             'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
             'qazwsxedc', '1qaz2wsx', 'qweasdzxc',
             'qweasd', 'asdzxc', 'zxcasd',
         ];
         
-        $password = strtolower($password);
+        $password = strtolower((string)$password);
         
         foreach ($keyboardPatterns as $pattern) {
             if (strpos($password, $pattern) !== false) {
@@ -301,6 +297,8 @@ class CommonPasswords
     
     /**
      * بررسی performance
+     *
+     * @return array<string, string>
      */
     public static function benchmarkMethods(string $testPassword): array
     {
@@ -339,31 +337,31 @@ class CommonPasswords
     }
     
     /**
-     * ✅ روش ساده: Bloom Filter را در Cache setup کن
-     * 
-     * استفاده:
-     * در یک script: CommonPasswords::setupBloomFilterInCache();
-     * یا توی bootstrap: 
-     *   if (PHP_SAPI === 'cli') {
-     *       CommonPasswords::setupBloomFilterInCache();
-     *   }
+     * ابزار setup (نگه‌داشته‌شده به تصمیم کاربر — C-S20-7)
+     *
+     * FIX-S20-C7: به‌جای echo مستقیم (که در زمینهٔ وب خروجی را خراب می‌کند)،
+     * وضعیت به‌صورت آرایه برمی‌گردد و چاپ فقط در CLI انجام می‌شود.
+     *
+     * @return array<string,string> وضعیت (cached/size/usage) برای مصرف CLI
      */
-    public static function setupBloomFilterInCache(): void
+    public static function setupBloomFilterInCache(): array
     {
         $cache = self::getCache();
         if (!$cache) {
-            echo "❌ Cache نیست. نمی‌تواند Bloom Filter setup شود.\n";
-            return;
+            $status = ['status' => 'no_cache', 'message' => 'Cache instance is not available; bloom filter not set up.'];
+        } else {
+            $bloom = self::buildBloomFilter(self::$passwords);
+            $cache->set('bloom:common_passwords', $bloom, 604800); // 7 روز
+            $status = [
+                'status' => 'cached',
+                'size'   => '512KB (raw bitmap)',
+                'usage'  => 'CommonPasswords::isCommonBloomFilter($password)',
+                'note'   => 'Bloom = pre-filter only; positives are confirmed exactly via isCommon()',
+            ];
         }
-        
-        echo "🔄 ساخت Bloom Filter...\n";
-        
-        $bloom = self::buildBloomFilter(self::$passwords);
-        $cache->set('bloom:common_passwords', $bloom, 604800); // 7 روز
-        
-        echo "✅ Bloom Filter cached!\n";
-        echo "📊 Size: 512 KB\n";
-        echo "⚡ Speed: 0.5ms per check\n";
-        echo "🎯 استفاده: CommonPasswords::isCommonBloomFilter(\$password)\n";
+
+        // FIX-S20-C7: هیچ echo مستقیمی انجام نمی‌شود (وب-امن و PHPUnit-امن)؛
+        // فراخوانِ CLI در صورت نیاز خودش آرایهٔ وضعیت را چاپ می‌کند.
+        return $status;
     }
 }

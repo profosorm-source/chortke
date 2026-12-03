@@ -27,6 +27,8 @@ final class BackfillSearchProjectionCommand
 
     }
 
+    /** @param array<int|string, mixed> $argv */
+
     public function run(array $argv): void
     {
         $source = 'all';
@@ -46,8 +48,24 @@ final class BackfillSearchProjectionCommand
             $this->job->handle(['source' => $source, 'batch_size' => $batch]);
             echo "[search:backfill] completed. See logs for per-source totals.\n";
         } catch (\Throwable $e) {
-            $this->logger->error('search.backfill.cli_failed', ['error' => $e->getMessage()]);
-            fwrite(STDERR, "[search:backfill] error: " . $e->getMessage() . "\n");
+            // FIX-P3-CMD-011 (یافتهٔ ۰۱۱): متن خام خطای جاب (SQL/DSN/مسیر سرور) قبلاً
+            // مستقیم به STDERR operator می‌رفت؛ اکنون پیام عمومی + شناسهٔ کوتاه md5 و
+            // جزئیات کامل فقط در لاگ ساختاریافتهٔ search.backfill.cli_failed می‌ماند
+            // (هم‌الگوی DLQRetryCommand/AnalyticsCacheWarmupCommand).
+            $this->logger->error('search.backfill.cli_failed', [
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+            $stderr = defined('STDERR') ? STDERR : null;
+            $message = "[search:backfill] error: job failed (details in logs, id: "
+                . substr(md5((string)$e->getMessage()), 0, 12) . ")\n";
+            if ($stderr !== null) {
+                fwrite($stderr, $message);
+            } else {
+                echo $message;
+            }
             exit(1);
         }
     }

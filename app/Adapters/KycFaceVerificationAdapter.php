@@ -7,6 +7,8 @@ namespace App\Adapters;
 /**
  * KycFaceVerificationAdapter Interface
  * Handles AI-based validation of identity verification images.
+ *
+ * Implementations MUST wrap external AI microservice calls inside a CircuitBreaker and enforce a Timeout using try/catch.
  */
 interface KycFaceVerificationAdapter
 {
@@ -14,7 +16,7 @@ interface KycFaceVerificationAdapter
      * Verify an uploaded image containing a user face and ID document.
      *
      * @param string $absoluteFilePath The local path to the uploaded image.
-     * @return array ['success' => bool, 'is_valid' => bool, 'confidence' => float, 'ai_notes' => string]
+     * @return array<string, mixed>
      */
     public function analyzeImage(string $absoluteFilePath): array;
 

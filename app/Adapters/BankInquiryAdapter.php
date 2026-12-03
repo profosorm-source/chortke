@@ -7,6 +7,8 @@ namespace App\Adapters;
 /**
  * Interface BankInquiryAdapter
  * Supports standardized interaction for Bank/IBAN inquires in Iran.
+ *
+ * Implementations MUST wrap network calls inside a CircuitBreaker and enforce a Timeout using try/catch.
  */
 interface BankInquiryAdapter
 {
@@ -14,7 +16,7 @@ interface BankInquiryAdapter
      * Inquire owner name by IBAN
      *
      * @param string $iban
-     * @return array ['success' => bool, 'owner_name' => ?string, 'message' => ?string]
+     * @return array<string, mixed>
      */
     public function inquireIban(string $iban): array;
 

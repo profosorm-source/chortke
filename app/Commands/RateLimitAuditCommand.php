@@ -17,20 +17,27 @@ use App\Contracts\LoggerInterface;
  */
 class RateLimitAuditCommand
 {
-    private LoggerInterface $logger;
+    /** FIX-P3-CMD-090 (یافتهٔ ۰۹۰): سقف decay منطقی (دقیقه) برای پرچم مقادیر غیرواقعی. */
+    private const MAX_REASONABLE_DECAY_MINUTES = 1440;
 
-    public function __construct(LoggerInterface $logger)
-    {
-        $this->logger = $logger;
+    public function __construct(LoggerInterface $logger) {
+        unset($logger);
     }
 
-    public function run(array $argv): void
+    /** @param array<string, mixed> $argv */
+
+    public function run(array $argv): int
     {
         $cfg = function_exists('config') ? config('rate_limits') : null;
         if (!is_array($cfg)) {
             fwrite(STDERR, "[ratelimit:audit] config/rate_limits.php not loaded.\n");
-            exit(1);
+            return 1;
         }
+
+        // FIX-P3-CMD-089 (یافتهٔ ۰۸۹): شمارندهٔ یافته‌ها — اورفان/مقدار غیرواقعی/
+        // mapping خراب دیگر با exit 0 از CI/cron عبور نمی‌کند؛ run() کد خروج
+        // ۱ برمی‌گرداند (قرارداد FIX-C141: dispatcher return int را نگاشت می‌کند).
+        $findings = 0;
 
         $groups = array_filter(
             $cfg,
@@ -44,30 +51,58 @@ class RateLimitAuditCommand
 
         // Default
         $default = $cfg['default'] ?? [];
+        $defaultMax = (int)($default['max_attempts'] ?? 0);
+        $defaultDecay = (int)($default['decay_minutes'] ?? 0);
         echo sprintf(
             "DEFAULT: %d req / %d min\n\n",
-            (int)($default['max_attempts'] ?? 0),
-            (int)($default['decay_minutes'] ?? 0)
+            $defaultMax,
+            $defaultDecay
         );
+
+        // FIX-P3-CMD-090 (یافتهٔ ۰۹۰): مقادیر غیرواقعی به‌جای cast بی‌صدا، یافتهٔ ممیزی‌اند —
+        // max_attempts<=0 یعنی همه درخواست‌ها رد/همه مجاز (بسته به policy consumer)،
+        // decay<=0 پنجرهٔ بی‌معنا و decay بسیار بزرگ عملاً پاک‌نشده می‌ماند.
+        if ($this->isImplausiblePolicy($defaultMax, $defaultDecay)) {
+            echo sprintf(
+                "  ⚠ implausible DEFAULT policy: max_attempts=%d decay_minutes=%d (expected 1..100000 / 1..%d)\n\n",
+                $defaultMax,
+                $defaultDecay,
+                self::MAX_REASONABLE_DECAY_MINUTES
+            );
+            $findings++;
+        }
 
         // Groups
         echo "── Groups ─────────────────────────────────────────────────────\n";
-        foreach ($groups as $group => $entries) {
+        foreach ((array)$groups as $group => $entries) {
             $count = 0;
             foreach ((array)$entries as $endpoint => $entry) {
                 if (!is_array($entry) || !isset($entry['max_attempts'])) {
                     continue;
                 }
                 $count++;
+                $maxAttempts = (int)$entry['max_attempts'];
+                $decayMinutes = (int)($entry['decay_minutes'] ?? 0);
                 $fc = !empty($entry['fail_closed']) ? ' [fail-closed]' : '';
                 printf(
                     "  %-12s %-22s %4d req / %4d min%s\n",
                     $group,
                     (string)$endpoint,
-                    (int)$entry['max_attempts'],
-                    (int)$entry['decay_minutes'],
+                    $maxAttempts,
+                    $decayMinutes,
                     $fc
                 );
+                // FIX-P3-CMD-090: مقدار غیرواقعی policy به‌جای cast بی‌صدا، یافته است
+                if ($this->isImplausiblePolicy($maxAttempts, $decayMinutes)) {
+                    echo sprintf(
+                        "      ⚠ implausible policy value for %s.%s (max_attempts=%d, decay_minutes=%d)\n",
+                        $group,
+                        (string)$endpoint,
+                        $maxAttempts,
+                        $decayMinutes
+                    );
+                    $findings++;
+                }
             }
             if ($count === 0) {
                 printf("  %-12s (no entries)\n", $group);
@@ -81,9 +116,19 @@ class RateLimitAuditCommand
             echo "  (empty — middleware will use defaults for everything!)\n";
         } else {
             $orphans = [];
-            foreach ($routeMap as $pattern => $target) {
-                $group    = (string)($target[0] ?? '');
-                $endpoint = (string)($target[1] ?? 'general');
+            foreach ((array)$routeMap as $pattern => $target) {
+                // FIX-P3-CMD-091 (یافتهٔ ۰۹۱): اعتبارسنجی شکل هدف — رشته/int/آرایهٔ
+                // ناقص قبلاً به «کاراکتر اول» یا '' فرو می‌کافت و گروه الکی حل می‌شد.
+                if (!is_array($target) || !isset($target[0], $target[1]) || !is_string($target[0]) || $target[0] === '') {
+                    echo sprintf(
+                        "  %-30s → ⚠ malformed mapping (expected [group, endpoint])\n",
+                        (string)$pattern
+                    );
+                    $findings++;
+                    continue;
+                }
+                $group    = $target[0];
+                $endpoint = is_string($target[1]) && $target[1] !== '' ? $target[1] : 'general';
                 $resolved = config("rate_limits.{$group}.{$endpoint}");
                 if (!is_array($resolved) || !isset($resolved['max_attempts'])) {
                     $resolved = config("rate_limits.{$group}");
@@ -102,6 +147,8 @@ class RateLimitAuditCommand
             }
             if ($orphans) {
                 echo "\n  ⚠ " . count($orphans) . " orphan route mappings detected.\n";
+                // FIX-P3-CMD-089: اورفان‌ها در شمارندهٔ یافته‌ها می‌روند (خروج ۱)
+                $findings += count($orphans);
             }
         }
 
@@ -111,12 +158,21 @@ class RateLimitAuditCommand
         if (!$actionMap) {
             echo "  (empty — RateLimitPolicy will use legacy ACTIONS const)\n";
         } else {
-            foreach ($actionMap as $action => $target) {
+            foreach ((array)$actionMap as $action => $target) {
+                // FIX-P3-CMD-091: همان گارد شکل برای action_map
+                if (!is_array($target) || !isset($target[0], $target[1]) || !is_string($target[0]) || $target[0] === '') {
+                    echo sprintf(
+                        "  %-25s → ⚠ malformed mapping (expected [group, endpoint])\n",
+                        (string)$action
+                    );
+                    $findings++;
+                    continue;
+                }
                 printf(
                     "  %-25s → %s.%s\n",
                     (string)$action,
-                    (string)($target[0] ?? ''),
-                    (string)($target[1] ?? '')
+                    $target[0],
+                    is_string($target[1]) && $target[1] !== '' ? $target[1] : 'general'
                 );
             }
         }
@@ -128,5 +184,18 @@ class RateLimitAuditCommand
             count($groups)
         );
         echo "═══════════════════════════════════════════════════════════════\n";
+
+        // FIX-P3-CMD-089: هر یافته (اورفان/ناقص/غیرواقعی) ⇒ خروج ۱ برای CI/cron
+        return $findings > 0 ? 1 : 0;
+    }
+
+    /**
+     * FIX-P3-CMD-090: تشخیص مقدار غیرواقعی policy — max_attempts خارج [1، ۱۰۰۰۰۰]
+     * یا decay خارج [1، ۱۴۴۰ دقیقه].
+     */
+    private function isImplausiblePolicy(int $maxAttempts, int $decayMinutes): bool
+    {
+        return $maxAttempts <= 0 || $maxAttempts > 100000
+            || $decayMinutes <= 0 || $decayMinutes > self::MAX_REASONABLE_DECAY_MINUTES;
     }
 }
