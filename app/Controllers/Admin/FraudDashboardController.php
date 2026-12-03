@@ -9,8 +9,7 @@ class FraudDashboardController extends BaseAdminController
 {
     private FraudDashboardService $dashboardService;
 
-    public function __construct(FraudDashboardService $dashboardService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(FraudDashboardService $dashboardService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->dashboardService = $dashboardService;
     }
@@ -18,23 +17,17 @@ class FraudDashboardController extends BaseAdminController
     /**
      * داشبورد ضد تقلب
      */
-    public function index()
+    public function index(): string
     {
-        $dashboard = $this->dashboardService->getCompleteDashboard();
-
+        // FIX-R60-A5-5: قبلاً getCompleteDashboard همهٔ ۱۱ مجموع‌داده (از جمله
+        // JOIN دوتاییِ تهدیدهای جغرافیایی و rate-limit روی جدولِ بدون نویسنده)
+        // را در هر بازدید ادمین می‌ساخت، در حالی که ویو فقط همین ۴ متغیر را
+        // مصرف می‌کند (تأیید با grep روی dashboard.php). اکنون فقط همان‌ها.
         return view('admin/fraud/dashboard', [
-            'stats' => $dashboard['overview'],
-            'recentSuspicious' => $dashboard['recent_alerts'],
-            'suspiciousIPs' => $dashboard['top_suspicious_ips'],
-            'duplicateFingerprints' => $dashboard['top_suspicious_users'],
-            'fraudTypeDistribution' => $dashboard['fraud_type_distribution'],
-            'hourlyTrend' => $dashboard['hourly_trend'],
-            'geographicThreats' => $dashboard['geographic_threats'],
-            'rateLimitViolations' => $dashboard['rate_limit_violations'],
-            'deviceStats' => $dashboard['device_stats'],
-            'performanceMetrics' => $dashboard['performance_metrics'],
-            'realtimeChart' => $dashboard['realtime_chart'],
-            'generatedAt' => $dashboard['generated_at'],
+            'stats' => $this->dashboardService->getOverview(24),
+            'recentSuspicious' => $this->dashboardService->getRecentAlerts(10),
+            'suspiciousIPs' => $this->dashboardService->getTopSuspiciousIPs(10),
+            'duplicateFingerprints' => $this->dashboardService->getTopSuspiciousUsers(10),
         ]);
     }
 

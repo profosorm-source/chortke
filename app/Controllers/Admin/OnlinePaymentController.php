@@ -5,25 +5,19 @@ declare(strict_types=1);
 namespace App\Controllers\Admin;
 
 use App\Services\Payment\PaymentService;
-use App\Services\User\UserService;
 use App\Controllers\Admin\BaseAdminController;
 use Core\Logger;
 
 class OnlinePaymentController extends BaseAdminController
 {
     private PaymentService $paymentService;
-    private UserService $userService;
-    protected \App\Contracts\LoggerInterface $logger;
 
     public function __construct(
         PaymentService $paymentService,
-        UserService $userService,
         Logger $logger
     ) {
         parent::__construct(null, null, null, null, $logger);
         $this->paymentService = $paymentService;
-        $this->userService = $userService;
-        $this->logger = $logger;
     }
 
     /**
@@ -56,7 +50,7 @@ class OnlinePaymentController extends BaseAdminController
     {
         try {
             $adminId = (int) user_id();
-            $paymentId = (int) ($this->request->input('payment_id') ?? 0);
+            $paymentId = $this->request->int('payment_id', 0);
 
             if ($paymentId <= 0) {
                 $this->response->json([
@@ -73,6 +67,8 @@ class OnlinePaymentController extends BaseAdminController
                 'success' => (bool) ($result['success'] ?? false),
                 'message' => $result['message'] ?? 'تراکنش با موفقیت تأیید نشد'
             ], ($result['success'] ?? false) ? 200 : 422);
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             $this->logger->error('admin.gateway_payments.verify.failed', [
                 'payment_id' => $paymentId ?? null,
@@ -81,7 +77,7 @@ class OnlinePaymentController extends BaseAdminController
 
             $this->response->json([
                 'success' => false,
-                'message' => 'خطای سرور در تایید پرداخت: ' . $e->getMessage()
+                'message' => 'خطای سرور در تایید پرداخت.'
             ], 500);
         }
     }

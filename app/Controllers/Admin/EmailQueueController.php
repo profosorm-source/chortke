@@ -2,37 +2,36 @@
 
 namespace App\Controllers\Admin;
 
-use App\Services\RedisEmailQueueService;
+use App\Services\EmailDeliveryStore;
 use App\Services\EmailService;
 use App\Models\EmailQueue;
 use App\Services\Search\SearchOrchestrator;
 
 class EmailQueueController extends BaseAdminController
 {
-    private EmailQueue $model;
     private EmailService $emailService;
-    private RedisEmailQueueService $emailQueueService;
+    private EmailDeliveryStore $emailStore;
     private SearchOrchestrator $searchService;
 
     public function __construct(
-        EmailQueue       $model,
-        EmailService     $emailService,
-        RedisEmailQueueService $emailQueueService,
-        SearchOrchestrator $searchService
-    , ?\App\Contracts\LoggerInterface $logger = null) {
+        EmailService $emailService,
+        EmailDeliveryStore $emailStore,
+        SearchOrchestrator $searchService,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
-        $this->model = $model;
         $this->emailService = $emailService;
-        $this->emailQueueService = $emailQueueService;
+        $this->emailStore = $emailStore;
         $this->searchService = $searchService;
     }
 
     public function index(): void
     {
-        $page    = max(1, (int)($this->request->get('page') ?? 1));
+        $page    = max(1, $this->request->int('page', 1));
         $perPage = 30;
-        $status  = $this->request->get('status');
-        $search  = trim($this->request->get('search') ?? '');
+        $statusRaw = $this->request->get('status');
+        $status = $statusRaw !== null ? str_value($statusRaw) : null;
+        $search  = trim($this->request->str('search', ''));
         $offset  = ($page - 1) * $perPage;
 
         $filters = [];
@@ -40,34 +39,22 @@ class EmailQueueController extends BaseAdminController
             $filters['status'] = $status;
         }
 
-        // استفاده از SearchOrchestrator برای جستجو
+        // هر دو مسیر (search و list) شکل {items, total} برمی‌گردانند؛ یک‌جا به view نگاشت می‌شود
         if (!empty($search)) {
             $result = $this->searchService->searchEmails($search, $filters, $perPage, $offset);
-            $emails = $result['items'] ?? [];
-            $total = $result['total'] ?? 0;
-            $data = [
-                'emails' => $emails,
-                'stats' => [],
-                'total' => $total,
-                'page' => $page,
-                'totalPages' => ceil($total / $perPage),
-            ];
         } else {
-            $data = $this->emailQueueService->getEmailsForAdmin(
-                $page,
-                $perPage,
-                $status,
-                $search
-            );
+            $result = $this->emailStore->getEmailsForAdmin($page, $perPage, $status, $search);
         }
+
+        $total = int_value($result['total'] ?? 0);
 
         view('admin/email-queue/index', [
             'title'      => 'صف ایمیل',
-            'emails'     => $data['emails'],
-            'stats'      => $data['stats'],
-            'total'      => $data['total'],
-            'page'       => $data['page'],
-            'totalPages' => $data['totalPages'],
+            'emails'     => $result['items'] ?? [],
+            'stats'      => $result['stats'] ?? [],
+            'total'      => $total,
+            'page'       => $page,
+            'totalPages' => (int) ceil($total / max(1, $perPage)),
             'search'     => $search,
         ]);
     }
@@ -80,14 +67,14 @@ class EmailQueueController extends BaseAdminController
 
     public function retryFailed(): void
     {
-        $count = $this->emailQueueService->retryAllFailed();
+        $count = $this->emailStore->retryAllFailed();
         $this->response->json(['success' => true, 'count' => $count]);
     }
 
     public function retry(): void
     {
-        $id = (int)$this->request->param('id');
-        $ok = $this->emailQueueService->retryEmail($id);
+        $id = $this->request->int('id');
+        $ok = $this->emailStore->retryEmail($id);
         $this->response->json(['success' => $ok, 'message' => $ok ? 'آماده تلاش مجدد' : 'یافت نشد']);
     }
 }

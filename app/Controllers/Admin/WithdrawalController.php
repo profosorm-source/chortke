@@ -12,31 +12,24 @@ use App\Controllers\Admin\BaseAdminController;
 
 class WithdrawalController extends BaseAdminController
 {
-    private WalletServiceInterface $walletService;
-    private UserService $userService;
+    protected UserService $userService;
+    // $userService inherited from parent
     private BankCardService $cardService;
     private WithdrawalAdminService $withdrawalAdminService;
     private WithdrawalQueryService $withdrawalQueryService;
-    protected \App\Contracts\LoggerInterface $logger;
-    private ReconciliationService $reconciliationService;
 
     public function __construct(
         BankCardService $bankCardService,
-        WalletServiceInterface $walletService,
         UserService $userService,
         WithdrawalAdminService $withdrawalAdminService,
         WithdrawalQueryService $withdrawalQueryService,
-        \Core\Logger $logger,
-        ReconciliationService $reconciliationService
+        \Core\Logger $logger
     ) {
         parent::__construct(null, null, null, null, $logger);
-        $this->walletService = $walletService;
         $this->userService = $userService;
         $this->cardService = $bankCardService;
         $this->withdrawalAdminService = $withdrawalAdminService;
         $this->withdrawalQueryService = $withdrawalQueryService;
-        $this->logger = $logger;
-        $this->reconciliationService = $reconciliationService;
     }
 
 
@@ -46,19 +39,58 @@ class WithdrawalController extends BaseAdminController
     public function index(): void
     {
                 
-        $page = (int)$this->request->get('page', 1);
-        $status = $this->request->get('status');
-        $currency = $this->request->get('currency');
+        $page = max(1, $this->request->int('page', 1));
+        // FIX-S34-B14-F19 (گزارش بخش ۱۴): تفکیک «فیلترِ ارسال‌شدهٔ خالی» از «بدون فیلتر» —
+        // فرم پنل، status/currency را همیشه submit می‌کند و گزینهٔ «همه وضعیت‌ها»
+        // مقدار خالی دارد؛ قبلاً status خالی + currency خالی به صف pending-only می‌افتاد
+        // و معنای گزینهٔ فرم نقض می‌شد. اکنون اگر کلیدها در request باشند (حتی خالی)
+        // معنای «همه» رعایت می‌شود؛ ورود بدون هیچ پارامتری همچنان صف پیش‌فرض pending است.
+        $submittedFilters = array_key_exists('status', $this->request->all())
+            || array_key_exists('currency', $this->request->all());
+        $status = $this->request->str('status') !== '' ? $this->request->str('status') : null;
+        $currency = $this->request->str('currency') !== '' ? $this->request->str('currency') : null;
         $limit = 20;
         $offset = ($page - 1) * $limit;
 
         try {
-            if ($status || $currency) {
+            if ($status || $currency || $submittedFilters) {
                 $withdrawals = $this->withdrawalQueryService->getAll($status, $currency, $limit, $offset);
                 $total = $this->withdrawalQueryService->countAll($status, $currency);
             } else {
                 $withdrawals = $this->withdrawalQueryService->getPendingWithdrawals($limit, $offset);
                 $total = $this->withdrawalQueryService->countPendingWithdrawals();
+            }
+
+            // FIX-X117: مصرف بوست برداشت — درخواست‌های «بوست‌دارِ در انتظار» به صدر صف
+            // می‌پرند و در ویو نشان «بوست فعال» می‌گیرند (منطق مشترک: boost_queue_order)
+            [$withdrawals, $boostedUserIds] = boost_queue_order($withdrawals, 'withdraw', 'user_id', 'status', ['pending']);
+
+            // FIX-X183 (راند ۴۷): وعدهٔ SLA هر ردیف (الگوی KYCController/X165) + شمارندهٔ صف.
+            // pending/processing → ⏳ باقی‌ماندهٔ وعده | completed/rejected → زمان واقعی پاسخ
+            // (processed_at − sla_promised_at) | cancelled (لغو کاربر) → بدون قضاوت.
+            $nowTs = time();
+            foreach ($withdrawals as $row) {
+                $pm = (int)($row->sla_promised_minutes ?? 0);
+                $row->sla_remaining_minutes = null;
+                $row->sla_breached = false;
+                $row->sla_response_minutes = null;
+                if ($pm > 0 && !empty($row->sla_promised_at)) {
+                    $st = (string)($row->status ?? '');
+                    if (in_array($st, ['pending', 'processing'], true)) {
+                        $remain = (int)\ceil((\strtotime($row->sla_promised_at) + $pm * 60 - $nowTs) / 60);
+                        $row->sla_remaining_minutes = $remain;
+                        $row->sla_breached = $remain < 0;
+                    } elseif (in_array($st, ['completed', 'rejected'], true) && !empty($row->processed_at)) {
+                        $row->sla_response_minutes = (int)\ceil((\strtotime($row->processed_at) - \strtotime($row->sla_promised_at)) / 60);
+                    }
+                }
+            }
+
+            try {
+                $slaCounters = $this->withdrawalQueryService->getSlaCounters();
+            } catch (\Throwable $e) {
+                $this->logger->warning('admin.withdrawals.sla_counters.failed', ['error' => $e->getMessage()]);
+                $slaCounters = ['promised' => 0, 'breached' => 0];
             }
 
             $totalPages = (int)\ceil($total / $limit);
@@ -73,7 +105,9 @@ class WithdrawalController extends BaseAdminController
                 'total'       => $total,
                 'status'      => $status,
                 'currency'    => $currency,
-                'summary'     => $summary ?? [],
+                'summary'     => $summary,
+                'boostedUserIds' => $boostedUserIds, // FIX-X117
+                'slaCounters' => $slaCounters, // FIX-X183
                 'pageTitle'   => 'درخواست‌های برداشت'
             ]);
 
@@ -86,6 +120,9 @@ class WithdrawalController extends BaseAdminController
         'line' => $e->getLine(),
     ]);
 
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, [
+                'operation' => 'withdrawal.admin.index',
+            ]);
             $this->session->setFlash('error', 'خطا در دریافت لیست');
             redirect('/admin/dashboard');
         }
@@ -96,7 +133,7 @@ class WithdrawalController extends BaseAdminController
      */
     public function review(): void
     {
-                $withdrawalId = (int)$this->request->get('id');
+                $withdrawalId = $this->request->int('id');
 
         try {
             $withdrawal = $this->withdrawalQueryService->findById($withdrawalId);
@@ -104,7 +141,6 @@ class WithdrawalController extends BaseAdminController
             if (!$withdrawal) {
                 $this->session->setFlash('error', 'درخواست یافت نشد');
                 redirect('/admin/withdrawals');
-                return;
             }
 
             // دریافت اطلاعات کاربر
@@ -116,23 +152,46 @@ class WithdrawalController extends BaseAdminController
                 $card = $this->cardService->findById($withdrawal->card_id);
             }
 
+            // FIX-S34-B14-F05 (گزارش بخش ۱۴): بستهٔ تصمیم پرداخت — کارمزد و مبلغ
+            // خالصِ قابل‌پرداخت دقیقاً با همان موتور calculateFee لحظهٔ approve.
+            // برای رکوردهای نهایی‌شده، مقادیر ثبت‌شدهٔ fee/final_amount ملاک است.
+            $feeQuote = null;
+            $feeQuotedAmount = (string)($withdrawal->amount ?? '0');
+            if ($feeQuotedAmount !== '' && $feeQuotedAmount !== '0') {
+                if (in_array(($withdrawal->status ?? ''), ['completed'], true)
+                    && ($withdrawal->fee ?? null) !== null
+                    && ($withdrawal->final_amount ?? null) !== null) {
+                    $feeQuote = [
+                        'fee' => (string)$withdrawal->fee,
+                        'net' => (string)$withdrawal->final_amount,
+                        'final' => true,
+                    ];
+                } else {
+                    $feeQuote = $this->withdrawalAdminService->quoteFee($feeQuotedAmount, (string)($withdrawal->currency ?? 'irt'));
+                }
+            }
+
             view('admin.withdrawals.review', [
                 'withdrawal' => $withdrawal,
                 'user' => $user,
                 'card' => $card,
+                'feeQuote' => $feeQuote,
                 'pageTitle' => 'بررسی درخواست برداشت'
             ]);
 
         } catch (\Exception $e) {
     $this->logger->error('admin.withdrawal.review.failed', [
         'channel' => 'admin',
-        'withdrawal_id' => $withdrawalId ?? null,
+        'withdrawal_id' => $withdrawalId,
         'error' => $e->getMessage(),
         'exception' => get_class($e),
         'file' => $e->getFile(),
         'line' => $e->getLine(),
     ]);
 
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, [
+                'operation' => 'withdrawal.admin.review',
+            ]);
             $this->session->setFlash('error', 'خطا در دریافت اطلاعات');
             redirect('/admin/withdrawals');
         }
@@ -144,7 +203,8 @@ class WithdrawalController extends BaseAdminController
      */
     public function process(): void
     {
-        $adminId = $this->userId();
+        $withdrawalId = 0;
+        $adminId = $this->requireAdminId();
         
         // ✅ دریافت metadata
         $requestId = get_request_id();
@@ -168,14 +228,14 @@ class WithdrawalController extends BaseAdminController
         if ($validator->fails()) {
             $this->response->json([
                 'success' => false,
-                'message' => $validator->errors()[0]
+                'message' => (function($e) { foreach ($e as $m) { return is_array($m) ? (is_string($m[0] ?? null) ? $m[0] : 'خطا') : (is_string($m) ? $m : 'خطا'); } })($validator->errors())
             ]);
             return;
         }
 
         try {
-            $withdrawalId = (int)$data['withdrawal_id'];
-            $paymentRef = (string)$data['payment_reference'];
+            $withdrawalId = int_value($data['withdrawal_id']);
+            $paymentRef = str_value($data['payment_reference']);
 
             $result = $this->withdrawalAdminService->adminApprove($withdrawalId, $adminId, $paymentRef);
 
@@ -204,15 +264,24 @@ class WithdrawalController extends BaseAdminController
                 ]);
             }
 
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            // FIX-X186 (راند ۴۷): response->json() موفق خودش HttpResponseException می‌پراند
+            // (send→throw؛ core/Response.php:495). catch عمومی پایین آن را می‌گرفت و پاسخ
+            // موفق را با «خطای سیستمی» بازنویسی می‌کرد — یعنی تأییدِ موفقِ برداشت در UI
+            // ادمین همیشه شکست نشان داده می‌شد. الگوی X169c (راند ۴۶).
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('admin.withdrawal.approve.exception', [
                 'channel' => 'admin',
-                'withdrawal_id' => $withdrawalId ?? null,
+                'withdrawal_id' => $withdrawalId,
                 'error' => $e->getMessage(),
                 'file' => $e->getFile(),
                 'line' => $e->getLine()
             ]);
 
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, $adminId, [
+                'operation' => 'withdrawal.admin.process',
+            ]);
             $this->response->json([
                 'success' => false,
                 'message' => 'بروز خطای سیستمی در پردازش درخواست'
@@ -225,7 +294,8 @@ class WithdrawalController extends BaseAdminController
      */
     public function reject(): void
     {
-        $adminId = $this->userId();
+        $withdrawalId = 0;
+        $adminId = $this->requireAdminId();
         
         // ✅ دریافت metadata
         $requestId = get_request_id();
@@ -248,14 +318,14 @@ class WithdrawalController extends BaseAdminController
         if ($validator->fails()) {
             $this->response->json([
                 'success' => false,
-                'message' => $validator->errors()[0]
+                'message' => (function($e) { foreach ($e as $m) { return is_array($m) ? (is_string($m[0] ?? null) ? $m[0] : 'خطا') : (is_string($m) ? $m : 'خطا'); } })($validator->errors())
             ]);
             return;
         }
 
         try {
-            $withdrawalId = (int)$data['withdrawal_id'];
-            $result = $this->withdrawalAdminService->adminReject($withdrawalId, $adminId, $data['rejection_reason']);
+            $withdrawalId = int_value($data['withdrawal_id']);
+            $result = $this->withdrawalAdminService->adminReject($withdrawalId, $adminId, trim($this->request->str('rejection_reason')));
 
             if (!empty($result['success'])) {
                 // ✅ ثبت لاگ
@@ -263,7 +333,7 @@ class WithdrawalController extends BaseAdminController
                     'channel' => 'withdrawal',
                     'request_id' => $requestId,
                     'withdrawal_id' => $withdrawalId,
-                    'reason' => $data['rejection_reason'] ?? null,
+                    'reason' => trim($this->request->str('rejection_reason')),
                 ]);
 
                 $this->response->json([
@@ -277,18 +347,24 @@ class WithdrawalController extends BaseAdminController
                 ]);
             }
 
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            // FIX-X186 (راند ۴۷): همان الگوی بالا برای مسیر reject — پاسخ موفق را نبلع.
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('withdrawal.reject.failed', [
                 'channel' => 'withdrawal',
                 'request_id' => $requestId,
-                'withdrawal_id' => $withdrawalId ?? null,
-                'admin_id' => $adminId ?? null,
+                'withdrawal_id' => $withdrawalId,
+                'admin_id' => $adminId,
                 'error' => $e->getMessage(),
                 'exception' => get_class($e),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
             ]);
 
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, $adminId, [
+                'operation' => 'withdrawal.admin.reject',
+            ]);
             $this->response->json([
                 'success' => false,
                 'message' => 'خطا در رد برداشت'

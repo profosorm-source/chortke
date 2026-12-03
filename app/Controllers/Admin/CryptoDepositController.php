@@ -10,25 +10,23 @@ use Core\Logger;
 
 class CryptoDepositController extends BaseAdminController
 {
-    private UserService $userService;
+    protected UserService $userService;
+    // $userService inherited from parent
     private CryptoDeposit $depositModel;
-    private WalletServiceInterface $walletService;
-	private \App\Services\CryptoDeposit\CryptoDepositService $cryptoDepositService;
-	private Logger $logger;
+        private \App\Services\CryptoDeposit\CryptoDepositService $cryptoDepositService;
+        // $logger inherited from parent
 
     public function __construct(
     UserService $userService,
     \App\Models\CryptoDeposit $depositModel,
-    WalletServiceInterface $walletService,
     \App\Services\CryptoDeposit\CryptoDepositService $cryptoDepositService,
-	 Logger $logger,
-) {
+    Logger $logger
+    ) {
     parent::__construct(null, null, null, null, $logger);
     $this->userService = $userService;
     $this->depositModel = $depositModel;
-    $this->walletService = $walletService;
     $this->cryptoDepositService = $cryptoDepositService;
-	$this->logger = $logger;
+        $this->logger = $logger;
 }
 
     /**
@@ -37,16 +35,20 @@ class CryptoDepositController extends BaseAdminController
     public function index(): void
     {
                 
-        $page = (int)$this->request->get('page', 1);
-        $status = $this->request->get('status');
-        $network = $this->request->get('network');
+        $page = max(1, $this->request->int('page', 1));
+        // FIX-X72: status=all → نمایش واقعی همهٔ رکوردها (بدون فیلتر).
+        // حالت پیش‌فرض (بدون پارامتر) صف «نیازمند بررسی» (manual review) است.
+        $statusRaw = $this->request->str('status');
+        $forceAll = ($statusRaw === 'all');
+        $status = (!$forceAll && $statusRaw !== '') ? $statusRaw : null;
+        $network = $this->request->str('network') !== '' ? $this->request->str('network') : null;
         $limit = 20;
         $offset = ($page - 1) * $limit;
 
         try {
-            if ($status || $network) {
-                $deposits = $this->depositModel->getAll($status, $network, $limit, $offset);
-                $total = $this->depositModel->countAll($status, $network);
+            if ($status || $network || $forceAll) {
+                $deposits = $this->depositModel->getAll($forceAll ? null : $status, $network, $limit, $offset);
+                $total = $this->depositModel->countAll($forceAll ? null : $status, $network);
             } else {
                 $deposits = $this->depositModel->getManualReviewDeposits($limit, $offset);
                 $total = $this->depositModel->countManualReview();
@@ -59,11 +61,13 @@ class CryptoDepositController extends BaseAdminController
                 'currentPage' => $page,
                 'totalPages' => $totalPages,
                 'total' => $total,
-                'status' => $status,
+                'status' => $forceAll ? 'all' : $status, // FIX-X72: درصورت «همه» برای نمایش صحیح selected
                 'network' => $network,
                 'pageTitle' => 'واریزهای کریپتو'
             ]);
 
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
     $this->logger->error('admin.crypto_deposits.index.failed', [
         'channel' => 'admin',
@@ -93,7 +97,7 @@ return;
      */
    public function review(): void
 {
-    $depositId = (int)$this->request->get('id');
+    $depositId = $this->request->int('id');
 
     try {
         $deposit = $this->depositModel->find($depositId);
@@ -101,14 +105,19 @@ return;
         if (!$deposit) {
             $this->session->setFlash('error', 'واریز یافت نشد');
             redirect('/admin/crypto-deposits');
-            return;
         }
 
         $user = $this->userService->find($deposit->user_id);
 
-        $explorerUrl = $deposit->network === 'trc20'
-            ? "https://tronscan.org/#/transaction/{$deposit->tx_hash}"
-            : "https://bscscan.com/tx/{$deposit->tx_hash}";
+        $network = strtoupper(trim((string)$deposit->network));
+        $baseUrl = match ($network) {
+            'TRC20' => 'https://tronscan.org/#/transaction/',
+            'BNB20' => 'https://bscscan.com/tx/',
+            'TON'   => 'https://tonscan.org/tx/',
+            'SOL'   => 'https://explorer.solana.com/tx/',
+            default => null,
+        };
+        $explorerUrl = $baseUrl !== null ? $baseUrl . rawurlencode((string)$deposit->tx_hash) : null;
 
         view('admin.crypto-deposits.review', [
             'deposit' => $deposit,
@@ -116,6 +125,8 @@ return;
             'explorerUrl' => $explorerUrl,
             'pageTitle' => 'بررسی واریز کریپتو'
         ]);
+    } catch (\Core\Exceptions\HttpResponseException $e) {
+        throw $e;
     } catch (\Exception $e) {
         $this->logger->error('admin.crypto_deposit.review.failed', [
             'channel' => 'admin',
@@ -140,7 +151,7 @@ return;
 
         $adminId = (int) user_id();
 
-        $depositId = (int) ($this->request->input('deposit_id') ?? 0);
+        $depositId = $this->request->int('deposit_id');
         if ($depositId <= 0) {
             $this->response->json([
                 'success' => false,
@@ -156,6 +167,8 @@ return;
             'message' => $result['message'] ?? 'خطا'
         ], ($result['success'] ?? false) ? 200 : 422);
         return;
+    } catch (\Core\Exceptions\HttpResponseException $e) {
+        throw $e;
     } catch (\Throwable $e) {
         $this->logger->error('admin.crypto_deposit.verify.failed', [
             'channel' => 'admin',
@@ -173,6 +186,39 @@ return;
         ], 500);
     }
 }
+
+    /**
+     * اجرای پیش‌بررسی explorer بدون اعتباردهی کیف پول.
+     */
+    public function preflight(): void
+    {
+        try {
+            $this->validateCsrf();
+            $depositId = $this->request->int('deposit_id');
+            if ($depositId <= 0) {
+                $this->response->json(['success' => false, 'message' => 'شناسه واریز نامعتبر است'], 422);
+                return;
+            }
+
+            $verification = $this->cryptoDepositService->verifyDepositForApproval($depositId);
+            $ok = ($verification['status'] ?? 'error') === 'verified';
+            $this->response->json([
+                'success' => $ok,
+                'verified' => $ok,
+                'status' => $verification['status'] ?? 'error',
+                'reason' => $verification['reason'] ?? null,
+            ], $ok ? 200 : 422);
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            $this->logger->error('admin.crypto_deposit.preflight.failed', [
+                'channel' => 'admin',
+                'deposit_id' => $depositId ?? null,
+                'error' => $e->getMessage(),
+            ]);
+            $this->response->json(['success' => false, 'message' => 'خطا در بررسی زنجیره‌ای'], 500);
+        }
+    }
     /**
      * رد واریز کریپتو
      */
@@ -183,8 +229,8 @@ return;
 
         $adminId = (int) user_id();
 
-        $depositId = (int) ($this->request->input('deposit_id') ?? 0);
-        $reason = trim((string) ($this->request->input('rejection_reason') ?? ''));
+        $depositId = $this->request->int('deposit_id');
+        $reason = trim($this->request->str('rejection_reason'));
 
         if ($depositId <= 0) {
             $this->response->json([
@@ -209,6 +255,8 @@ return;
             'message' => $result['message'] ?? 'خطا'
         ], ($result['success'] ?? false) ? 200 : 422);
         return;
+    } catch (\Core\Exceptions\HttpResponseException $e) {
+        throw $e;
     } catch (\Throwable $e) {
         $this->logger->error('admin.crypto_deposit.reject.failed', [
             'channel' => 'admin',

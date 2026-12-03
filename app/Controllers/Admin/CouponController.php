@@ -10,19 +10,17 @@ use App\Controllers\Admin\BaseAdminController;
 class CouponController extends BaseAdminController
 {
     private Coupon $couponModel;
-    private CouponRedemption $redemptionModel;
     private CouponService $couponService;
-    private \App\Services\AuditTrail $auditTrail;
+    // 🧹 DI-CLEANUP (2026-08-24): پراپرتی $auditTrail ارثبرده از BaseAdminController (با #[Inject]) است.
 
     public function __construct(
         Coupon $couponModel,
-        CouponRedemption $redemptionModel,
         CouponService $couponService,
-        \App\Services\AuditTrail $auditTrail
-    , ?\App\Contracts\LoggerInterface $logger = null) {
+        \App\Services\AuditTrail $auditTrail,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
         $this->couponModel     = $couponModel;
-        $this->redemptionModel = $redemptionModel;
         $this->couponService   = $couponService;
         $this->auditTrail      = $auditTrail;
     }
@@ -58,11 +56,21 @@ class CouponController extends BaseAdminController
      */
     public function store(): void
     {
+        // FIX-R36-W2-F (F-A15-01): سقف ۱۰۰٪ فقط برای کوپن درصدی — کوپن مبلغِ ثابت
+        // (fixed) بدون سقف می‌ماند (سرویس خودش min(value, amount) را اعمال می‌کند).
+        // FIX-CY3-A6 (یافتهٔ ۶ بچ CY3): ارز کوپن از فرم — اعتبارسنجی الفبای بسته +
+        // دیفالت ارز فعال پلتفرم (سناریوی «کل پروژه تتر» بدون تغییر کد).
+        $percentType = $this->request->input('type') === 'percent';
+        $couponCurrency = strtolower(trim(str_value($this->request->input('currency') ?? '')));
+        if ($couponCurrency !== 'irt' && $couponCurrency !== 'usdt') {
+            $activeCur = function_exists('currency_active') ? currency_active() : 'irt';
+            $couponCurrency = $activeCur === 'usdt' ? 'usdt' : 'irt';
+        }
         $validator = $this->validatorFactory()->make($this->request->all(), [
             'code' => 'required|string|max:50',
             'type' => 'required|in:percent,fixed',
-            'value' => 'required|numeric|min:0',
-            'applicable_to' => 'required|in:all,task,investment,vip,story_order'
+            'value' => 'required|numeric|min:0' . ($percentType ? '|max:100' : ''),
+            'applicable_to' => 'required|in:all,task,investment,vip,story_order,ads_campaign'
         ]);
 
         if ($validator->fails()) {
@@ -74,9 +82,12 @@ class CouponController extends BaseAdminController
         }
 
         $data = $this->request->all();
-        $data['code'] = strtoupper(trim($data['code']));
+        $data['code'] = strtoupper(trim(str_value($data['code'] ?? '')));
         $data['created_by'] = user_id();
         $data['active'] = isset($data['active']) ? 1 : 0;
+        // FIX-CY3-A6: ارز نرمال‌شدهٔ فرم در پیلاد ثبت می‌شود (ستون currency جدول
+        // coupons از قبل ENUM('irt','usdt') است — فقط فرم/کنترلر غایب بودند).
+        $data['currency'] = $couponCurrency;
 
         // بررسی تکراری نبودن کد
         if ($this->couponService->findByCode($data['code'])) {
@@ -92,7 +103,7 @@ class CouponController extends BaseAdminController
         $data['max_discount'] = !empty($data['max_discount']) ? $data['max_discount'] : null;
         $data['start_date'] = !empty($data['start_date']) ? $data['start_date'] : null;
         $data['end_date'] = !empty($data['end_date']) ? $data['end_date'] : null;
-        $data['usage_limit'] = !empty($data['usage_limit']) ? (int)$data['usage_limit'] : 0;
+        $data['usage_limit'] = !empty($data['usage_limit']) ? int_value($data['usage_limit']) : 0;
         $data['usage_count'] = 0;
 
         $couponId = $this->couponService->create($data);
@@ -129,14 +140,13 @@ class CouponController extends BaseAdminController
      */
     public function edit(): void
     {
-        $id = (int)$this->request->param('id');
-        if (!$id) $id = (int)$this->request->get('id');
+        $id = $this->request->int('id');
+        if (!$id) $id = $this->request->int('id');
 
         $coupon = $this->couponService->find($id);
 
         if (!$coupon) {
             redirect('admin/coupons');
-            return;
         }
 
         view('admin/coupons/edit', [
@@ -151,8 +161,8 @@ class CouponController extends BaseAdminController
      */
     public function update(): void
     {
-        $id = (int)$this->request->param('id');
-        if (!$id) $id = (int)$this->request->input('id');
+        $id = $this->request->int('id');
+        if (!$id) $id = $this->request->int('id');
         $coupon = $this->couponService->find($id);
 
         if (!$coupon) {
@@ -163,10 +173,19 @@ class CouponController extends BaseAdminController
             return;
         }
 
+        // FIX-R36-W2-F (F-A15-01): همان سقف ۱۰۰٪ درصدی در مسیر update.
+        // FIX-CY3-A6 (یافتهٔ ۶ بچ CY3): ارز در ویرایش هم قابل تغییر است؛ همان
+        // نرمال‌سازی store (الفبای بسته + دیفالت ارز فعال).
+        $percentType = $this->request->input('type') === 'percent';
+        $updateCurrency = strtolower(trim(str_value($this->request->input('currency') ?? '')));
+        if ($updateCurrency !== 'irt' && $updateCurrency !== 'usdt') {
+            $activeCur = function_exists('currency_active') ? currency_active() : 'irt';
+            $updateCurrency = $activeCur === 'usdt' ? 'usdt' : 'irt';
+        }
         $validator = $this->validatorFactory()->make($this->request->all(), [
             'type'          => 'required|in:percent,fixed',
-            'value'         => 'required|numeric|min:0',
-            'applicable_to' => 'required|in:all,task,investment,vip,story_order',
+            'value'         => 'required|numeric|min:0' . ($percentType ? '|max:100' : ''),
+            'applicable_to' => 'required|in:all,task,investment,vip,story_order,ads_campaign',
         ]);
 
         if ($validator->fails()) {
@@ -180,11 +199,12 @@ class CouponController extends BaseAdminController
         $data = [
             'type'          => $this->request->input('type'),
             'value'         => $this->request->input('value'),
+            'currency'      => $updateCurrency,
             'min_purchase'  => !empty($this->request->input('min_purchase')) ? $this->request->input('min_purchase') : null,
             'max_discount'  => !empty($this->request->input('max_discount')) ? $this->request->input('max_discount') : null,
             'start_date'    => !empty($this->request->input('start_date')) ? $this->request->input('start_date') : null,
             'end_date'      => !empty($this->request->input('end_date')) ? $this->request->input('end_date') : null,
-            'usage_limit'   => !empty($this->request->input('usage_limit')) ? (int)$this->request->input('usage_limit') : 0,
+            'usage_limit'   => !empty($this->request->input('usage_limit')) ? $this->request->int('usage_limit') : 0,
             'applicable_to' => $this->request->input('applicable_to'),
             'active'        => $this->request->input('active') ? 1 : 0,
         ];
@@ -217,8 +237,8 @@ class CouponController extends BaseAdminController
      */
     public function delete(): void
     {
-        $id = (int)$this->request->input('id');
-        if (!$id) $id = (int)($this->request->body()['id'] ?? 0);
+        $id = $this->request->int('id');
+        if (!$id) $id = int_value($this->request->body()['id'] ?? 0);
         $coupon = $this->couponService->find($id);
 
         if ($this->couponService->delete($id)) {
@@ -244,8 +264,8 @@ class CouponController extends BaseAdminController
      */
     public function toggleActive(): void
     {
-        $id     = (int)$this->request->input('id');
-        if (!$id) $id = (int)($this->request->body()['id'] ?? 0);
+        $id     = $this->request->int('id');
+        if (!$id) $id = int_value($this->request->body()['id'] ?? 0);
         $coupon = $this->couponModel->find($id);
 
         if (!$coupon) {
@@ -277,14 +297,13 @@ class CouponController extends BaseAdminController
      */
     public function details(): void
     {
-        $id = (int)$this->request->param('id');
-        if (!$id) $id = (int)$this->request->get('id');
+        $id = $this->request->int('id');
+        if (!$id) $id = $this->request->int('id');
 
         $statistics = $this->couponService->getCouponStatistics($id);
 
         if (!$statistics['coupon']) {
             redirect('admin/coupons');
-            return;
         }
 
         view('admin/coupons/details', [

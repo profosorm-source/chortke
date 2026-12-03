@@ -23,11 +23,14 @@ use App\Constants\SessionKeys;
  */
 class AuthController extends BaseController
 {
+    // FIX-R19-A5-3: TTL نشست pending-2FA ادمین — یک عدد واحد برای showVerify2FA/verify2FA (قبلاً 300 vs 600 بود)
+    private const PENDING_2FA_TTL = 300;
+
     private AuthService $authService;
     private RateLimiter $rateLimiter;
+    private AuditTrail $auditTrail;
 
-    public function __construct(AuditTrail $auditTrail, AuthService $authService, RateLimiter $rateLimiter, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(AuditTrail $auditTrail, AuthService $authService, RateLimiter $rateLimiter, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->authService = $authService;
         $this->auditTrail = $auditTrail;
@@ -39,12 +42,14 @@ class AuthController extends BaseController
     /**
      * صفحه لاگین
      */
-   public function showLogin()
+   public function showLogin(): string
 {
     $isLoggedIn = (bool) $this->session->get(SessionKeys::LOGGED_IN, false);
     $userId = $this->session->get(SessionKeys::USER_ID);
-    $role = (string) ($this->session->get(SessionKeys::USER_ROLE) ?? '');
+    $role = str_value($this->session->get(SessionKeys::USER_ROLE) ?? '');
 
+    // L-04 Fix: همهٔ نقش‌های ناحیهٔ ادمین (شامل support محدود) اگر از قبل وارد شده‌اند به
+    // بخش مجازشان هدایت می‌شوند؛ support به تیکت‌ها و ادمین کامل به داشبورد.
     if ($isLoggedIn && $userId && in_array($role, ['admin', 'super_admin', 'support'], true)) {
         return redirect('/admin/dashboard');
     }
@@ -55,12 +60,12 @@ class AuthController extends BaseController
     /**
      * پردازش لاگین
      */
-  public function login()
+  public function login(): string
 {
     if ($this->request->isPost()) {
         try {
-            $email = trim((string)$this->request->post('email'));
-            $password = (string)$this->request->post('password');
+            $email = trim($this->request->str('email'));
+            $password = $this->request->str('password');
             $remember = (bool)$this->request->post('remember');
 
             if (empty($email) || empty($password)) {
@@ -110,6 +115,7 @@ class AuthController extends BaseController
                 return view('admin/login');
             }
 
+            /** @var \App\Models\User $user */
             // CRIT-02 Fix: Role is already verified inside loginAsAdmin
             // Double check here just for defense-in-depth, but we use redirect to prevent double submit
             if (!in_array((string)($user->role ?? ''), ['admin', 'super_admin', 'support'], true)) {
@@ -118,7 +124,7 @@ class AuthController extends BaseController
                 return redirect('/admin/login');
             }
 
-            if (!$this->policyService->isAdmin($user)) {
+            if (!$this->policyService->isAdminArea($user)) {
                 $this->logger->warning('admin.not_authorized', [
                     'user_id' => $user->id,
                     'email' => $email,
@@ -132,9 +138,9 @@ class AuthController extends BaseController
                 // H22 Fix: مدیریت صحیح لاگین ادمین با احراز هویت دو مرحله ای
                 // HIGH-09 Fix: Store admin-specific pending 2FA with isolation
                 $this->session->set(SessionKeys::PENDING_2FA_USER_ID, (int)$user->id);
-                $this->session->set('admin_pending_2fa', true); // Admin-specific flag
-                $this->session->set('admin_pending_2fa_created', time()); // Timestamp for timeout
-                $this->session->set('admin_pending_2fa_ip', get_client_ip()); // IP binding
+                $this->session->set(SessionKeys::ADMIN_PENDING_2FA, true); // FIX-C98: کلید جادویی → ثابت
+                $this->session->set(SessionKeys::ADMIN_PENDING_2FA_CREATED, time()); // FIX-C98
+                $this->session->set(SessionKeys::ADMIN_PENDING_2FA_IP, get_client_ip()); // FIX-C98
                 
                 // CRITICAL-02 Fix: Log pending 2FA state
                 $this->logger->info('admin.login.pending_2fa', [
@@ -173,6 +179,8 @@ class AuthController extends BaseController
             );
 
             return redirect('/admin/dashboard');
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             $this->logger->error('admin.login.exception', [
                 'channel' => 'admin_auth',
@@ -194,25 +202,26 @@ class AuthController extends BaseController
     /**
      * نمایش صفحه تایید دو مرحله ای ادمین
      */
-    public function showVerify2FA()
+    public function showVerify2FA(): string
     {
         $userId = $this->session->get(SessionKeys::PENDING_2FA_USER_ID);
         
         // HIGH-09 Fix: Verify this is admin pending 2FA (not user pending 2FA)
-        if (!$userId || !$this->session->get('admin_pending_2fa')) {
+        if (!$userId || !$this->session->get(SessionKeys::ADMIN_PENDING_2FA)) {
             return redirect('/admin/login');
         }
         
         // HIGH-09 Fix: Verify admin pending 2FA hasn't expired
-        $createdAt = (int)$this->session->get('admin_pending_2fa_created', 0);
-        if (time() - $createdAt > 300) { // 5 minute timeout for admin
-            $this->session->destroy();
+        $createdAt = int_value($this->session->get(SessionKeys::ADMIN_PENDING_2FA_CREATED, 0));
+        if (time() - $createdAt > self::PENDING_2FA_TTL) { // FIX-R19-A5-3: ۵ دقیقه، هماهنگ با verify2FA()
+            // FIX-R19-A5-3: setFlash قبل از destroy — flash روی نشست نابودشده نمی‌ماند
             $this->session->setFlash('error', 'نشست تأیید ادمین منقضی شده است. لطفاً دوباره لاگین کنید.');
+            $this->session->destroy();
             return redirect('/admin/login');
         }
 
         // HIGH FIX: Verify IP binding for admin 2FA session
-        $expectedIp = $this->session->get('admin_pending_2fa_ip');
+        $expectedIp = $this->session->get(SessionKeys::ADMIN_PENDING_2FA_IP);
         $currentIp = get_client_ip();
         if ($expectedIp && $expectedIp !== $currentIp) {
             $this->logger->critical('admin.2fa.ip_mismatch', [
@@ -232,24 +241,25 @@ class AuthController extends BaseController
     /**
      * پردازش تایید دو مرحله ای ادمین
      */
-    public function verify2FA()
+    public function verify2FA(): void
     {
         $userId = $this->session->get(SessionKeys::PENDING_2FA_USER_ID);
+        $userIdInt = int_value($userId);
         
         // HIGH-09 Fix: Verify admin pending 2FA exists and is valid
-        if (!$userId || !$this->session->get('admin_pending_2fa')) {
-            return $this->json(false, 'نشست نامعتبر است.', [], 401);
+        if (!$userId || !$this->session->get(SessionKeys::ADMIN_PENDING_2FA)) {
+            $this->json(false, 'نشست نامعتبر است.', [], 401);
         }
         
         // HIGH-09 Fix: Verify admin pending 2FA hasn't expired
-        $createdAt = (int)$this->session->get('admin_pending_2fa_created', 0);
-        if (time() - $createdAt > 600) {
+        $createdAt = int_value($this->session->get(SessionKeys::ADMIN_PENDING_2FA_CREATED, 0));
+        if (time() - $createdAt > self::PENDING_2FA_TTL) { // FIX-R19-A5-3: یکسان‌سازی با showVerify2FA() (قبلاً 600 بود)
             $this->session->destroy();
-            return $this->json(false, 'نشست تأیید ادمین منقضی شده است.', [], 401);
+            $this->json(false, 'نشست تأیید ادمین منقضی شده است.', [], 401);
         }
         
         // HIGH-09 Fix: Verify IP consistency for admin 2FA
-        $storedIp = $this->session->get('admin_pending_2fa_ip');
+        $storedIp = $this->session->get(SessionKeys::ADMIN_PENDING_2FA_IP);
         $currentIp = get_client_ip();
         if ($storedIp && $storedIp !== $currentIp) {
             $this->logger->critical('admin.2fa.ip_mismatch', [
@@ -259,21 +269,21 @@ class AuthController extends BaseController
             ]);
 
             $this->session->destroy();
-            return $this->json(false, 'نشست نامعتبر است.', [], 401);
+            $this->json(false, 'نشست نامعتبر است.', [], 401);
         }
 
-        $code = trim((string)$this->request->post('code'));
+        $code = trim($this->request->str('code'));
         if (empty($code)) {
-            return $this->json(false, 'لطفاً کد ۶ رقمی را وارد کنید.');
+            $this->json(false, 'لطفاً کد ۶ رقمی را وارد کنید.');
         }
 
         // Validate code format
         if (!preg_match('/^[0-9]{6}$/', $code)) {
-            return $this->json(false, 'لطفاً کد ۶ رقمی معتبر وارد کنید.');
+            $this->json(false, 'لطفاً کد ۶ رقمی معتبر وارد کنید.');
         }
 
         // CRITICAL-01 Fix: Rate limiting for Admin 2FA verification (stricter than user 2FA)
-        $throttleKey = 'admin_2fa_verify:' . (int)$userId . ':' . get_client_ip();
+        $throttleKey = 'admin_2fa_verify:' . $userIdInt . ':' . get_client_ip();
         $throttle = $this->rateLimiter->attempt($throttleKey, 3, 10, true); // 3 attempts in 10 minutes (stricter for admin)
         if (!$throttle) {
             $this->logger->warning('admin.2fa.bruteforce_attempt', [
@@ -281,7 +291,7 @@ class AuthController extends BaseController
                 'ip' => get_client_ip()
             ]);
             $this->session->destroy(); // Destroy session on brute-force detection
-            return $this->json(false, 'تعداد تلاش‌ها بیش از حد مجاز است. لطفا دوباره لاگین کنید.', [], 429);
+            $this->json(false, 'تعداد تلاش‌ها بیش از حد مجاز است. لطفا دوباره لاگین کنید.', [], 429);
         }
 
         $result = $this->authService->verify2FA($code);
@@ -292,9 +302,9 @@ class AuthController extends BaseController
 
             $this->rateLimiter->clear($throttleKey);
             $this->session->remove(SessionKeys::PENDING_2FA_USER_ID);
-            $this->session->remove('admin_pending_2fa');
-            $this->session->remove('admin_pending_2fa_created');
-            $this->session->remove('admin_pending_2fa_ip');
+            $this->session->remove(SessionKeys::ADMIN_PENDING_2FA);
+            $this->session->remove(SessionKeys::ADMIN_PENDING_2FA_CREATED);
+            $this->session->remove(SessionKeys::ADMIN_PENDING_2FA_IP);
             
             $this->session->set('admin_verify_time', time());
             $this->session->set('admin_session', true); // Mark session as admin
@@ -302,7 +312,7 @@ class AuthController extends BaseController
             $this->logger->activity(
                 'admin.2fa.verified',
                 'تایید موفق 2FA پنل مدیریت',
-                (int)$userId,
+                $userIdInt,
                 ['channel' => 'admin_auth']
             );
 
@@ -310,19 +320,19 @@ class AuthController extends BaseController
             // HIGH-02 Fix: Record audit trail for admin login with 2FA
             $this->auditTrail->record(
                 'admin.login',
-                (int)$userId,
+                $userIdInt,
                 [
                     'channel' => 'admin_auth',
                     'type' => 'admin_with_2fa',
                     'ip' => get_client_ip(),
                     'timestamp' => date('Y-m-d H:i:s'),
                 ],
-                (int)$userId
+                $userIdInt
             );
 
             $this->auditTrail->record(
                 'admin.login.2fa_completed',
-                (int)$userId,
+                $userIdInt,
                 [
                     'channel' => 'admin_auth',
                     'type' => 'admin',
@@ -330,22 +340,22 @@ class AuthController extends BaseController
                     'ip' => get_client_ip(),
                     'timestamp' => date('Y-m-d H:i:s'),
                 ],
-                (int)$userId
+                $userIdInt
             );
 
-            return $this->json(true, 'ورود موفقیت‌آمیز بود.', ['redirect' => url('/admin/dashboard')]);
+            $this->json(true, 'ورود موفقیت‌آمیز بود.', ['redirect' => url('/admin/dashboard')]);
         }
 
-        return $this->json(false, $result['message'] ?? 'کد وارد شده نامعتبر است.');
+        $this->json(false, str_value($result['message'] ?? 'کد وارد شده نامعتبر است.'));
     }
 
     /**
      * خروج
      */
-    public function logout()
+    public function logout(): void
     {
         if (!$this->request->isPost()) {
-            return redirect('/admin/dashboard');
+            redirect('/admin/dashboard');
         }
         $userId = null;
         try {
@@ -372,16 +382,18 @@ class AuthController extends BaseController
             }
 
             // Clear admin-specific session flags
-            $this->session->remove('admin_pending_2fa');
-            $this->session->remove('admin_pending_2fa_created');
-            $this->session->remove('admin_pending_2fa_ip');
+            $this->session->remove(SessionKeys::ADMIN_PENDING_2FA);
+            $this->session->remove(SessionKeys::ADMIN_PENDING_2FA_CREATED);
+            $this->session->remove(SessionKeys::ADMIN_PENDING_2FA_IP);
             $this->session->remove('admin_verify_time');
             $this->session->remove('admin_session');
 
             $this->authService->logout();
 
-            return redirect('/admin/login');
+            redirect('/admin/login');
 
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             $this->logger->error('admin.logout.failed', [
                 'channel' => 'admin_auth',
@@ -389,7 +401,7 @@ class AuthController extends BaseController
                 'error' => $e->getMessage(),
                 'exception' => get_class($e)
             ]);
-            return redirect('/admin/login');
+            redirect('/admin/login');
         }
     }
 
@@ -402,7 +414,8 @@ class AuthController extends BaseController
             $packed = inet_pton($ip);
             if ($packed === false) return $ip;
             $packed = substr($packed, 0, 8) . str_repeat("\x00", 8); // /64 mask
-            return inet_ntop($packed);
+            $normalized = inet_ntop($packed);
+            return $normalized === false ? $ip : $normalized;
         }
         return $ip;
     }

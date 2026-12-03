@@ -6,7 +6,7 @@ use Core\Logger;
 use App\Services\AuditTrail;
 use App\Services\ExportService;
 use App\Services\Search\SearchOrchestrator;
-use App\Models\AuditEvent;
+use App\Models\AuditTrail as AuditTrailModel;
 use App\Controllers\Admin\BaseAdminController;
 
 /**
@@ -14,52 +14,42 @@ use App\Controllers\Admin\BaseAdminController;
  */
 class AuditTrailController extends BaseAdminController
 {
-    private Logger $logger;
+    // $logger inherited from parent
     private ExportService $exportService;
-    private AuditTrail $auditTrail;
-    private AuditEvent $auditEventModel;
-    private SearchOrchestrator $searchService;
+    // 🧹 DI-CLEANUP (2026-08-24): پراپرتی $auditTrail ارثبرده از BaseAdminController (با #[Inject]) است.
+    private AuditTrailModel $auditTrailModel;
 
     public function __construct(
         ExportService $exportService,
         Logger $logger,
         AuditTrail $auditTrail,
-        AuditEvent $auditEventModel,
-        SearchOrchestrator $searchService
+        AuditTrailModel $auditTrailModel
     ) {
         parent::__construct(null, null, null, null, $logger);
         $this->exportService = $exportService;
         $this->logger = $logger;
         $this->auditTrail = $auditTrail;
-        $this->auditEventModel = $auditEventModel;
-        $this->searchService = $searchService;
+        $this->auditTrailModel = $auditTrailModel;
     }
 
     /**
      * لیست رویدادها
      */
-    public function index()
+    public function index(): string
     {
         try {
-            $page = max(1, (int)($this->request->get('page') ?? 1));
-            $event = $this->request->get('event');
-            $userId = $this->request->get('user_id') ? (int)$this->request->get('user_id') : null;
-            $search = trim($this->request->get('search') ?? '');
-            $dateFrom = $this->request->get('date_from');
-            $dateTo = $this->request->get('date_to');
-            $perPage = min(max(1, (int)($this->request->get('per_page') ?? 50)), 100);
+            $page = max(1, $this->request->int('page', 1));
+            $event = $this->request->str('event') !== '' ? $this->request->str('event') : null;
+            $userId = $this->request->int('user_id') ?: null;
+            $search = trim($this->request->str('search'));
+            $dateFrom = $this->request->str('date_from') !== '' ? $this->request->str('date_from') : null;
+            $dateTo = $this->request->str('date_to') !== '' ? $this->request->str('date_to') : null;
+            $perPage = min(max(1, $this->request->int('per_page', 50)), 100);
             $offset = ($page - 1) * $perPage;
 
-            $filters = [];
-            if (!empty($event)) {
-                $filters['action'] = $event;
-            }
-            if (!empty($dateFrom)) {
-                $filters['date_from'] = $dateFrom;
-            }
-            if (!empty($dateTo)) {
-                $filters['date_to'] = $dateTo;
-            }
+            // 🛡️ FIX-S31-35: متغیر محلیِ $filters حذف شد — محاسبه می‌شد ولی هرگز
+            // استفاده نمی‌شد (ویو مقادیر فیلتر را مستقیم از $_GET می‌خواند و
+            // دادهٔ ویو خودش کلید filters جداگانه دارد). کد مرده = سطح حمله/درغ گزارشی.
 
             // استفاده یکپارچه از سرویس AuditTrail برای بارگذاری و جستجوی دقیق
             $result = $this->auditTrail->getAll(
@@ -79,7 +69,7 @@ class AuditTrailController extends BaseAdminController
             $eventTypes = $this->auditTrail->getEventTypes();
 
             return view('admin.audit-trail.index', [
-                'user' => auth()->user(),
+                'user' => auth(),
                 'title' => 'Audit Trail',
                 'events' => $events,
                 'total' => $total,
@@ -112,21 +102,35 @@ class AuditTrailController extends BaseAdminController
     /**
      * مشاهده جزئیات رویداد
      */
-    public function show()
+    public function show(): string
     {
         try {
-            $id = (int)$this->request->param('id');
-            
-            $event = $this->auditEventModel->findById($id);
-            
+            // FIX-R15B (H-34): تنها روت تعریف‌شده /admin/audit-trail/show/{id} است (پارامتر مسیر)،
+            // ولی اینجا فقط query را می‌خواند → همیشه id=0 → 404. از پارامتر روت هم پشتیبانی می‌کنیم.
+            $id = (int)($this->request->param('id') ?? $this->request->int('id'));
+
+            $event = $this->auditTrailModel->findById($id);
+
             if (!$event) {
                 return view('errors.404');
             }
 
+            // FIX-VIEW-BOUNDARY: کوئرشن DTO (array→object) و decode ستون‌های JSON
+            // در مرز کنترلر انجام می‌شود — نه در ویو (ViewDataBoundaryArchitectureTest).
+            $record = (object)$event;
+            foreach (['old_values', 'new_values'] as $jsonField) {
+                if (isset($record->$jsonField) && is_string($record->$jsonField)) {
+                    $decoded = json_decode($record->$jsonField);
+                    $record->$jsonField = ($decoded === null && json_last_error() !== JSON_ERROR_NONE)
+                        ? $record->$jsonField
+                        : $decoded;
+                }
+            }
+
             return view('admin.audit-trail.show', [
-                'user' => auth()->user(),
+                'user' => auth(),
                 'title' => 'جزئیات رویداد',
-                'event' => $event,
+                'event' => $record,
             ]);
 
         } catch (\Exception $e) {
@@ -145,17 +149,21 @@ class AuditTrailController extends BaseAdminController
     /**
      * آمار
      */
-    public function stats()
+    public function stats(): string
     {
+            $dateFrom = $this->request->str('date_from') !== ''
+                ? $this->request->str('date_from')
+                : date('Y-m-d', (strtotime('-30 days') ?: time()));
         try {
-            $dateFrom = $this->request->get('date_from') ?: date('Y-m-d', strtotime('-30 days'));
-            $dateTo = $this->request->get('date_to') ?: date('Y-m-d');
+            $dateTo = $this->request->str('date_to') !== ''
+                ? $this->request->str('date_to')
+                : date('Y-m-d');
 
             $stats = $this->auditTrail->getStats($dateFrom, $dateTo);
             $eventTypes = $this->auditTrail->getEventTypes();
 
             return view('admin.audit-trail.stats', [
-                'user' => auth()->user(),
+                'user' => auth(),
                 'title' => 'آمار Audit Trail',
                 'stats' => $stats,
                 'eventTypes' => $eventTypes,
@@ -174,17 +182,21 @@ class AuditTrailController extends BaseAdminController
     /**
      * تاریخچه کاربر
      */
-    public function userHistory()
+    public function userHistory(int $id = 0): string
     {
         try {
-            $userId = (int)$this->request->param('user_id');
+            // 🛡️ FIX-S31-35: مسیر /admin/audit-trail/user/{id} پارامتر مسیر دارد ولی
+            // متد request->int('user_id') می‌خواند که در این مسیر همیشه 0 بود →
+            // «کاربر #0» با تاریخچهٔ همیشه-خالی. اکنون پارامتر مسیر (اتصال نام‌محورِ
+            // Router: {id}→$id) ملاک است؛ query string فقط fallback.
+            $userId = $id > 0 ? $id : $this->request->int('user_id');
             // 🚀 BUG FIX [L-04]: Cap limit to prevent memory exhaustion
-            $limit = min(max(1, (int)($this->request->get('limit') ?? 100)), 500);
+            $limit = min(max(1, $this->request->int('limit', 100)), 500);
 
             $history = $this->auditTrail->getForUser($userId, $limit);
 
             return view('admin.audit-trail.user-history', [
-                'user' => auth()->user(),
+                'user' => auth(),
                 'title' => 'تاریخچه کاربر',
                 'history' => $history,
                 'userId' => $userId,
@@ -206,24 +218,46 @@ class AuditTrailController extends BaseAdminController
     /**
      * Export
      */
-    public function export()
+    public function export(): void
 {
     try {
+        // FIX-S7-3b: نام‌های canonical با index()/stats() و فرم view (date_from/date_to)
+        // هم‌راست شد؛ «from/to» قدیمی برای سازگاری پسینِ بوکمارک‌ها همچنان پذیرفته می‌شود.
+        $dateFrom = $this->request->get('date_from');
+        if (!is_scalar($dateFrom) || (string)$dateFrom === '') {
+            $dateFrom = $this->request->get('from');
+        }
+        $dateTo = $this->request->get('date_to');
+        if (!is_scalar($dateTo) || (string)$dateTo === '') {
+            $dateTo = $this->request->get('to');
+        }
+
         $filters = array_filter([
             'event' => $this->request->get('event'),
-            'from' => $this->request->get('from'),
-            'to' => $this->request->get('to'),
+            'from' => is_scalar($dateFrom) ? (string)$dateFrom : null,
+            'to' => is_scalar($dateTo) ? (string)$dateTo : null,
             'user_id' => $this->request->get('user_id'),
             // 🚀 BUG FIX [H-07]: Max rows for export to prevent DoS
-            'limit' => 5000, 
+            'limit' => 5000,
         ]);
 
-        $this->exportService->exportAuditTrail($filters);
+        // 🛡️ FIX-S31-35: پیش‌فرضِ خروجی = ماسک PII (ایمیل/IP خام دیگر در CSV
+        // نمی‌نشیند). خروجی خام فقط با هر سه شرط: (۱) مجوز export (authorizeExport
+        // داخل سرویس)، (۲) درخواست صریح raw=1، (۳) مجوز ریزدانهٔ audit.export.raw
+        // (در RBAC فعلی این slug seed نشده ⇒ فقط super_admin بایپس می‌کند؛ برای
+        // هر ادمین دیگری همیشه ماسک — deny-by-default).
+        $raw = false;
+        if ($this->request->str('raw') === '1') {
+            $adminId = (int)($this->userId() ?? 0);
+            $raw = $adminId > 0 && $this->policyService->authorizeById('audit.export.raw', $adminId);
+        }
+
+        $this->exportService->exportAuditTrail($filters, !$raw);
 
         $this->auditTrail->record(
     'admin.export',
     null,
-    ['type' => 'audit_trail', 'filters' => $filters],
+    ['type' => 'audit_trail', 'filters' => $filters, 'pii_masked' => !$raw],
     user_id()
 );
 
@@ -238,7 +272,7 @@ class AuditTrailController extends BaseAdminController
 
 
         $this->session->setFlash('error', 'خطا در ایجاد خروجی');
-        return redirect('/admin/audit-trail');
+        redirect('/admin/audit-trail');
     }
 }
 }

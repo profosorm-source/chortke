@@ -6,40 +6,44 @@ use App\Services\TicketService;
 use App\Services\UploadService;
 use App\Services\Search\SearchOrchestrator;
 use App\Controllers\Admin\BaseAdminController;
+use App\Policies\RateLimitPolicy;
 
 class BugReportController extends BaseAdminController
 {
+    // L-04: این کنترلر به نقش support مجاز است؛ گیت ورود = ناحیهٔ ادمین، و عملیات با authorizeById('bug_reports.*') ریزدانه محدود می‌شود.
+    protected function enforceAdminAccess(): void
+    {
+        $this->requireAdminArea();
+    }
+
     private TicketService $ticketService;
-    private UploadService $uploadService;
-    private SearchOrchestrator $searchService;
 
     public function __construct(
         TicketService $ticketService,
-        UploadService $uploadService,
-        SearchOrchestrator $searchService
-    , ?\App\Contracts\LoggerInterface $logger = null) {
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
         $this->ticketService = $ticketService;
-        $this->uploadService = $uploadService;
-        $this->searchService = $searchService;
     }
 
     /**
      * لیست گزارش‌ها (مهاجرت یافته به سیستم تیکت یکپارچه)
      */
-    public function index()
+    public function index(): string
     {
+        $adminId = $this->requireAdminId();
+
         // 🛡️ CRIT-02: بررسی دسترسی مشاهده گزارش‌های باگ
-        if (!$this->policyService->authorizeById('bug_reports.view', user_id())) {
+        if (!$this->policyService->authorizeById('bug_reports.view', $adminId)) {
             $this->session->setFlash('error', 'دسترسی غیرمجاز.');
-            return redirect(url('/admin'));
+            return redirect(url('/admin/dashboard'));
         }
 
-        $page = (int)($this->request->get('page') ?: 1);
+        $page = max(1, $this->request->int('page', 1));
         $perPage = 20;
         $offset = ($page - 1) * $perPage;
 
-        $search = trim($this->request->get('search') ?? '');
+        $search = trim(str_value($this->request->get('search') ?? ''));
 
         $filters = [];
         foreach (['status', 'priority', 'category', 'date_from', 'date_to'] as $key) {
@@ -74,15 +78,17 @@ class BugReportController extends BaseAdminController
     /**
      * جزئیات گزارش
      */
-    public function show()
+    public function show(): string
     {
+        $adminId = $this->requireAdminId();
+
         // 🛡️ CRIT-02: بررسی دسترسی مشاهده گزارش‌های باگ
-        if (!$this->policyService->authorizeById('bug_reports.view', user_id())) {
+        if (!$this->policyService->authorizeById('bug_reports.view', $adminId)) {
             $this->session->setFlash('error', 'دسترسی غیرمجاز.');
-            return redirect(url('/admin'));
+            return redirect(url('/admin/dashboard'));
         }
 
-        $id = (int)$this->request->param('id');
+        $id = $this->request->int('id');
 
         $report = $this->ticketService->findBugReport($id);
         if (!$report) {
@@ -90,7 +96,7 @@ class BugReportController extends BaseAdminController
             return redirect(url('/admin/bug-reports'));
         }
 
-        $comments = $this->ticketService->getBugReportComments($id);
+        $comments = $this->ticketService->getBugReportComments($id, true); // 🛡️ FIX-S30-27 (R77): ادمین یادداشت داخلی را هم می‌بیند
 
         return view('admin.bug-reports.show', [
             'report' => $report,
@@ -106,12 +112,13 @@ class BugReportController extends BaseAdminController
         $this->validateCsrf();
 
         // 🛡️ HIGH-11: بررسی دسترسی اختصاصی جهت تغییر وضعیت گزارش‌های باگ
-        if (!$this->policyService->authorizeById('bug_reports.update_status', user_id())) {
+        $adminId = $this->requireAdminId();
+        if (!$this->policyService->authorizeById('bug_reports.update_status', $adminId)) {
             $this->response->json(['success' => false, 'message' => 'دسترسی غیرمجاز.'], 403);
             return;
         }
 
-        $id = (int)$this->request->param('id');
+        $id = $this->request->int('id');
         $data = $this->request->json() ?? [];
 
         $status = $data['status'] ?? '';
@@ -128,7 +135,9 @@ class BugReportController extends BaseAdminController
         }
         $oldStatus = $oldReport->status;
 
-        $ok = $this->ticketService->updateStatus($id, $status, user_id());
+        // 🛡️ FIX-H16: آپدیت باید در جدول bug_reports بنشیند؛ updateStatus قدیمی
+        // روی tickets می‌نوشت → وضعیت گزارش ذخیره نمی‌شد و تیکتِ هم‌شناسه خراب می‌شد.
+        $ok = $this->ticketService->updateBugReportStatus($id, $status, $adminId);
         if ($ok) {
             $this->auditLog('bug_report_status_changed', 'bug_report', $id, ['status' => $oldStatus], ['status' => $status]);
         }
@@ -144,16 +153,19 @@ class BugReportController extends BaseAdminController
         $this->validateCsrf();
 
         // 🛡️ HIGH-11: بررسی دسترسی اختصاصی جهت تغییر اولویت گزارش‌های باگ
-        if (!$this->policyService->authorizeById('bug_reports.update_priority', user_id())) {
+        $adminId = $this->requireAdminId();
+        if (!$this->policyService->authorizeById('bug_reports.update_priority', $adminId)) {
             $this->response->json(['success' => false, 'message' => 'دسترسی غیرمجاز.'], 403);
             return;
         }
 
-        $id = (int)$this->request->param('id');
+        $id = $this->request->int('id');
         $data = $this->request->json() ?? [];
 
         $priority = $data['priority'] ?? '';
-        if (!in_array($priority, ['low', 'normal', 'high', 'urgent'], true)) {
+        // 🛡️ FIX-T30-11: «critical» در enum جدول و فرم ادمین موجود است ولی ولیدیشن
+        // آن را رد می‌کرد — هم‌تراز با enum: low/normal/high/urgent/critical
+        if (!in_array($priority, ['low', 'normal', 'high', 'urgent', 'critical'], true)) {
             $this->response->json(['success' => false, 'message' => 'اولویت نامعتبر است.'], 422);
             return;
         }
@@ -166,7 +178,8 @@ class BugReportController extends BaseAdminController
         }
         $oldPriority = $oldReport->priority;
 
-        $ok = $this->ticketService->updatePriority($id, $priority, user_id());
+        // 🛡️ FIX-H16: هم‌خوان با updateBugReportStatus — مقصد درست bug_reports است
+        $ok = $this->ticketService->updateBugReportPriority($id, $priority, $adminId);
         if ($ok) {
             $this->auditLog('bug_report_priority_changed', 'bug_report', $id, ['priority' => $oldPriority], ['priority' => $priority]);
         }
@@ -181,13 +194,17 @@ class BugReportController extends BaseAdminController
     {
         $this->validateCsrf();
 
-        // 🛡️ CRIT-02: بررسی دسترسی ادمین
-        if (!$this->policyService->authorizeById('bug_reports.view', user_id())) {
+        $adminId = $this->requireAdminId();
+
+        // 🛡️ CRIT-02: بررسی دسترسی ادمین — 🛡️ FIX-S30-26 (R77): کامنت‌گذاری
+        // مجوز ریزدانهٔ bug_reports.comment می‌خواهد (قبلاً فقط view کافی بود و
+        // نقش فقط‌مشاهده می‌توانست روی گزارش بنویسد).
+        if (!$this->policyService->authorizeById('bug_reports.comment', $adminId)) {
             $this->response->json(['success' => false, 'message' => 'دسترسی غیرمجاز.'], 403);
             return;
         }
 
-        $id = (int)$this->request->param('id');
+        $id = $this->request->int('id');
 
         // 🛡️ MED-06: تایید وجود و اصالت گزارش باگ
         $report = $this->ticketService->findBugReport($id);
@@ -203,31 +220,32 @@ class BugReportController extends BaseAdminController
         }
 
         // 🛡️ HIGH-01: Rate limiting سبک برای ادمین در پاسخ به گزارش باگ
-        $adminId = user_id();
-        $rateLimiter = app(\Core\RateLimiter::class);
-        $rateKey = "admin_bugreport_reply:{$adminId}";
-        if (!$rateLimiter->attempt($rateKey, 100, 3600)) {
-            $this->logger->critical('admin_rate_limit_exceeded', ['admin_id' => $adminId]);
-            $this->response->json(['success' => false, 'message' => 'تعداد پاسخ‌های شما غیرعادی است'], 429);
-            return;
-        }
+        RateLimitPolicy::enforce('admin_bugreport_reply', $adminId, true);
 
         $data = $this->request->json() ?? [];
         if (empty($data)) {
             $data = $this->request->all();
         }
 
-        // 🛡️ CRIT-03: ضدعفونی صریح کامنت ادمین جهت مقابله با حملات Stored XSS
-        $comment = htmlspecialchars(trim((string)($data['comment'] ?? '')), ENT_QUOTES, 'UTF-8', false);
+        // 🛡️ CRIT-03 → 🛡️ FIX-T30-09: ذخیرهٔ خام (قرارداد واحد FIX-CH33) — هر دو ویو
+        // کامنت را با e() چاپ می‌کنند؛ escape در ذخیره = دوبار-escape.
+        $comment = trim(str_value($data['comment'] ?? ''));
         if ($comment === '') {
             $this->response->json(['success' => false, 'message' => 'متن کامنت الزامی است'], 422);
             return;
         }
 
-        $result = $this->ticketService->reply($id, user_id(), $comment, true);
+        // 🛡️ FIX-S30-01 (R74): مقصد درست bug_report_comments است — reply() تیکت،
+        // پیام را در ticket_messagesِ تیکتِ هم‌شناسه می‌نوشت.
+        // 🛡️ FIX-S30-27 (R77): یادداشت داخلی — چک‌باکس isInternal ویوی ادمین حالا
+        // واقعاً اثر دارد؛ یادداشت داخلی برای کاربر رندر نمی‌شود.
+        // 🛡️ FIX-T30-37: نرمال‌سازی بولین — رشتهٔ «false» دیگر true نیست
+        $rawInternal = $data['is_internal'] ?? false;
+        $isInternal = is_scalar($rawInternal) ? filter_var($rawInternal, FILTER_VALIDATE_BOOLEAN) : false;
+        $result = $this->ticketService->addBugReportComment($id, $adminId, $comment, true, $isInternal);
         if ($result['success'] ?? false) {
             $this->auditLog('bug_report_admin_comment', 'bug_report', $id, null, [
-                'comment_length' => mb_strlen($comment),
+                'comment_length' => mb_strlen((string)$comment),
                 'has_sanitized' => true
             ]);
         }
@@ -236,11 +254,36 @@ class BugReportController extends BaseAdminController
     }
 
     /**
-     * تغییر وضعیت مشکوک (Deprecated in unified model)
+     * 🛡️ FIX-S30-26 (R77): toggle واقعی is_suspicious — قبلاً بدون هیچ کاری
+     * «موفق» برمی‌گرداند (پاسخ کاذب). مجوز: bug_reports.update_priority (ترایج).
      */
     public function toggleSuspicious(): void
     {
-        $this->response->json(['success' => true, 'message' => 'ویژگی در مدل یکپارچه لغو شده است']);
+        $this->validateCsrf();
+
+        $adminId = $this->requireAdminId();
+        if (!$this->policyService->authorizeById('bug_reports.update_priority', $adminId)) {
+            $this->response->json(['success' => false, 'message' => 'دسترسی غیرمجاز.'], 403);
+            return;
+        }
+
+        $id = $this->request->int('id');
+        $report = $this->ticketService->findBugReport($id);
+        if (!$report) {
+            $this->response->json(['success' => false, 'message' => 'گزارش یافت نشد.'], 404);
+            return;
+        }
+
+        $oldState = (int)($report->is_suspicious ?? 0);
+        $newState = $oldState === 1 ? 0 : 1;
+        $result = $this->ticketService->setBugReportSuspicious($id, $newState);
+        if ($result['success'] ?? false) {
+            $this->auditLog('bug_report_suspicious_toggled', 'bug_report', $id,
+                ['is_suspicious' => $oldState],
+                ['is_suspicious' => $newState]);
+        }
+
+        $this->response->json($result);
     }
 
     /**
@@ -250,13 +293,15 @@ class BugReportController extends BaseAdminController
     {
         $this->validateCsrf();
 
-        // 🛡️ CRIT-02: بررسی دسترسی ادمین
-        if (!$this->policyService->authorizeById('bug_reports.view', user_id())) {
+        // 🛡️ CRIT-02: بررسی دسترسی ادمین — 🛡️ FIX-S30-26 (R77): بستن گزارش
+        // مجوز update_status می‌خواهد (عمل نوشتن، نه فقط مشاهده).
+        $adminId = $this->requireAdminId();
+        if (!$this->policyService->authorizeById('bug_reports.update_status', $adminId)) {
             $this->response->json(['success' => false, 'message' => 'دسترسی غیرمجاز.'], 403);
             return;
         }
 
-        $id = (int)$this->request->param('id');
+        $id = $this->request->int('id');
 
         // 🛡️ MED-06: تایید اصالت گزارش باگ
         $oldReport = $this->ticketService->findBugReport($id);
@@ -266,7 +311,9 @@ class BugReportController extends BaseAdminController
         }
         $oldStatus = $oldReport->status;
 
-        $result = $this->ticketService->close($id, user_id(), true);
+        // 🛡️ FIX-S30-01 (R74): بستن گزارش = UPDATE bug_reports — close() تیکت،
+        // تیکتِ هم‌شناسهٔ کاربر دیگری را می‌بست و خودِ گزارش دست‌نخورده می‌ماند.
+        $result = $this->ticketService->closeBugReport($id, $adminId);
         if ($result['success'] ?? false) {
             $this->auditLog('bug_report_closed', 'bug_report', $id, ['status' => $oldStatus], ['status' => 'closed']);
         }

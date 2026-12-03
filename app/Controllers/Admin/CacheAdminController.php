@@ -9,8 +9,7 @@ class CacheAdminController extends BaseAdminController
 
     private CacheAdminService $cacheService;
 
-    public function __construct(CacheAdminService $cacheService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(CacheAdminService $cacheService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
 
         $this->cacheService  = $cacheService;
@@ -20,7 +19,7 @@ class CacheAdminController extends BaseAdminController
     {
         $stats = $this->cacheService->getStats();
 
-        view('admin/cache/index', [
+        $this->view('admin/cache/index', [
             'title' => 'مدیریت Cache',
             'stats' => $stats,
         ]);
@@ -30,8 +29,8 @@ class CacheAdminController extends BaseAdminController
     {
         $this->validateCsrf();
         $body = $this->request->body();
-        $type = $body['type'] ?? 'all';
-        $tag  = $body['tag'] ?? '';
+        $type = str_value($body['type'] ?? 'all');
+        $tag = str_value($body['tag'] ?? '');
 
         $result = $this->cacheService->clear($type, $tag);
         $this->response->json($result);
@@ -41,7 +40,7 @@ class CacheAdminController extends BaseAdminController
     {
         $this->validateCsrf();
         $body = $this->request->body();
-        $key  = $body['key'] ?? '';
+        $key = str_value($body['key'] ?? '');
 
         if ($key !== '') {
             $this->cacheService->forget($key);
@@ -59,7 +58,7 @@ class CacheAdminController extends BaseAdminController
         $this->validateCsrf();
         
         $body = $this->request->body();
-        $name = $body['name'] ?? '';
+        $name = str_value($body['name'] ?? '');
 
         if ($name === '') {
             $this->response->json(['success' => false, 'message' => 'نام Circuit Breaker الزامی است.'], 400);

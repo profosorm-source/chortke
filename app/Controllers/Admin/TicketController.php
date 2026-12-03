@@ -7,27 +7,24 @@ use App\Models\TicketMessage;
 use App\Models\TicketCategory;
 use App\Services\TicketService;
 use App\Services\Search\SearchOrchestrator;
+use App\Policies\RateLimitPolicy;
 use App\Controllers\Admin\BaseAdminController;
 
 class TicketController extends BaseAdminController
 {
-    private Ticket $ticketModel;
-    private TicketMessage $messageModel;
-    private TicketCategory $categoryModel;
+    // L-04: این کنترلر به نقش support مجاز است؛ گیت ورود = ناحیهٔ ادمین، و عملیات با authorizeById('tickets.*') ریزدانه محدود می‌شود.
+    protected function enforceAdminAccess(): void
+    {
+        $this->requireAdminArea();
+    }
+
     private TicketService $ticketService;
     private SearchOrchestrator $searchService;
     
     public function __construct(
-        \App\Models\Ticket $ticketModel,
-        \App\Models\TicketMessage $messageModel,
-        \App\Models\TicketCategory $categoryModel,
         \App\Services\TicketService $ticketService,
-        SearchOrchestrator $searchService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+        SearchOrchestrator $searchService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
-        $this->ticketModel = $ticketModel;
-        $this->messageModel = $messageModel;
-        $this->categoryModel = $categoryModel;
         $this->ticketService = $ticketService;
         $this->searchService = $searchService;
     }
@@ -35,29 +32,44 @@ class TicketController extends BaseAdminController
     /**
      * لیست تیکت‌ها
      */
-    public function index()
+    public function index(): void
     {
+        // 🛡️ FIX-S30-08 (R74): show/reply/changeStatus با «انتساب یا tickets.view_all»
+        // محافظت شده بودند اما index بدون گیت، همهٔ تیکت‌ها (موضوع/پیش‌نمایش پیام/
+        // کاربر) را به هر کاربر ناحیهٔ ادمین نشان می‌داد. بدون tickets.view_all فقط
+        // تیکت‌های منتسب به خودِ ادمین فهرست می‌شود (همان قاعدهٔ HIGH-01/FIX-X85).
+        $adminId = $this->requireAdminId();
+        try {
+            $canViewAll = (bool) $this->policyService->authorizeById('tickets.view_all', $adminId);
+        } catch (\Throwable) {
+            $canViewAll = false; // Fail-Closed
+        }
+
         $filters = [
             'status' => $this->request->get('status', ''),
             'priority' => $this->request->get('priority', ''),
             'category_id' => $this->request->get('category_id', ''),
             'assigned_to' => $this->request->get('assigned_to', '')
         ];
+
+        if (!$canViewAll) {
+            $filters['assigned_to'] = (string) $adminId;
+        }
         
-        $search = trim($this->request->get('search') ?? '');
-        $page = (int) $this->request->get('page', 1);
+        $search = trim(str_value($this->request->get('search') ?? ''));
+        $page = max(1, $this->request->int('page', 1));
         $perPage = 20;
         $offset = ($page - 1) * $perPage;
         
         // استفاده از TicketService برای دریافت تیکت‌ها
         if (!empty($search)) {
             $result = $this->searchService->searchTickets($search, $filters, $perPage, $offset);
-            $tickets = $result['items'] ?? [];
-            $total = $result['total'] ?? 0;
+            $tickets = is_array($result['items'] ?? null) ? $result['items'] : []; // 🛡️ FIX-PS-C2
+            $total = int_value($result['total'] ?? 0);
         } else {
             $result = $this->ticketService->listForAdmin($filters, $page, $perPage);
-            $tickets = $result['tickets'] ?? [];
-            $total = $result['total'] ?? 0;
+            $tickets = is_array($result['tickets'] ?? null) ? $result['tickets'] : []; // 🛡️ FIX-PS-C2
+            $total = int_value($result['total'] ?? 0);
         }
 
         $totalPages = ceil($total / $perPage);
@@ -65,10 +77,43 @@ class TicketController extends BaseAdminController
         // آمار از Service
         $stats = $this->ticketService->getStats();
         
-        // دسته‌بندی‌ها از Service
-        $categories = $this->ticketService->getCategories();
+        // دسته‌بندی‌ها از Service — 🛡️ FIX-S30-18 (R77): ادمین همهٔ دسته‌ها را
+        // می‌بیند (حتی غیرفعال)؛ فیلتر «فقط فعال» مخصوص فرم کاربر/API است.
+        $categories = $this->ticketService->getCategories(false);
         
-        return view('admin/tickets/index', [
+        // FIX-18Q (P3-20): سطر قبلی «$total = (int)\ceil($total / $perPage);» تعداد ردیف را
+        // با تعداد صفحات بازنویسی می‌کرد و KPI «مجموع تیکت» ویو عدد صفحات را نشان می‌داد.
+        // Pager متغیر جداگانهٔ خودش را دارد ($totalPages در :60 بالا)؛ $total تعداد ردیف می‌ماند.
+
+        // FIX-X117: مصرف بوست تیکت — تیکت‌های بوست‌دارِ باز به صدر صف ادمین
+        [$tickets, $boostedUserIds] = boost_queue_order($tickets, 'ticket', 'user_id', 'status', ['open', 'pending', 'replied']);
+
+        // FIX-X125: سنجش SLA — «دقیقهٔ باقی‌ماندهٔ وعدهٔ بوست» روی هر ردیف بازِ بوست‌دار
+        // (فقط تیکت‌هایی که هنوز اولین پاسخ ادمین را ندارند؛ بعد از پاسخ، عدد واقعی نمایش داده می‌شود)
+        foreach ($tickets as $t) {
+            $t->sla_promised_minutes = null;
+            $t->sla_remaining_minutes = null;
+            $t->sla_first_response_minutes = null;
+            if (!is_object($t)) { continue; }
+            $meta = json_decode((string) ($t->metadata ?? ''), true);
+            if (!is_array($meta)) { continue; }
+            $promised = (int) ($meta['boost']['promised_minutes'] ?? 0);
+            if ($promised <= 0) { continue; }
+            $t->sla_promised_minutes = $promised;
+            if (isset($meta['first_admin_response_at'])) {
+                $t->sla_first_response_minutes = (int) ($meta['first_admin_response_minutes'] ?? -1);
+                continue;
+            }
+            $status = str_value($t->status ?? '');
+            if (!in_array($status, ['open', 'pending', 'replied'], true)) { continue; }
+            $createdAt = str_value($t->created_at ?? '');
+            $ts = $createdAt !== '' ? strtotime($createdAt) : false;
+            if ($ts === false) { continue; }
+            $elapsed = max(0, (int) floor((time() - $ts) / 60));
+            $t->sla_remaining_minutes = $promised - $elapsed;
+        }
+
+        view('admin/tickets/index', [
             'tickets' => $tickets,
             'stats' => $stats,
             'categories' => $categories,
@@ -76,24 +121,25 @@ class TicketController extends BaseAdminController
             'search' => $search,
             'page' => $page,
             'totalPages' => $totalPages,
-            'total' => $total
+            'total' => $total,
+            'boostedUserIds' => $boostedUserIds // FIX-X117
         ]);
     }
     
     /**
      * نمایش تیکت
      */
-    public function show(int $id)
+    public function show(int $id): void
     {
         $ticket = $this->ticketService->getById($id);
         
         if (!$ticket) {
             $this->session->setFlash('error', 'تیکت یافت نشد.');
-            return redirect('/admin/tickets');
+            redirect('/admin/tickets');
         }
 
         // 🛡️ HIGH-01: جلوگیری از دسترسی ادمین‌های عادی به تیکت‌های غیرمنتسب به خودشان یا فاقد انتساب (Fail-Closed)
-        $adminId = user_id();
+        $adminId = $this->requireAdminId();
         $isAssignedToMe = ($ticket->assigned_to !== null && (int)$ticket->assigned_to === $adminId);
         if (!$isAssignedToMe) {
             try {
@@ -108,7 +154,7 @@ class TicketController extends BaseAdminController
                     'ip' => $this->request->ip()
                 ]);
                 $this->session->setFlash('error', 'شما دسترسی مشاهده این تیکت را ندارید.');
-                return redirect('/admin/tickets');
+                redirect('/admin/tickets');
             }
         }
         
@@ -117,52 +163,63 @@ class TicketController extends BaseAdminController
         // علامت‌گذاری به عنوان خوانده شده
         $this->ticketService->markAsRead($id, true);
         
-        return view('admin/tickets/show', [
+        // 🛡️ FIX-T30-18: مسیر /admin/tickets/assign در هیچ ویویی ارجاع نداشت —
+        // فرم ارجاع با فهرست ادمین‌ها به ویوی show اضافه می‌شود.
+        $admins = [];
+        try {
+            if ($this->policyService->authorizeById('tickets.assign', $this->requireAdminId())) {
+                $admins = $this->ticketService->getAdminUsersForAssignment();
+            }
+        } catch (\Throwable $e) {
+            $admins = [];
+        }
+
+        view('admin/tickets/show', [
             'ticket' => $ticket,
-            'messages' => $messages
+            'messages' => $messages,
+            'assignableAdmins' => $admins,
         ]);
     }
     
-    public function reply()
+    public function reply(): void
     {
         // CORE-036: CSRF Protection
         $this->validateCsrf();
 
         $data = $this->request->json();
-        $ticketId = (int) ($data['ticket_id'] ?? 0);
+        $ticketId = int_value($data['ticket_id'] ?? 0);
         
-        $rawMessage = trim($data['message'] ?? '');
+        $rawMessage = trim(str_value($data['message'] ?? ''));
         if (!$ticketId || empty($rawMessage)) {
-            return $this->response->json(['success' => false, 'message' => 'ارسال پیام الزامی است.']);
+            $this->response->json(['success' => false, 'message' => 'ارسال پیام الزامی است.']);
         }
 
         // 🛡️ CRITICAL-05: کنترل طول داده ورودی بر روی داده خام قبل از ضدعفونی
-        if (mb_strlen($rawMessage) > 5000) {
-            return $this->response->json([
+        if (mb_strlen((string)$rawMessage) > 5000) {
+            $this->response->json([
                 'success' => false, 
                 'message' => 'پیام نباید بیشتر از ۵۰۰۰ کاراکتر باشد'
             ], 422);
         }
 
-        $adminId = user_id();
+        $adminId = $this->requireAdminId();
         
         // 🛡️ HIGH-02: Rate limiting سبک برای ادمین (مثلاً 100 پاسخ در ساعت)
-        $rateLimiter = app(\Core\RateLimiter::class);
-        $rateKey = "admin_ticket_reply:{$adminId}";
-        if (!$rateLimiter->attempt($rateKey, 100, 3600)) {
-            $this->logger->critical('admin_rate_limit_exceeded', ['admin_id' => $adminId]);
-            return $this->response->json(['success' => false, 'message' => 'تعداد پاسخ‌های شما غیرعادی است'], 429);
-        }
+        RateLimitPolicy::enforce('admin_ticket_reply', $adminId, true);
 
-        // 🛡️ HIGH-08: ضدعفونی صریح پیام پاسخ ادمین جهت مقابله با حملات Stored XSS پس از ولیدیشن طول
-        $message = htmlspecialchars($rawMessage, ENT_QUOTES, 'UTF-8', false);
+        // 🛡️ HIGH-08: ضدعفونی پیام پاسخ ادمین — 🛡️ FIX-CH33: escape اینجا حذف شد؛
+        // مرز کانونی یک‌بار-escape، TicketCommandService::reply است (مسیر کاربر
+        // هم از همان می‌گذرد) و view هم با e() خروجی می‌دهد. قبلاً دوبار escape
+        // «&» را به «&amp;lt;» تبدیل می‌کرد.
+        $message = $rawMessage;
 
         $ticket = $this->ticketService->getById($ticketId);
         if (!$ticket) {
-            return $this->response->json([
+            $this->response->json([
                 'success' => false, 
                 'message' => 'تیکت یافت نشد.'
             ], 404);
+            return;
         }
         
         // 🛡️ HIGH-03: Prevent admin IDOR by ensuring they own the ticket or have global permissions
@@ -174,63 +231,73 @@ class TicketController extends BaseAdminController
                 $hasPermission = false;
             }
             if (!$hasPermission) {
-                return $this->response->json(['success' => false, 'message' => 'شما دسترسی لازم برای پاسخ به این تیکت را ندارید.'], 403);
+                $this->response->json(['success' => false, 'message' => 'شما دسترسی لازم برای پاسخ به این تیکت را ندارید.'], 403);
             }
         }
         
+        // 🛡️ FIX-T30-04: کلید idempotency صریح از فرم ادمین (هم‌قرارداد create/مسیر کاربر)
+        $idemKey = str_value($data['idempotency_key'] ?? '');
+        if ($idemKey !== '' && (mb_strlen($idemKey) < 10 || mb_strlen($idemKey) > 128)) {
+            $idemKey = '';
+        }
+
         $result = $this->ticketService->reply(
             $ticketId,
-            user_id(),
+            $this->requireAdminId(),
             $message,
-            true // isAdmin
+            true, // isAdmin
+            [],
+            $idemKey !== '' ? $idemKey : null
         );
 
         if ($result['success'] ?? false) {
             $this->logger->activity('ticket_admin_reply', 
                 "ادمین پاسخ داد به تیکت #{$ticketId}", 
-                user_id(), 
-                ['ticket_id' => $ticketId, 'message_length' => mb_strlen($message)]
+                $this->requireAdminId(), 
+                ['ticket_id' => $ticketId, 'message_length' => mb_strlen((string)$message)]
             );
             
             // 🛡️ NEW-12: ثبت کامل ردپای حسابرسی ادمین به همراه هش پیام پیام جهت امنیت کامل حسابرسی
             $this->auditLog('ticket_admin_reply', 'ticket', $ticketId, null, [
-                'message_length' => mb_strlen($rawMessage),
+                'message_length' => mb_strlen((string)$rawMessage),
                 'message_hash' => hash('sha256', $rawMessage), // 🛡️ MEDIUM-03: Hash the raw message for integrity verification
 
                 'has_sanitized' => true,
                 'ip_address' => $this->request->ip(),
-                'user_agent' => substr($this->request->header('User-Agent') ?? '', 0, 255)
+                'user_agent' => substr(str_value($this->request->header('User-Agent') ?? ''), 0, 255)
             ]);
         }
         
-        return $this->response->json($result);
+        $this->response->json($result);
     }
     
-    public function changeStatus()
+    public function changeStatus(): void
     {
         // CORE-036: CSRF Protection
         $this->validateCsrf();
 
         $data = $this->request->json();
-        $ticketId = (int) ($data['id'] ?? 0);
-        $status = $data['status'] ?? '';
+        $ticketId = int_value($data['id'] ?? 0);
+        $status = str_value($data['status'] ?? '');
         
         if (!$ticketId || !$status) {
-            return $this->response->json(['success' => false, 'message' => 'داده‌های ناقص.']);
+            $this->response->json(['success' => false, 'message' => 'داده‌های ناقص.']);
         }
 
         // H-02: Status Whitelist Validation
         if (!in_array($status, \App\Enums\TicketStatus::all(), true)) {
-            return $this->response->json(['success' => false, 'message' => 'وضعیت نامعتبر است.']);
+            $this->response->json(['success' => false, 'message' => 'وضعیت نامعتبر است.']);
         }
 
         $ticket = $this->ticketService->getById($ticketId);
         if (!$ticket) {
-            return $this->response->json(['success' => false, 'message' => 'تیکت یافت نشد.']);
-        }
-        
+            $this->response->json(['success' => false, 'message' => 'تیکت یافت نشد.']);
+
+            return;
+
+        }        
         // 🛡️ CRITICAL-03: Prevent admin IDOR by ensuring they own the ticket or have global permissions
-        $adminId = user_id();
+        $adminId = $this->requireAdminId();
         $isAssignedToMe = ($ticket->assigned_to !== null && (int)$ticket->assigned_to === $adminId);
         if (!$isAssignedToMe) {
             try {
@@ -239,14 +306,14 @@ class TicketController extends BaseAdminController
                 $hasPermission = false;
             }
             if (!$hasPermission) {
-                return $this->response->json(['success' => false, 'message' => 'شما دسترسی لازم برای تغییر وضعیت این تیکت را ندارید.'], 403);
+                $this->response->json(['success' => false, 'message' => 'شما دسترسی لازم برای تغییر وضعیت این تیکت را ندارید.'], 403);
             }
         }
         
         $oldStatus = $ticket->status;
         
-        if ($this->ticketService->updateStatus($ticketId, $status, user_id())) {
-            $this->logger->activity('ticket_status_changed', "وضعیت تیکت #{$ticketId} به {$status} تغییر کرد", user_id(), []);
+        if ($this->ticketService->updateStatus($ticketId, $status, $this->requireAdminId())) {
+            $this->logger->activity('ticket_status_changed', "وضعیت تیکت #{$ticketId} به {$status} تغییر کرد", $this->requireAdminId(), []);
             
             // 🛡️ NEW-12: ثبت کامل ردپای حسابرسی ادمین
             $this->auditLog('ticket_status_changed', 'ticket', $ticketId, 
@@ -254,50 +321,55 @@ class TicketController extends BaseAdminController
                 ['status' => $status]
             );
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => true,
                 'message' => 'وضعیت تیکت تغییر کرد.'
             ]);
         }
         
-        return $this->response->json(['success' => false, 'message' => 'خطا در تغییر وضعیت.']);
+        $this->response->json(['success' => false, 'message' => 'خطا در تغییر وضعیت.']);
     }
     
-    public function assign()
+    public function assign(): void
     {
         // CORE-036: CSRF Protection
         $this->validateCsrf();
 
         // 🛡️ Item 9: بررسی اجازه کاربر جاری برای تخصیص تیکت
-        if (!$this->policyService->authorizeById('tickets.assign', user_id())) {
-            return $this->response->json([
+        if (!$this->policyService->authorizeById('tickets.assign', $this->requireAdminId())) {
+            $this->response->json([
                 'success' => false, 
                 'message' => 'دسترسی غیرمجاز برای تغییر تخصیص تیکت.'
             ], 403);
         }
 
         $data = $this->request->json();
-        $ticketId = (int) ($data['ticket_id'] ?? 0);
-        $adminId = (int) ($data['admin_id'] ?? 0);
-        
+        $ticketId = int_value($data['ticket_id'] ?? 0);
+        $adminId = int_value($data['admin_id'] ?? 0);
+
         // 🛡️ LOW-05: اعتبارسنجی دقیق شناسه مدیر و ممانعت از ارجاعات نامعتبر
-        if (!$ticketId || $adminId <= 0) {
-            return $this->response->json(['success' => false, 'message' => 'شناسه تیکت یا شناسه مدیر نامعتبر است.']);
+        // 🛡️ FIX-T30-26: admin_id = ۰ به‌عنوان «لغو ارجاع» پذیرفته می‌شود (قبلاً
+        // لغو ارجاع از هیچ مسیری ممکن نبود).
+        if (!$ticketId || $adminId < 0) {
+            $this->response->json(['success' => false, 'message' => 'شناسه تیکت یا شناسه مدیر نامعتبر است.']);
         }
 
         $ticket = $this->ticketService->getById($ticketId);
         if (!$ticket) {
-            return $this->response->json(['success' => false, 'message' => 'تیکت یافت نشد.']);
-        }
+            $this->response->json(['success' => false, 'message' => 'تیکت یافت نشد.']);
 
+            return;
+
+        }
         $oldAdminId = (int)($ticket->assigned_to ?? 0);
 
-        if (!$this->policyService->isAdminById($adminId)) {
-            return $this->response->json(['success' => false, 'message' => 'شناسه مدیر نامعتبر است.']);
+        // 🛡️ FIX-T30-26: فقط برای ارجاعِ واقعی (نه لغو) ادمین بودن مقصد چک می‌شود
+        if ($adminId > 0 && !$this->policyService->isAdminById($adminId)) {
+            $this->response->json(['success' => false, 'message' => 'شناسه مدیر نامعتبر است.']);
         }
         
         if ($this->ticketService->assignTo($ticketId, $adminId)) {
-            $this->logger->activity('ticket_assigned', "تیکت #{$ticketId} به مدیر {$adminId} تخصیص داده شد", user_id(), []);
+            $this->logger->activity('ticket_assigned', "تیکت #{$ticketId} به مدیر {$adminId} تخصیص داده شد", $this->requireAdminId(), []);
             
             // 🛡️ NEW-12: ثبت کامل ردپای حسابرسی ادمین
             $this->auditLog('ticket_assigned', 'ticket', $ticketId, 
@@ -305,13 +377,63 @@ class TicketController extends BaseAdminController
                 ['assigned_to' => $adminId]
             );
 
-            return $this->response->json([
+            $this->response->json([
                 'success' => true,
                 'message' => 'تیکت تخصیص داده شد.'
             ]);
         }
         
-        return $this->response->json(['success' => false, 'message' => 'خطا در تخصیص.']);
+        $this->response->json(['success' => false, 'message' => 'خطا در تخصیص.']);
     }
 
+    /**
+     * FIX-X85: دانلود امن پیوست از پنل ادمین — همان قاعدهٔ HIGH-01ِ show():
+     * تیکت منتسب به خود ادمین یا مجوز tickets.view_all (Fail-Closed).
+     * منطق مسیردهی/سرو فایل مشترک در TicketService (تک-منبع-حقیقت).
+     */
+    public function downloadAttachment(string $filename): void
+    {
+        $adminId = $this->requireAdminId();
+        $res = $this->ticketService->resolveAttachment($filename);
+        if (!$res['ok']) {
+            // 🧭 FIX-X205 (راند ۵۵ — تعمیم کلاسِ باگ X202 به پنل ادمین): مرورگر (کلیک روی لینک دانلود) → فلش + لیست تیکت‌ها؛ AJAX → JSON
+            if (!is_ajax()) {
+                $this->session->setFlash('error', (string)($res['message'] ?? 'فایل پیوست یافت نشد.'));
+                $this->response->redirect(url('/admin/tickets'));
+                return;
+            }
+            $this->response->json(['success' => false, 'message' => $res['message']], $res['code']);
+            return;
+        }
+        if (!$this->adminCanAccessTicket($res['ticket'], $adminId)) {
+            $this->logger->warning('unauthorized_ticket_attachment_access', [ // 🛡️ FIX-PS-C2: لاگر non-nullable است
+                'admin_id' => $adminId,
+                'ticket_id' => (int)$res['ticket']->id,
+                'ip' => $this->request->ip(),
+            ]);
+            if (!is_ajax()) {
+                // 🧭 FIX-X205: مرورگر → فلش + لیست تیکت‌ها؛ AJAX → JSON ۴۰۳
+                $this->session->setFlash('error', 'دسترسی غیرمجاز.');
+                $this->response->redirect(url('/admin/tickets'));
+                return;
+            }
+            $this->response->json(['success' => false, 'message' => 'دسترسی غیرمجاز.'], 403);
+            return;
+        }
+        TicketService::sendAttachmentFile($res['path'], basename($filename));
+    }
+
+    /** FIX-X85: قاعدهٔ دسترسی ادمین به تیکت (انتساب یا tickets.view_all) */
+    private function adminCanAccessTicket(\stdClass $ticket, int $adminId): bool
+    {
+        if ($ticket->assigned_to !== null && (int)$ticket->assigned_to === $adminId) {
+            return true;
+        }
+        try {
+            return (bool) $this->policyService->authorizeById('tickets.view_all', $adminId);
+        } catch (\Throwable $e) {
+            return false; // Fail-Closed
+        }
+    }
 }
+

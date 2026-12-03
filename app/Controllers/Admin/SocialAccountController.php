@@ -10,8 +10,7 @@ class SocialAccountController extends BaseAdminController
 {
     private SocialAccountService $socialAccountService;
 
-    public function __construct(SocialAccountService $socialAccountService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(SocialAccountService $socialAccountService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->socialAccountService = $socialAccountService;
     }
@@ -19,16 +18,16 @@ class SocialAccountController extends BaseAdminController
     /**
      * لیست تمام حساب‌ها
      */
-    public function index()
+    public function index(): string
     {
-        $page = (int) ($_GET['page'] ?? 1);
+        $page = int_value($this->request->query('page', 1));
         $limit = 30;
         $offset = ($page - 1) * $limit;
 
         $filters = [];
-        if (!empty($_GET['status'])) $filters['status'] = $_GET['status'];
-        if (!empty($_GET['platform'])) $filters['platform'] = $_GET['platform'];
-        if (!empty($_GET['search'])) $filters['search'] = $_GET['search'];
+        if (!empty($this->request->query('status'))) $filters['status'] = $this->request->query('status');
+        if (!empty($this->request->query('platform'))) $filters['platform'] = $this->request->query('platform');
+        if (!empty($this->request->query('search'))) $filters['search'] = $this->request->query('search');
 
         // Use service to get accounts
         $accounts = $this->socialAccountService->getAllForAdmin($filters, $limit, $offset);
@@ -47,9 +46,9 @@ class SocialAccountController extends BaseAdminController
     /**
      * جزئیات حساب
      */
-    public function show()
+    public function show(): string
     {
-        $id = (int) $this->request->param('id');
+        $id = $this->request->int('id');
 
         // Use service to find account
         $account = $this->socialAccountService->findForAdmin($id);
@@ -66,33 +65,37 @@ class SocialAccountController extends BaseAdminController
     /**
      * تایید — Ajax
      */
-    public function verify()
+    public function verify(): void
     {
-        $id = (int) $this->request->param('id');
+        $id = $this->request->int('id');
+        $adminId = $this->requireAdminId();
+        $result = $this->socialAccountService->verify($id, $adminId);
 
-        $this->logger->activity('social_account_verify', 'تایید حساب اجتماعی #' . $id, user_id(), ['entity_type' => 'social_account', 'entity_id' => $id]);
+        $this->logger->activity('social_account_verify', 'تایید حساب اجتماعی #' . $id, $adminId, ['entity_type' => 'social_account', 'entity_id' => $id]);
 
-        return $this->response->json($result);
+        $this->response->json($result);
     }
 
     /**
      * رد — Ajax
      */
-    public function reject()
+    public function reject(): void
     {
-                        $id = (int) $this->request->param('id');
+        $id = $this->request->int('id');
 
         $body = $this->request->body();
-        $reason = $body['reason'] ?? '';
+        $reason = str_value($body['reason'] ?? '');
 
         if (empty($reason)) {
-            return $this->response->json(['success' => false, 'message' => 'لطفاً دلیل رد را وارد کنید.']);
+            $this->response->json(['success' => false, 'message' => 'لطفاً دلیل رد را وارد کنید.']);
+            return;
         }
 
-        $result = $this->service->reject($id, user_id(), $reason);
+        $adminId = $this->requireAdminId();
+        $result = $this->socialAccountService->reject($id, $adminId, $reason);
 
-        $this->logger->activity('social_account_reject', 'رد حساب اجتماعی #' . $id . ': ' . $reason, user_id(), ['entity_type' => 'social_account', 'entity_id' => $id]);
+        $this->logger->activity('social_account_reject', 'رد حساب اجتماعی #' . $id . ': ' . $reason, $adminId, ['entity_type' => 'social_account', 'entity_id' => $id]);
 
-        return $this->response->json($result);
+        $this->response->json($result);
     }
 }

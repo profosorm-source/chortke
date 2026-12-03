@@ -9,22 +9,26 @@ use Core\Logger;
 
 class BankCardController extends BaseAdminController
 {
-    private Logger $logger;
-    private AuditTrail $auditTrail;
+    // $logger inherited from parent
     private BankCardService $bankCardService;
+    /** 🧹 DI-CLEANUP (2026-08-24): به‌جای app(UserService::class) در بدنه‌ی متد. */
+    private \App\Services\User\UserService $userService;
 
     public function __construct(
         Logger $logger,
         AuditTrail $auditTrail,
-        BankCardService $bankCardService
+        BankCardService $bankCardService,
+        \App\Services\User\UserService $userService
     ) {
         parent::__construct(null, null, null, null, $logger);
         $this->logger = $logger;
+        // $auditTrail به پراپرتی protected کلاس پایه (BaseAdminController با #[Inject]) تخصیص می‌یابد.
         $this->auditTrail = $auditTrail;
         $this->bankCardService = $bankCardService;
+        $this->userService = $userService;
     }
 
-    public function index()
+    public function index(): string
     {
         try {
             // اگر متد خاص در مدل شما فرق دارد همینجا اسمش را عوض کن
@@ -45,14 +49,14 @@ class BankCardController extends BaseAdminController
         }
     }
 
-    public function verify()
+    public function verify(): void
     {
-        $id = (int)$this->request->param('id');
+        $id = int_value($this->request->input('id') ?? $this->request->input('card_id') ?? $this->request->get('id') ?? $this->request->param('id') ?? 0);
 
         try {
             if ($id <= 0) {
                 $this->session->setFlash('error', 'شناسه کارت نامعتبر است');
-                return redirect('/admin/bank-cards');
+                redirect('/admin/bank-cards');
             }
 
             $adminId = (int)user_id();
@@ -90,6 +94,8 @@ class BankCardController extends BaseAdminController
                     'message' => $result['message'] ?? 'خطا در تایید کارت'
                 ], 400);
             }
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             $this->logger->error('admin.bank_card.verify.failed', [
                 'channel' => 'admin',
@@ -104,20 +110,38 @@ class BankCardController extends BaseAdminController
         }
     }
 
-    public function reject()
+    public function reject(): void
     {
-        $id = (int)$this->request->param('id');
-        $reason = trim((string)$this->request->post('reason'));
+        // FIX-S34-B14-F04 (گزارش بخش ۱۴): هر دو فرم استاندارد ادمین (index و review)
+        // فیلد را با name="rejection_reason" می‌فرستند و JS همان FormData را بدون
+        // نگاشت ارسال می‌کند؛ کنترلر فقط «reason» می‌خواند — دلیلِ پرشدهٔ ادمین خالی
+        // دیده می‌شد، کارت رد نمی‌شد و پاسخ redirect/HTML به r.json() در JS می‌شکست.
+        // اکنون هر دو نام خوانده می‌شوند و خطاهای ورودی هم با قرارداد JSON کلاینت
+        // برمی‌گردند (تنها کلاینتِ واقعی این endpoint، همان fetch مبتنی بر JSON است).
+        $id = int_value($this->request->input('id') ?? $this->request->input('card_id') ?? $this->request->get('id') ?? $this->request->param('id') ?? 0);
+        $reason = trim(str_value(
+            $this->request->input('rejection_reason')
+            ?? $this->request->post('rejection_reason')
+            ?? $this->request->input('reason')
+            ?? $this->request->post('reason')
+            ?? ''
+        ));
 
         try {
             if ($id <= 0) {
-                $this->session->setFlash('error', 'شناسه کارت نامعتبر است');
-                return redirect('/admin/bank-cards');
+                $this->response->json([
+                    'success' => false,
+                    'message' => 'شناسه کارت نامعتبر است'
+                ], 400);
+                return;
             }
 
             if ($reason === '') {
-                $this->session->setFlash('error', 'دلیل رد الزامی است');
-                return redirect('/admin/bank-cards');
+                $this->response->json([
+                    'success' => false,
+                    'message' => 'دلیل رد الزامی است'
+                ], 422);
+                return;
             }
 
             $adminId = (int)user_id();
@@ -156,6 +180,8 @@ class BankCardController extends BaseAdminController
                     'message' => $result['message'] ?? 'خطا در رد کردن کارت'
                 ], 400);
             }
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             $this->logger->error('admin.bank_card.reject.failed', [
                 'channel' => 'admin',
@@ -169,4 +195,16 @@ class BankCardController extends BaseAdminController
             ], 500);
         }
     }
+
+    public function review(): void
+    {
+        $id = int_value($this->request->get('id') ?? $this->request->param('id') ?? 0);
+        if ($id <= 0) { redirect('/admin/bank-cards'); }
+        $card = $this->bankCardService->findById($id);
+        if (!$card) { $this->session->setFlash('error', 'کارت بانکی یافت نشد'); redirect('/admin/bank-cards'); }
+        $user = null;
+        try { $user = $this->userService->find((int)($card->user_id ?? 0)); } catch (\Throwable) {}
+        view('admin.bank-cards.review', ['card' => $card, 'user' => $user, 'cardId' => $id]);
+    }
+
 }

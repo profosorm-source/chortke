@@ -12,10 +12,15 @@ use App\Services\MessageModerationService;
  */
 class MessageModerationController extends BaseAdminController
 {
+    // L-04: این کنترلر به نقش support مجاز است؛ گیت ورود = ناحیهٔ ادمین، و عملیات با authorizeById('messages.moderate') ریزدانه محدود می‌شود.
+    protected function enforceAdminAccess(): void
+    {
+        $this->requireAdminArea();
+    }
+
     protected MessageModerationService $moderationService;
 
-    public function __construct(MessageModerationService $moderationService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(MessageModerationService $moderationService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->moderationService = $moderationService;
     }
@@ -27,18 +32,19 @@ class MessageModerationController extends BaseAdminController
     public function reports(): void
     {
         $this->requireAuth();
-        $this->requireAdmin();
-        if (!$this->policyService->authorizeById('messages.moderate', user_id())) {
+        $this->requireAdminArea();
+        if (!$this->policyService->authorizeById('messages.moderate', $this->requireAdminId())) {
             $this->session->setFlash('error', 'دسترسی غیرمجاز.');
             $this->response->redirect(url('admin/dashboard'));
             return;
         }
 
         $status = $this->request->input('status', 'pending');
-        if (!in_array($status, ['pending', 'approved', 'dismissed'], true)) {
+        // FIX-X35: هم‌ترازی whitelist با گزینه‌های واقعی ویو/دامنه (pending→resolved|dismissed)
+        if (!in_array($status, ['all', 'pending', 'resolved', 'dismissed'], true)) {
             $status = 'pending';
         }
-        $page   = (int) $this->request->input('page', 1);
+        $page   = max(1, $this->request->int('page', 1)); // 🛡️ FIX-S30-16 (R76): page=0/منفی ⇒ OFFSET منفی ⇒ 500
         $limit  = 20;
         $offset = ($page - 1) * $limit;
 
@@ -53,7 +59,9 @@ class MessageModerationController extends BaseAdminController
             'page'         => $page,
             'total'        => $total,
             'per_page'     => $limit,
-            'total_pages'  => ceil($total / max(1, $limit))
+            'total_pages'  => ceil($total / max(1, $limit)),
+            // FIX-X34: اعداد واقعی KPI به‌جای مقادیر هاردکد ویو
+            'status_counts' => $this->moderationService->getReportStatusCounts(),
         ]);
     }
 
@@ -64,28 +72,38 @@ class MessageModerationController extends BaseAdminController
     public function show(): void
     {
         $this->requireAuth();
-        $this->requireAdmin();
-        if (!$this->policyService->authorizeById('messages.moderate', user_id())) {
+        $this->requireAdminArea();
+        if (!$this->policyService->authorizeById('messages.moderate', $this->requireAdminId())) {
             $this->session->setFlash('error', 'دسترسی غیرمجاز.');
             $this->response->redirect(url('admin/dashboard'));
             return;
         }
 
-        $id = (int) $this->request->param('id');
+        $id = $this->request->int('id');
 
         $report = $this->moderationService->getReportDetail($id);
 
         if (!$report) {
+            // 🧭 FIX-X205 (راند ۵۵ — تعمیم کلاسِ باگ X202 به پنل ادمین): مرورگر → فلش + لیست گزارش‌ها؛ AJAX → JSON ۴۰۴
+            if (!is_ajax()) {
+                $this->session->setFlash('error', 'گزارش یافت نشد.');
+                $this->response->redirect(url('/admin/messages/reports'));
+                return;
+            }
             $this->response->json(['error' => 'گزارش یافت نشد'], 404);
             return;
         }
 
         // 🛡️ HIGH-05: کنترل دقیق limit برای مشاهده تاریخچه پیام به منظور جلوگیری از نشت اطلاعات (حداکثر ۱۰ پیام)
-        $limit = min(max((int)$this->request->input('limit', 5), 5), 10);
+        $limit = min(max($this->request->int('limit', 5), 5), 10);
         $user_messages = $this->moderationService->getReportedMessageThread(
-            (int)$report['sender_id'],
-            (int)$report['recipient_id'],
-            $limit
+            int_value($report['sender_id']),
+            int_value($report['recipient_id']),
+            $limit,
+            // 🛡️ FIX-CH30: پیامِ گزارشِ انتخاب‌شده مبنای پنجرهٔ context است؛
+            // قبلاً service جدیدترین گزارشِ مکالمه را انتخاب می‌کرد و ادمین
+            // ممکن بود context گزارش دیگری را ببیند.
+            int_value($report['message_id'] ?? 0)
         );
 
         $this->view('admin/messages/report-detail', [
@@ -101,8 +119,8 @@ class MessageModerationController extends BaseAdminController
     public function approve(): void
     {
         $this->requireAuth();
-        $this->requireAdmin();
-        if (!$this->policyService->authorizeById('messages.moderate', user_id())) {
+        $this->requireAdminArea();
+        if (!$this->policyService->authorizeById('messages.moderate', $this->requireAdminId())) {
             $this->response->json(['error' => 'دسترسی غیرمجاز برای تعدیل پیام‌ها.'], 403);
             return;
         }
@@ -115,7 +133,7 @@ class MessageModerationController extends BaseAdminController
             return;
         }
 
-        $id     = (int) $this->request->input('report_id');
+        $id     = $this->request->int('report_id');
         
         // 🛡️ CRITICAL-08: Validate existence of the report before proceeding
         if ($id <= 0 || !$this->moderationService->getReportDetail($id)) {
@@ -123,23 +141,54 @@ class MessageModerationController extends BaseAdminController
             return;
         }
 
-        $action = $this->request->input('action', 'warn');
+        // 🛡️ FIX-T30-02: action دیگر پیش‌فرض warn نیست — مقدار غایب/خالی صریحاً رد
+        // می‌شود تا اکشن مدنظر ادمین همیشه مصرح باشد (هر سه دکمهٔ ویو value دارند).
+        $action = str_value($this->request->input('action', ''));
 
         $allowedActions = ['warn', 'delete', 'ban'];
-        if (!in_array($action, $allowedActions, true)) {
+        if ($action === '' || !in_array($action, $allowedActions, true)) {
             $this->response->json(['error' => 'اقدام نامعتبر است'], 422);
             return;
         }
 
-        $result = $this->moderationService->approveReport($id, $action, (int)user_id());
+        $adminId = $this->requireAdminId();
+
+        // 🛡️ FIX-S30-13 (R76 — سیاست «مجوز جدا»): بنِ کاربر جدا از مودریشن پیام،
+        // مجوز user.manage.ban می‌خواهد (نقش support طبق RBAC پروژه این مجوز را دارد؛
+        // کاربر ناحیهٔ ادمینِ فاقد مجوز فقط warn/delete می‌تواند).
+        if ($action === 'ban' && !$this->policyService->authorizeById('user.manage.ban', $adminId)) {
+            if (!is_ajax()) {
+                $this->session->setFlash('error', 'مجوز بن کاربر (user.manage.ban) لازم است.');
+                $this->response->redirect(url('/admin/messages/reports/' . $id));
+                return;
+            }
+            $this->response->json(['error' => 'مجوز بن کاربر (user.manage.ban) لازم است.'], 403);
+            return;
+        }
+
+        $result = $this->moderationService->approveReport($id, $action, $adminId);
 
         if ($result['success']) {
             $this->auditLog('message_report_approved', 'message_report', $id, null, [
                 'action' => $action
             ]);
+            // FIX-R15B (Low-28): فرم معمولی HTML در report-detail بدون fetch ارسال می‌شد و
+            // مرورگر یک بدنهٔ JSON خام می‌دید (الگوی FIX-X205: مرورگر → فلش+ریدایرکت؛ AJAX → JSON).
+            if (!is_ajax()) {
+                $this->session->setFlash('success', $result['message']);
+                $this->response->redirect(url('/admin/messages/reports/' . $id));
+                return;
+            }
             $this->response->json(['success' => true, 'message' => $result['message']]);
         } else {
-            $this->response->json(['error' => $result['message']], 500);
+            if (!is_ajax()) {
+                $this->session->setFlash('error', $result['message']);
+                $this->response->redirect(url('/admin/messages/reports/' . $id));
+                return;
+            }
+            // 🛡️ FIX-T30-22: خطای دامنهٔ کاربر (گزارش بسته/اقدام نامعتبر/…) با 422 نه
+            // 500 — 5xx مخصوص خرابی سرور است و مانیتورینگ را آلوده می‌کند.
+            $this->response->json(['error' => $result['message']], 422);
         }
     }
 
@@ -150,8 +199,8 @@ class MessageModerationController extends BaseAdminController
     public function dismiss(): void
     {
         $this->requireAuth();
-        $this->requireAdmin();
-        if (!$this->policyService->authorizeById('messages.moderate', user_id())) {
+        $this->requireAdminArea();
+        if (!$this->policyService->authorizeById('messages.moderate', $this->requireAdminId())) {
             $this->response->json(['error' => 'دسترسی غیرمجاز برای تعدیل پیام‌ها.'], 403);
             return;
         }
@@ -164,7 +213,7 @@ class MessageModerationController extends BaseAdminController
             return;
         }
 
-        $id = (int) $this->request->input('report_id');
+        $id = $this->request->int('report_id');
         
         // 🛡️ CRITICAL-08: Validate existence of the report before proceeding
         if ($id <= 0 || !$this->moderationService->getReportDetail($id)) {
@@ -172,18 +221,31 @@ class MessageModerationController extends BaseAdminController
             return;
         }
 
-        $ok = $this->moderationService->dismissReport($id, (int)user_id());
+        $ok = $this->moderationService->dismissReport($id, $this->requireAdminId());
 
         if ($ok) {
             $this->auditLog('message_report_dismissed', 'message_report', $id, ['status' => 'pending'], ['status' => 'dismissed']);
             // 🛡️ MEDIUM-07: Log success inside the success condition
             $this->logger->info('Message report dismissed', [
                 'report_id' => $id,
-                'admin_id' => user_id()
+                'admin_id' => $this->requireAdminId()
             ]);
         }
 
-        $this->response->json(['success' => $ok, 'message' => $ok ? 'گزارش رد شد' : 'خطا در رد گزارش']);
+        // FIX-R15B (Low-28): مرورگر (فرم HTML) → فلش + بازگشت به جزئیات گزارش؛ AJAX → JSON
+        if (!is_ajax()) {
+            $this->session->setFlash($ok ? 'success' : 'error', $ok ? 'گزارش رد شد' : 'خطا در رد گزارش');
+            $this->response->redirect(url('/admin/messages/reports/' . $id));
+            return;
+        }
+        // 🛡️ FIX-T30-22 (R2-V1): شاخهٔ dismiss هم مثل approve — خطای دامنه (گزارش
+        // تعیین‌تکلیف‌شده/اقدام نامعتبر) با 422 نه 200ِ success:false؛ 5xx هم مخصوص
+        // خرابی سرور است و نباید monitor آلوده شود.
+        if (!$ok) {
+            $this->response->json(['error' => 'خطا در رد گزارش'], 422);
+            return;
+        }
+        $this->response->json(['success' => true, 'message' => 'گزارش رد شد']);
     }
 
 
@@ -194,14 +256,14 @@ class MessageModerationController extends BaseAdminController
     public function blockedUsers(): void
     {
         $this->requireAuth();
-        $this->requireAdmin();
-        if (!$this->policyService->authorizeById('messages.moderate', user_id())) {
+        $this->requireAdminArea();
+        if (!$this->policyService->authorizeById('messages.moderate', $this->requireAdminId())) {
             $this->session->setFlash('error', 'دسترسی غیرمجاز.');
             $this->response->redirect(url('admin/dashboard'));
             return;
         }
 
-        $page   = (int) $this->request->input('page', 1);
+        $page   = max(1, $this->request->int('page', 1)); // 🛡️ FIX-S30-16 (R76): page=0/منفی ⇒ OFFSET منفی ⇒ 500
         $limit  = 20;
         $offset = ($page - 1) * $limit;
 
@@ -224,8 +286,8 @@ class MessageModerationController extends BaseAdminController
     public function stats(): void
     {
         $this->requireAuth();
-        $this->requireAdmin();
-        if (!$this->policyService->authorizeById('messages.moderate', user_id())) {
+        $this->requireAdminArea();
+        if (!$this->policyService->authorizeById('messages.moderate', $this->requireAdminId())) {
             $this->session->setFlash('error', 'دسترسی غیرمجاز.');
             $this->response->redirect(url('admin/dashboard'));
             return;

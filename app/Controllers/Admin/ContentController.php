@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Controllers\Admin;
 
-use App\Models\ContentSubmission;
-use App\Models\ContentRevenue;
-use App\Models\ContentAgreement;
-use App\Services\ContentService;
-use App\Services\BulkOperationsService;
-use App\Services\Search\SearchOrchestrator;
 use App\Controllers\Admin\BaseAdminController;
+use App\Models\ContentAgreement;
+use App\Models\ContentRevenue;
+use App\Models\ContentSubmission;
+use App\Services\BulkOperationsService;
+use App\Services\ContentService;
+use App\Services\Search\SearchOrchestrator;
+use Core\Exceptions\BusinessException;
 
 class ContentController extends BaseAdminController
 {
@@ -27,8 +28,9 @@ class ContentController extends BaseAdminController
         ContentSubmission $contentSubmissionModel,
         ContentService $contentService,
         BulkOperationsService $bulkService,
-        SearchOrchestrator $searchService
-    , ?\App\Contracts\LoggerInterface $logger = null) {
+        SearchOrchestrator $searchService,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
         $this->contentService = $contentService;
         $this->contentAgreementModel = $contentAgreementModel;
@@ -39,26 +41,25 @@ class ContentController extends BaseAdminController
     }
 
     /**
-     * لیست تمام محتواها
+     * لیست تمام محتواها (PRIMARY / ADMIN_ONLY)
      */
-    public function index()
+    public function index(): string
     {
         $filters = [
-            'status' => $_GET['status'] ?? null,
-            'platform' => $_GET['platform'] ?? null,
-            'category' => $_GET['category'] ?? null,
+            'status' => $this->request->query('status'),
+            'platform' => $this->request->query('platform'),
+            'category' => $this->request->query('category'),
         ];
 
-        $search = trim($_GET['search'] ?? '');
-        $page = max(1, (int)($_GET['page'] ?? 1));
+        $search = trim(str_value($this->request->query('search', '')));
+        $page = max(1, int_value($this->request->query('page', 1)));
         $perPage = 15;
         $offset = ($page - 1) * $perPage;
 
-        // استفاده از SearchOrchestrator برای جستجو
-        if (!empty($search)) {
+        if ($search !== '') {
             $result = $this->searchService->searchContent($search, $filters, $perPage, $offset);
             $submissions = $result['items'] ?? [];
-            $total = $result['total'] ?? 0;
+            $total = int_value($result['total'] ?? 0);
         } else {
             $submissions = $this->contentSubmissionModel->getAll($filters, $perPage, $offset);
             $total = $this->contentSubmissionModel->countAll($filters);
@@ -67,8 +68,8 @@ class ContentController extends BaseAdminController
         $totalPages = (int)ceil($total / $perPage);
         $stats = $this->contentSubmissionModel->getStats();
 
-        return view('admin.content.index', [
-            'user' => auth()->user(),
+        view('admin.content.index', [
+            'user' => $this->currentAuthUser(),
             'submissions' => $submissions,
             'stats' => $stats,
             'total' => $total,
@@ -77,200 +78,246 @@ class ContentController extends BaseAdminController
             'filters' => $filters,
             'search' => $search,
         ]);
+        return '';
     }
 
     /**
-     * مشاهده جزئیات محتوا
+     * مشاهده جزئیات محتوا (PRIMARY / ADMIN_ONLY)
      */
-    public function show()
+    public function show(): string
     {
-        $id = (int)$this->request->param('id');
-
+        $id = int_value($this->request->param('id') ?? $this->request->get('id'));
         $submission = $this->contentSubmissionModel->findWithUser($id);
 
         if (!$submission) {
-            return view('errors.404');
+            view('errors.404');
+            return '';
         }
 
         $revenues = $this->contentRevenueModel->getBySubmission($id);
         $agreement = $this->contentAgreementModel->findBySubmission($id);
 
-        return view('admin.content.show', [
-            'user' => auth()->user(),
+        view('admin.content.show', [
+            'user' => $this->currentAuthUser(),
             'submission' => $submission,
             'revenues' => $revenues,
             'agreement' => $agreement,
         ]);
+        return '';
     }
 
-    /**
-     * تأیید محتوا (AJAX)
-     */
-    public function approve()
+    /** تأیید محتوا (PRIMARY / ADMIN_ONLY) */
+    public function approve(): void
     {
-        $id = (int)$this->request->param('id');
-        $result = $this->contentService->approveSubmission($id, user_id());
-
-        return $this->response->json($result, $result['success'] ? 200 : 422);
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('id') ?? $this->request->get('id'));
+            $adminId = user_id();
+            if ($adminId === null) {
+                throw new BusinessException('احراز هویت ادمین الزامی است.');
+            }
+            return $this->contentService->approveSubmission($id, $adminId);
+        });
     }
 
-    /**
-     * رد محتوا (AJAX)
-     */
-    public function reject()
+    /** رد محتوا (PRIMARY / ADMIN_ONLY) */
+    public function reject(): void
     {
-        $id = (int)$this->request->param('id');
-        $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('id') ?? $this->request->get('id'));
+            $input = $this->jsonInput();
+            $reason = trim(str_value($input['reason'] ?? ''));
 
-        $validator = $this->validatorFactory()->make($input, [
-            'reason' => 'required|min:10|max:1000',
-        ]);
+            if (mb_strlen($reason) < 10) {
+                throw new BusinessException('لطفاً دلیل رد را وارد کنید (حداقل ۱۰ کاراکتر).');
+            }
 
-        if ($validator->fails()) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'لطفاً دلیل رد را وارد کنید (حداقل ۱۰ کاراکتر).',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
-        $data = $validator->data();
-        $result = $this->contentService->rejectSubmission($id, user_id(), $data['reason']);
-
-        return $this->response->json($result, $result['success'] ? 200 : 422);
+            $adminId = user_id();
+            if ($adminId === null) {
+                throw new BusinessException('احراز هویت ادمین الزامی است.');
+            }
+            return $this->contentService->rejectSubmission($id, $adminId, $reason);
+        });
     }
 
-    /**
-     * ثبت انتشار (AJAX)
-     */
-    public function publish()
+    /** ثبت انتشار (PRIMARY / ADMIN_ONLY) */
+    public function publish(): void
     {
-        $id = (int)$this->request->param('id');
-        $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('id') ?? $this->request->get('id'));
+            $input = $this->jsonInput();
+            $publishedUrl = trim(str_value($input['published_url'] ?? ''));
+            $channelName = trim(str_value($input['channel_name'] ?? ''));
 
-        $validator = $this->validatorFactory()->make($input, [
-            'published_url' => 'url|max:500',
-            'channel_name' => 'max:255',
-        ]);
+            if ($publishedUrl === '' || !filter_var($publishedUrl, FILTER_VALIDATE_URL)) {
+                throw new BusinessException('لینک انتشار معتبر را وارد کنید.');
+            }
+            if (mb_strlen((string)$publishedUrl) > 500) {
+                throw new BusinessException('لینک انتشار بیش از حد طولانی است.');
+            }
+            if (mb_strlen((string)$channelName) > 255) {
+                throw new BusinessException('نام کانال بیش از حد طولانی است.');
+            }
 
-        if ($validator->fails()) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'اطلاعات وارد شده نامعتبر است.',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
-        $data = $validator->data();
-        $result = $this->contentService->publishSubmission(
-            $id, 
-            user_id(), 
-            $data['published_url'] ?? '', 
-            $data['channel_name'] ?? ''
-        );
-
-        return $this->response->json($result, $result['success'] ? 200 : 422);
+            $adminId = user_id();
+            if ($adminId === null) {
+                throw new BusinessException('احراز هویت ادمین الزامی است.');
+            }
+            return $this->contentService->publishSubmission($id, $adminId, $publishedUrl, $channelName);
+        });
     }
 
-    /**
-     * تأیید گروهی (AJAX)
-     */
-    public function bulkApprove()
+    /** تأیید گروهی (PRIMARY / ADMIN_ONLY) */
+    public function bulkApprove(): void
     {
-        $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+        $this->runJsonAction(function (): array {
+            $input = $this->jsonInput();
+            if (empty($input['ids']) || !is_array($input['ids'])) {
+                throw new BusinessException('هیچ محتوایی انتخاب نشده است.');
+            }
 
-        if (empty($input['ids']) || !is_array($input['ids'])) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'هیچ محتوایی انتخاب نشده است.'
-            ], 422);
-        }
+            $ids = array_values(array_filter(array_map('intval', $input['ids']), static fn(int $id): bool => $id > 0));
+            if (empty($ids)) {
+                throw new BusinessException('شناسه‌های انتخاب‌شده معتبر نیستند.');
+            }
 
-        $ids = array_map('intval', $input['ids']);
-        
-        $result = $this->bulkService->bulkUpdate(
-            'content_submissions',
-            $ids,
-            [
-                'status' => 'approved',
-                'approved_at' => date('Y-m-d H:i:s'),
-                'approved_by' => user_id()
-            ]
-        );
+            $adminId = user_id();
+            if ($adminId === null) {
+                throw new BusinessException('احراز هویت ادمین الزامی است.');
+            }
 
-        return $this->response->json($result);
+            // 🛡️ FIX-S14-3: مسیر گروهی باید همان قرارداد مسیر تکی را رعایت کند
+            // (canBeApproved: فقط pending/under_review + صدور رویداد content.approved).
+            // شکل قبلی مستقیم روی جدول می‌نوشت: submission در هر وضعیتی تأیید
+            // می‌شد، approved_by/at بازنویسی می‌شد و هیچ رویداد دامنه‌ای منتشر
+            // نمی‌شد. اکنون: فیلتر وضعیت + عبور از ContentService (تک-منبع-حقیقت).
+            $eligibleIds = $this->filterEligibleSubmissionIds($ids, [
+                ContentSubmission::STATUS_PENDING,
+                ContentSubmission::STATUS_UNDER_REVIEW,
+            ]);
+            if (empty($eligibleIds)) {
+                throw new BusinessException('هیچ‌یک از محتواهای انتخاب‌شده در وضعیت قابل تأیید نیستند.');
+            }
+
+            $approved = 0;
+            $failed = [];
+            foreach ($eligibleIds as $submissionId) {
+                try {
+                    $r = $this->contentService->approveSubmission((int)$submissionId, (int)$adminId);
+                    if (!empty($r['success'])) {
+                        $approved++;
+                    } else {
+                        $failed[] = (int)$submissionId;
+                    }
+                } catch (BusinessException $e) {
+                    $failed[] = (int)$submissionId; // مسابقهٔ وضعیت بین فیلتر و اجرا
+                }
+            }
+
+            return [
+                'success' => $approved > 0,
+                'message' => "{$approved} محتوا تأیید شد."
+                    . (empty($failed) ? '' : ' (' . count($failed) . ' مورد ناموفق)'),
+                'data' => ['requested' => count($ids), 'eligible' => count($eligibleIds), 'approved' => $approved, 'failed' => $failed],
+            ];
+        });
     }
 
-    /**
-     * رد گروهی (AJAX)
-     */
-    public function bulkReject()
+    /** رد گروهی (PRIMARY / ADMIN_ONLY) */
+    public function bulkReject(): void
     {
-        $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+        $this->runJsonAction(function (): array {
+            $input = $this->jsonInput();
+            if (empty($input['ids']) || !is_array($input['ids'])) {
+                throw new BusinessException('هیچ محتوایی انتخاب نشده است.');
+            }
 
-        if (empty($input['ids']) || !is_array($input['ids'])) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'هیچ محتوایی انتخاب نشده است.'
-            ], 422);
-        }
+            $reason = trim(str_value($input['reason'] ?? ''));
+            if (mb_strlen($reason) < 10) {
+                throw new BusinessException('لطفاً دلیل رد را وارد کنید (حداقل ۱۰ کاراکتر).');
+            }
 
-        $validator = $this->validatorFactory()->make($input, [
-            'reason' => 'required|min:10|max:1000',
-        ]);
+            $ids = array_values(array_filter(array_map('intval', $input['ids']), static fn(int $id): bool => $id > 0));
+            if (empty($ids)) {
+                throw new BusinessException('شناسه‌های انتخاب‌شده معتبر نیستند.');
+            }
 
-        if ($validator->fails()) {
-            return $this->response->json([
-                'success' => false,
-                'message' => 'لطفاً دلیل رد را وارد کنید (حداقل ۱۰ کاراکتر).',
-            ], 422);
-        }
+            $adminId = $this->requireAdminId();
 
-        $data = $validator->data();
-        $ids = array_map('intval', $input['ids']);
-        
-        $result = $this->bulkService->bulkUpdate(
-            'content_submissions',
-            $ids,
-            [
-                'status' => 'rejected',
-                'rejection_reason' => $data['reason'],
-                'rejected_at' => date('Y-m-d H:i:s'),
-                'rejected_by' => user_id()
-            ]
-        );
+            // 🛡️ FIX-S14-3: همان قرارداد مسیر تکی رد (canBeRejected + رویداد
+            // content.rejected با sanitize یکسان) — از ContentService عبور می‌کند.
+            $eligibleIds = $this->filterEligibleSubmissionIds($ids, [
+                ContentSubmission::STATUS_PENDING,
+                ContentSubmission::STATUS_UNDER_REVIEW,
+            ]);
+            if (empty($eligibleIds)) {
+                throw new BusinessException('هیچ‌یک از محتواهای انتخاب‌شده در وضعیت قابل رد نیستند.');
+            }
 
-        return $this->response->json($result);
+            $rejected = 0;
+            $failed = [];
+            foreach ($eligibleIds as $submissionId) {
+                try {
+                    $r = $this->contentService->rejectSubmission((int)$submissionId, (int)$adminId, $reason);
+                    if (!empty($r['success'])) {
+                        $rejected++;
+                    } else {
+                        $failed[] = (int)$submissionId;
+                    }
+                } catch (BusinessException $e) {
+                    $failed[] = (int)$submissionId; // مسابقهٔ وضعیت بین فیلتر و اجرا
+                }
+            }
+
+            return [
+                'success' => $rejected > 0,
+                'message' => "{$rejected} محتوا رد شد."
+                    . (empty($failed) ? '' : ' (' . count($failed) . ' مورد ناموفق)'),
+                'data' => ['requested' => count($ids), 'eligible' => count($eligibleIds), 'rejected' => $rejected, 'failed' => $failed],
+            ];
+        });
     }
 
     /**
-     * صادرات محتواها به CSV
+     * 🛡️ FIX-S14-3: فیلتر شناسه‌ها به رکوردهای موجود در وضعیت‌های مجاز
+     * (قرارداد ماشین وضعیت مسیر تکی ContentService::canBeApproved/canBeRejected).
+     *
+     * @param list<int> $ids
+     * @param list<string> $allowedStatuses
+     * @return list<int>
      */
-    public function export()
+    private function filterEligibleSubmissionIds(array $ids, array $allowedStatuses): array
+    {
+        $rows = $this->contentSubmissionModel
+            ->whereIn('id', $ids)
+            ->get();
+        $eligible = [];
+        foreach ($rows as $row) {
+            if (is_object($row) && in_array((string)($row->status ?? ''), $allowedStatuses, true)) {
+                $eligible[] = (int)$row->id;
+            }
+        }
+        return $eligible;
+    }
+
+    /**
+     * صادرات محتواها به CSV (PRIMARY / ADMIN_ONLY)
+     */
+    public function export(): void
     {
         $filters = [
-            'status' => $_GET['status'] ?? null,
-            'platform' => $_GET['platform'] ?? null,
-            'search' => $_GET['search'] ?? null,
+            'status' => $this->request->query('status'),
+            'platform' => $this->request->query('platform'),
+            'search' => $this->request->query('search'),
         ];
 
-        // ساخت کوئری
-        $where = ['cs.is_deleted = 0'];
-        $params = [];
-
-        if (!empty($filters['status'])) {
-            $where[] = 'cs.status = ?';
-            $params[] = $filters['status'];
-        }
-
-        if (!empty($filters['platform'])) {
-            $where[] = 'cs.platform = ?';
-            $params[] = $filters['platform'];
-        }
-
-        $search = trim($_GET['search'] ?? '');
+        $search = trim(str_value($this->request->query('search', '')));
         $result = $this->searchService->searchContentForExport($search, $filters, 5000, 0);
-        $items = $result['items'] ?? [];
+        $items = is_array($result['items'] ?? null) ? $result['items'] : []; // FIX-PSTAN: گارد نوع پیش از exportToCSV
+
+        if (empty($items)) {
+            $this->session->setFlash('warning', 'داده‌ای برای صادرات یافت نشد. ابتدا محتوا ثبت کنید یا فیلتر جستجو را تغییر دهید.');
+            redirect(url('/admin/content'));
+        }
 
         $headers = [
             'شناسه',
@@ -278,109 +325,225 @@ class ContentController extends BaseAdminController
             'ایمیل',
             'عنوان',
             'پلتفرم',
-            'URL',
+            'لینک',
             'دسته',
             'وضعیت',
             'تاریخ ثبت',
-            'تاریخ تأیید'
+            'تاریخ تأیید',
         ];
 
-        $result = $this->bulkService->exportToCSV(
-            $items,
-            $headers,
-            'content_export'
-        );
+        $csv = $this->bulkService->exportToCSV($items, [], $headers, 'content_export');
 
-        if ($result['success']) {
-            // دانلود فایل
+        if (!empty($csv['success'])) {
+            $filename = is_string($csv['filename'] ?? null) ? $csv['filename'] : 'content_export.csv';
+            $filePath = is_string($csv['file_path'] ?? null) ? $csv['file_path'] : '';
+            if ($filePath === '' || !is_file($filePath)) {
+                throw new \RuntimeException('فایل خروجی CSV ایجاد نشده است.');
+            }
             header('Content-Type: text/csv; charset=UTF-8');
-            header('Content-Disposition: attachment; filename="' . $result['filename'] . '"');
+            header('Content-Disposition: attachment; filename="' . $filename . '"');
             header('Cache-Control: no-cache');
-            
-            readfile($result['file_path']);
+            readfile($filePath);
             exit;
         }
 
-        return $this->response->json($result);
+        // 🧭 FIX-X205 (راند ۵۵ — تعمیم کلاسِ باگ X202 به پنل ادمین): مرورگر (دانلود CSV) → فلش + لیست محتوا؛ AJAX → JSON ۴۲۲
+        if (!is_ajax()) {
+            $this->session->setFlash('error', str_value($csv['message'] ?? 'صادرات محتوا انجام نشد.'));
+            redirect(url('/admin/content'));
+        }
+        $this->response->json($csv, 422);
     }
 
     /**
-     * لیست درآمدها
+     * لیست درآمدها (PRIMARY / ADMIN_ONLY)
      */
-    public function revenues()
+    public function revenues(): string
     {
         $filters = [
-            'status' => $_GET['status'] ?? null,
-            'period' => $_GET['period'] ?? null,
+            'status' => $this->request->query('status'),
+            'period' => $this->request->query('period'),
         ];
 
-        $page = max(1, (int)($_GET['page'] ?? 1));
+        $page = max(1, int_value($this->request->query('page', 1)));
         $perPage = 20;
         $offset = ($page - 1) * $perPage;
 
         $revenues = $this->contentRevenueModel->getAll($filters, $perPage, $offset);
         $total = $this->contentRevenueModel->countAll($filters);
         $totalPages = (int)ceil($total / $perPage);
+        $financialStats = $this->contentRevenueModel->getFinancialStats();
 
-        return view('admin.content.revenues', [
-            'user' => auth()->user(),
+        view('admin.content.revenues', [
+            'user' => $this->currentAuthUser(),
             'revenues' => $revenues,
+            'financialStats' => $financialStats,
             'total' => $total,
             'totalPages' => $totalPages,
             'currentPage' => $page,
             'filters' => $filters,
         ]);
+        return '';
     }
 
-    /**
-     * ایجاد درآمد جدید
-     */
-    public function createRevenue()
+    /** ایجاد درآمد جدید (PRIMARY / ADMIN_ONLY) */
+    public function createRevenue(): string
     {
-        $id = (int)$this->request->param('id');
-        $submission = $this->contentSubmissionModel->find($id);
+        $id = int_value($this->request->param('id') ?? $this->request->get('id'));
+        $submission = $this->contentSubmissionModel->findWithUser($id);
 
         if (!$submission) {
-            return view('errors.404');
+            view('errors.404');
+            return '';
         }
 
-        return view('admin.content.revenue-create', [
-            'user' => auth()->user(),
+        view('admin.content.revenue-create', [
+            'user' => $this->currentAuthUser(),
             'submission' => $submission,
+            'settings' => $this->contentService->getSettings(),
+            'activeMonths' => $this->contentSubmissionModel->getActiveMonths(int_value($submission->user_id)),
         ]);
+        return '';
     }
 
     /**
-     * ذخیره درآمد جدید
+     * Helper برای دریافت ID ادمین با تضمین non-null
+     * (مطابق معماری پروژه که از user_id() استفاده می‌کند)
      */
-    public function storeRevenue()
+    protected function requireAdminId(): int
     {
-        $input = $_POST;
+        $id = user_id();
+        if ($id === null) {
+            throw new BusinessException('احراز هویت ادمین الزامی است.');
+        }
+        return $id;
+    }
 
-        $validator = $this->validatorFactory()->make($input, [
-            'submission_id' => 'required|integer',
-            'period' => 'required',
-            'total_revenue' => 'required|numeric|min:0',
-            'user_share_percent' => 'required|numeric|min:0|max:100',
-            'tax_percent' => 'required|numeric|min:0|max:100',
-            'idempotency_key' => 'nullable|string|min:10|max:128',
-        ]);
+    /** ذخیره درآمد جدید (PRIMARY / ADMIN_ONLY) */
+    public function storeRevenue(): void
+    {
+        $this->runJsonAction(function (): array {
+            $input = $this->jsonInput();
+            if (empty($input['submission_id'])) {
+                $input['submission_id'] = int_value($this->request->param('id'));
+            }
 
-        if ($validator->fails()) {
-            return $this->response->json([
+            $validator = $this->validatorFactory()->make($input, [
+                'submission_id' => 'required|integer',
+                'period' => 'required',
+                'total_revenue' => 'required|numeric|min:0',
+                'views' => 'nullable|integer|min:0',
+                'idempotency_key' => 'nullable|string|min:10|max:128',
+            ]);
+
+            if ($validator->fails()) {
+                return [
+                    'success' => false,
+                    'message' => 'اطلاعات درآمد کامل یا معتبر نیست.',
+                    'errors' => $validator->errors(),
+                ];
+            }
+
+            $data = (array)$validator->validated(); // FIX-M1M2: allowlist
+            $adminId = $this->requireAdminId();
+            return $this->contentService->createRevenue($data, $adminId, is_string($data['idempotency_key'] ?? null) ? $data['idempotency_key'] : null);
+        });
+    }
+
+    /** تعلیق محتوا (PRIMARY / ADMIN_ONLY) */
+    public function suspend(): void
+    {
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('id') ?? $this->request->get('id'));
+            $input = $this->jsonInput();
+            $reason = trim(str_value($input['reason'] ?? ''));
+
+            if (mb_strlen($reason) < 10) {
+                throw new BusinessException('لطفاً دلیل تعلیق را وارد کنید (حداقل ۱۰ کاراکتر).');
+            }
+
+            $adminId = $this->requireAdminId();
+            return $this->contentService->suspendSubmission($id, $adminId, $reason);
+        });
+    }
+
+    /**
+     * 🛡️ FIX-MOD24-06 — رفع تعلیق محتوا (PRIMARY / ADMIN_ONLY)
+     *
+     * متقارنِ suspend: محتوای تعلیق‌شده به «تأییدشده» برمی‌گردد (تراکنش +
+     * قفل ردیف + CAS وضعیت — منطق کامل در ContentService::unsuspendSubmission).
+     */
+    public function unsuspend(): void
+    {
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('id') ?? $this->request->get('id'));
+            $adminId = $this->requireAdminId();
+            return $this->contentService->unsuspendSubmission($id, $adminId);
+        });
+    }
+
+    /** تأیید درآمد محتوا (PRIMARY / ADMIN_ONLY) */
+    public function revenueApprove(): void
+    {
+        // 🛡️ FIX-MOD24-02/03: منطق به ContentService::approveRevenue منتقل شد —
+        // گیت وضعیت محتوای مبدأ + claim اتمیک CAS (به‌جای check-then-act مستقیم
+        // روی مدل که دو ادمین هم‌زمان را نمی‌بست).
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('rid') ?? $this->request->get('rid'));
+            $adminId = $this->requireAdminId();
+            return $this->contentService->approveRevenue($id, $adminId);
+        });
+    }
+
+    /** پرداخت درآمد محتوا (PRIMARY / ADMIN_ONLY) */
+    public function revenuePay(): void
+    {
+        $this->runJsonAction(function (): array {
+            $id = int_value($this->request->param('rid') ?? $this->request->get('rid'));
+            $adminId = $this->requireAdminId();
+            return $this->contentService->payRevenue($id, $adminId);
+        });
+    }
+
+    private function currentAuthUser(): ?object
+    {
+        $auth = function_exists('auth') ? auth() : null;
+        return is_object($auth) && method_exists($auth, 'user') ? $auth->user() : null;
+    }
+
+    /** @return array<string, mixed> */
+    private function jsonInput(): array
+    {
+        return $this->request->all();
+    }
+
+    private function runJsonAction(callable $callback): void
+    {
+        $status = 200;
+
+        try {
+            $result = $callback();
+            $status = !empty($result['success']) ? 200 : 422;
+        } catch (BusinessException $e) {
+            $result = [
                 'success' => false,
-                'errors' => $validator->errors()
-            ], 422);
+                'message' => $e->getMessage(),
+            ];
+            $status = 422;
+        } catch (\Throwable $e) {
+            $this->logger->error('admin.content.action_failed', [
+                'error' => $e->getMessage(),
+                'exception' => \get_class($e),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+            $result = [
+                'success' => false,
+                'message' => 'خطای سیستمی در اجرای عملیات مدیریت محتوا.',
+            ];
+            $status = 500;
         }
 
-        $data = $validator->data();
-        $result = $this->contentService->createRevenue((array)$data, user_id(), $data['idempotency_key'] ?? null);
-
-        if ($result['success']) {
-            return redirect('/admin/content/revenues')
-                ->with('success', $result['message']);
-        }
-
-        return back()->with('error', $result['message']);
+        $this->response->json($result, $status);
     }
 }

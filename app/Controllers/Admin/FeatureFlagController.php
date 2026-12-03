@@ -2,6 +2,8 @@
 
 namespace App\Controllers\Admin;
 
+use Core\Response;
+
 use App\Services\FeatureFlagService;
 use App\Controllers\Admin\BaseAdminController;
 use App\Policies\FeatureFlagPolicy;
@@ -11,18 +13,22 @@ class FeatureFlagController extends BaseAdminController
     private FeatureFlagService $featureService;
     private FeatureFlagPolicy $policy;
     
-    public function __construct(FeatureFlagService $featureService, FeatureFlagPolicy $policy, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(FeatureFlagService $featureService, FeatureFlagPolicy $policy, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->featureService = $featureService;
         $this->policy = $policy;
     }
     
-    public function index()
+    public function index(): string
     {
         $user = auth_user();
         if (!$this->policy->view($user)) {
-            return $this->response->json([
+            // 🧭 FIX-X205 (راند ۵۵): مرورگر → فلش + داشبورد ادمین؛ AJAX → JSON ۴۰۳ (قرارداد status())
+            if (!is_ajax()) {
+                session()->setFlash('error', 'شما دسترسی لازم برای مشاهده فیچرها را ندارید.');
+                redirect(url('/admin/dashboard'));
+            }
+            $this->response->json([
                 'success' => false,
                 'message' => 'شما دسترسی لازم برای مشاهده فیچرها را ندارید.'
             ], 403);
@@ -34,6 +40,8 @@ class FeatureFlagController extends BaseAdminController
             return view('admin/features/index', [
                 'features' => $features
             ]);
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.index.failed', [
                 'channel' => 'feature_flag',
@@ -50,33 +58,36 @@ class FeatureFlagController extends BaseAdminController
         }
     }
     
-    public function toggle()
+    public function toggle(): void
     {
         try {
             $data = $this->request->json();
-            $name = $data['name'] ?? '';
+            $name = str_value($data['name'] ?? '');
             
             if (!$name) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false, 
                     'message' => 'نام فیچر الزامی است.'
                 ], 400);
+                return;
             }
             
             $feature = $this->featureService->findByName($name);
             if (!$feature) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'فیچر مورد نظر یافت نشد.'
                 ], 404);
+                return;
             }
             
             $user = auth_user();
             if (!$this->policy->update($user, $feature)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'شما دسترسی لازم برای تغییر این فیچر را ندارید.'
                 ], 403);
+                return;
             }
             
             if ($this->featureService->toggle($name)) {
@@ -90,17 +101,19 @@ class FeatureFlagController extends BaseAdminController
                     ['name' => $name, 'enabled' => !$feature->enabled]
                 );
                 
-                return $this->response->json([
+                $this->response->json([
                     'success' => true,
                     'message' => "وضعیت فیچر به {$newStatus} تغییر کرد."
                 ]);
             }
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false, 
                 'message' => 'خطا در تغییر وضعیت.'
             ], 500);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.toggle.failed', [
                 'channel' => 'feature_flag',
@@ -110,53 +123,56 @@ class FeatureFlagController extends BaseAdminController
                 'line' => $e->getLine(),
             ]);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
-                'message' => 'خطای سرور: ' . $e->getMessage()
+                'message' => 'خطای سرور در پردازش درخواست.'
             ], 500);
         }
     }
     
-    public function update()
+    public function update(): void
     {
         try {
             $data = $this->request->json();
-            $name = $data['name'] ?? '';
+            $name = str_value($data['name'] ?? '');
             
             if (!$name) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'نام فیچر الزامی است.'
                 ], 400);
+                return;
             }
             
             $feature = $this->featureService->findByName($name);
             if (!$feature) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'فیچر مورد نظر یافت نشد.'
                 ], 404);
+                return;
             }
             
             $user = auth_user();
             if (!$this->policy->update($user, $feature)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'شما دسترسی لازم برای ویرایش این فیچر را ندارید.'
                 ], 403);
+                return;
             }
             
             $updateData = [];
             
             if (isset($data['description'])) {
-                $updateData['description'] = trim($data['description']);
+                $updateData['description'] = trim(str_value($data['description']));
             }
             
             if (isset($data['enabled_percentage'])) {
-                $percentage = (int) $data['enabled_percentage'];
+                $percentage = int_value($data['enabled_percentage']);
                 
                 if ($percentage < 0 || $percentage > 100) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'درصد فعال‌سازی باید بین 0 تا 100 باشد.'
                     ], 400);
@@ -169,13 +185,14 @@ class FeatureFlagController extends BaseAdminController
                 $roles = $data['enabled_for_roles'];
                 
                 if (!is_array($roles)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت نقش‌ها نامعتبر است.'
                     ], 400);
+                    return;
                 }
                 
-                $roles = array_filter(array_map('trim', $roles));
+                $roles = array_filter(array_map(static fn($v) => trim(str_value($v)), $roles));
                 $updateData['enabled_for_roles'] = $roles;
             }
             
@@ -183,18 +200,19 @@ class FeatureFlagController extends BaseAdminController
                 $users = $data['enabled_for_users'];
                 
                 if (!is_array($users)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت کاربران نامعتبر است.'
                     ], 400);
+                    return;
                 }
                 
-                $users = array_filter(array_map('intval', $users));
+                $users = array_filter(array_map(static fn($v) => int_value($v), $users));
                 $updateData['enabled_for_users'] = $users;
             }
             
             if (empty($updateData)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'هیچ تغییری برای ذخیره وجود ندارد.'
                 ], 400);
@@ -209,23 +227,25 @@ class FeatureFlagController extends BaseAdminController
                     $updateData
                 );
                 
-                return $this->response->json([
+                $this->response->json([
                     'success' => true,
                     'message' => 'تنظیمات فیچر با موفقیت ذخیره شد.'
                 ]);
             }
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'خطا در ذخیره تنظیمات.'
             ], 500);
             
         } catch (\InvalidArgumentException $e) {
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => $e->getMessage()
             ], 400);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.update.failed', [
                 'channel' => 'feature_flag',
@@ -235,38 +255,38 @@ class FeatureFlagController extends BaseAdminController
                 'line' => $e->getLine(),
             ]);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
-                'message' => 'خطای سرور: ' . $e->getMessage()
+                'message' => 'خطای سرور در پردازش درخواست.'
             ], 500);
         }
     }
     
-    public function create()
+    public function create(): void
     {
         try {
             $user = auth_user();
             if (!$this->policy->create($user)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'شما دسترسی لازم برای ایجاد فیچر را ندارید.'
                 ], 403);
             }
             
-            $data = $this->request->json();
+            $data = $this->request->json() ?? [];
             
             $required = ['name', 'description'];
             foreach ($required as $field) {
                 if (empty($data[$field])) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => "فیلد {$field} الزامی است."
                     ], 400);
                 }
             }
             
-            if (!preg_match('/^[a-zA-Z0-9_]+$/', $data['name'])) {
-                return $this->response->json([
+            if (!preg_match('/^[a-zA-Z0-9_]+$/', str_value($data['name']))) {
+                $this->response->json([
                     'success' => false,
                     'message' => 'نام فیچر فقط می‌تواند شامل حروف انگلیسی، اعداد و _ باشد.'
                 ], 400);
@@ -281,23 +301,25 @@ class FeatureFlagController extends BaseAdminController
                     $data
                 );
                 
-                return $this->response->json([
+                $this->response->json([
                     'success' => true,
                     'message' => 'فیچر با موفقیت ایجاد شد.'
                 ]);
             }
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'خطا در ایجاد فیچر.'
             ], 500);
             
         } catch (\InvalidArgumentException $e) {
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => $e->getMessage()
             ], 400);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.create.failed', [
                 'channel' => 'feature_flag',
@@ -306,36 +328,47 @@ class FeatureFlagController extends BaseAdminController
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
             ]);
+
+            // FIX-R36-W3 (F-A15-14): مسیر شکستِ عمومی پاسخی نمی‌فرستاد → کلاینت
+            // ۲۰۰ خالی می‌گرفت در حالی‌که فیچر ساخته نشده بود (قرارداد همهٔ
+            // اکشن‌های دیگر: JSON خطا). همان‌الگوی catchِ delete().
+            $this->response->json([
+                'success' => false,
+                'message' => 'خطای سرور.'
+            ], 500);
         }
     }
     
-    public function delete()
+    public function delete(): void
     {
         try {
             $data = $this->request->json();
-            $name = $data['name'] ?? '';
+            $name = str_value($data['name'] ?? '');
             
             if (!$name) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'نام فیچر الزامی است.'
                 ], 400);
+                return;
             }
             
             $feature = $this->featureService->findByName($name);
             if (!$feature) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'فیچر مورد نظر یافت نشد.'
                 ], 404);
+                return;
             }
             
             $user = auth_user();
             if (!$this->policy->delete($user, $feature)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'شما دسترسی لازم برای حذف این فیچر را ندارید.'
                 ], 403);
+                return;
             }
             
             if ($this->featureService->delete($name)) {
@@ -347,17 +380,19 @@ class FeatureFlagController extends BaseAdminController
                     null
                 );
                 
-                return $this->response->json([
+                $this->response->json([
                     'success' => true,
                     'message' => 'فیچر با موفقیت حذف شد.'
                 ]);
             }
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'خطا در حذف فیچر.'
             ], 500);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.delete.failed', [
                 'channel' => 'feature_flag',
@@ -367,69 +402,79 @@ class FeatureFlagController extends BaseAdminController
                 'line' => $e->getLine(),
             ]);
 
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'خطای سرور.'
             ], 500);
         }
     }
     
-    public function getStats()
+    public function getStats(): void
     {
+        // 🧭 FIX-X205 (راند ۵۵ — تعمیم کلاسِ باگ X202 به پنل ادمین): مرورگر → صفحهٔ فیچرها؛ AJAX → JSON
+        if (!is_ajax()) {
+            redirect(url('/admin/features'));
+        }
+
         try {
             $stats = $this->featureService->getStats();
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => true,
                 'stats' => $stats
             ]);
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.stats.failed', [
                 'channel' => 'feature_flag',
                 'error' => $e->getMessage()
             ]);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'خطا در دریافت آمار'
             ], 500);
         }
     }
     
-    public function advancedUpdate()
+    public function advancedUpdate(): void
     {
         try {
             $data = $this->request->json();
-            $name = $data['name'] ?? '';
+            $name = str_value($data['name'] ?? '');
             
             if (!$name) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'نام فیچر الزامی است.'
                 ], 400);
+                return;
             }
             
             $feature = $this->featureService->findByName($name);
             if (!$feature) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'فیچر مورد نظر یافت نشد.'
                 ], 404);
+                return;
             }
             
             $user = auth_user();
             if (!$this->policy->update($user, $feature)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'شما دسترسی لازم برای ویرایش این فیچر را ندارید.'
                 ], 403);
+                return;
             }
             
             $updateData = [];
             
             // Basic fields
             if (isset($data['description'])) {
-                $updateData['description'] = trim($data['description']);
+                $updateData['description'] = trim(str_value($data['description']));
             }
             
             if (isset($data['enabled'])) {
@@ -437,9 +482,9 @@ class FeatureFlagController extends BaseAdminController
             }
             
             if (isset($data['enabled_percentage'])) {
-                $percentage = (int) $data['enabled_percentage'];
+                $percentage = int_value($data['enabled_percentage']);
                 if ($percentage < 0 || $percentage > 100) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'درصد فعال‌سازی باید بین 0 تا 100 باشد.'
                     ], 400);
@@ -451,62 +496,67 @@ class FeatureFlagController extends BaseAdminController
             if (isset($data['enabled_for_roles'])) {
                 $roles = $data['enabled_for_roles'];
                 if (!is_array($roles)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت نقش‌ها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['enabled_for_roles'] = array_filter(array_map('trim', $roles));
+                $updateData['enabled_for_roles'] = array_filter(array_map(static fn($v) => trim(str_value($v)), $roles));
             }
             
             if (isset($data['enabled_for_users'])) {
                 $users = $data['enabled_for_users'];
                 if (!is_array($users)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت کاربران نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['enabled_for_users'] = array_filter(array_map('intval', $users));
+                $updateData['enabled_for_users'] = array_filter(array_map(static fn($v) => int_value($v), $users));
             }
             
             if (isset($data['enabled_for_countries'])) {
                 $countries = $data['enabled_for_countries'];
                 if (!is_array($countries)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت کشورها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['enabled_for_countries'] = array_filter(array_map('strtoupper', array_map('trim', $countries)));
+                $updateData['enabled_for_countries'] = array_filter(array_map(static fn($v) => strtoupper(trim(str_value($v))), $countries));
             }
             
             if (isset($data['enabled_for_devices'])) {
                 $devices = $data['enabled_for_devices'];
                 if (!is_array($devices)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت دستگاه‌ها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['enabled_for_devices'] = array_filter(array_map('trim', $devices));
+                $updateData['enabled_for_devices'] = array_filter(array_map(static fn($v) => trim(str_value($v)), $devices));
             }
             
             if (isset($data['enabled_for_routes'])) {
                 $routes = $data['enabled_for_routes'];
                 if (!is_array($routes)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت مسیرها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['enabled_for_routes'] = array_filter(array_map('trim', $routes));
+                $updateData['enabled_for_routes'] = array_filter(array_map(static fn($v) => trim(str_value($v)), $routes));
             }
             
             if (isset($data['min_age'])) {
-                $minAge = (int) $data['min_age'];
+                $minAge = int_value($data['min_age']);
                 if ($minAge < 0 || $minAge > 120) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'سن حداقل باید بین 0 تا 120 باشد.'
                     ], 400);
@@ -515,9 +565,9 @@ class FeatureFlagController extends BaseAdminController
             }
             
             if (isset($data['max_age'])) {
-                $maxAge = (int) $data['max_age'];
+                $maxAge = int_value($data['max_age']);
                 if ($maxAge < 0 || $maxAge > 120) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'سن حداکثر باید بین 0 تا 120 باشد.'
                     ], 400);
@@ -527,9 +577,9 @@ class FeatureFlagController extends BaseAdminController
             
             // Time-based scheduling
             if (isset($data['enabled_from'])) {
-                $enabledFrom = trim($data['enabled_from']);
+                $enabledFrom = trim(str_value($data['enabled_from']));
                 if (!empty($enabledFrom) && !strtotime($enabledFrom)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت تاریخ شروع نامعتبر است.'
                     ], 400);
@@ -538,9 +588,9 @@ class FeatureFlagController extends BaseAdminController
             }
             
             if (isset($data['enabled_until'])) {
-                $enabledUntil = trim($data['enabled_until']);
+                $enabledUntil = trim(str_value($data['enabled_until']));
                 if (!empty($enabledUntil) && !strtotime($enabledUntil)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت تاریخ پایان نامعتبر است.'
                     ], 400);
@@ -552,40 +602,61 @@ class FeatureFlagController extends BaseAdminController
             if (isset($data['depends_on'])) {
                 $dependsOn = $data['depends_on'];
                 if (!is_array($dependsOn)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت وابستگی‌ها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['depends_on'] = array_filter(array_map('trim', $dependsOn));
+                $updateData['depends_on'] = array_filter(array_map(static fn($v) => trim(str_value($v)), $dependsOn));
             }
             
             if (isset($data['environments'])) {
                 $environments = $data['environments'];
                 if (!is_array($environments)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت محیط‌ها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['environments'] = array_filter(array_map('trim', $environments));
+                // 🛡️ FIX-F01: اعتبارسنجی کاراکتر/طول/تعداد در سرویس (تک منبع حقیقت)
+                try {
+                    $updateData['environments'] = $this->featureService->normalizeListValues('environments', $environments);
+                } catch (\InvalidArgumentException $e) {
+                    $this->response->json([
+                        'success' => false,
+                        'message' => 'مقادیر محیط‌ها نامعتبر است: ' . $e->getMessage()
+                    ], 400);
+                    return;
+                }
             }
             
             if (isset($data['tags'])) {
                 $tags = $data['tags'];
                 if (!is_array($tags)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت تگ‌ها نامعتبر است.'
                     ], 400);
+                    return;
                 }
-                $updateData['tags'] = array_filter(array_map('trim', $tags));
+                // 🛡️ FIX-F01: اعتبارسنجی کاراکتر/طول/تعداد در سرویس (تک منبع حقیقت)
+                try {
+                    $updateData['tags'] = $this->featureService->normalizeListValues('tags', $tags);
+                } catch (\InvalidArgumentException $e) {
+                    $this->response->json([
+                        'success' => false,
+                        'message' => 'مقادیر تگ‌ها نامعتبر است: ' . $e->getMessage()
+                    ], 400);
+                    return;
+                }
             }
             
             if (isset($data['metadata'])) {
                 $metadata = $data['metadata'];
                 if (!is_array($metadata)) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'فرمت متادیتا نامعتبر است.'
                     ], 400);
@@ -594,9 +665,9 @@ class FeatureFlagController extends BaseAdminController
             }
             
             if (isset($data['priority'])) {
-                $priority = (int) $data['priority'];
+                $priority = int_value($data['priority']);
                 if ($priority < 0 || $priority > 100) {
-                    return $this->response->json([
+                    $this->response->json([
                         'success' => false,
                         'message' => 'اولویت باید بین 0 تا 100 باشد.'
                     ], 400);
@@ -605,7 +676,7 @@ class FeatureFlagController extends BaseAdminController
             }
             
             if (empty($updateData)) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'هیچ تغییری برای ذخیره وجود ندارد.'
                 ], 400);
@@ -620,23 +691,25 @@ class FeatureFlagController extends BaseAdminController
                     $updateData
                 );
                 
-                return $this->response->json([
+                $this->response->json([
                     'success' => true,
                     'message' => 'تنظیمات پیشرفته فیچر با موفقیت ذخیره شد.'
                 ]);
             }
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'خطا در ذخیره تنظیمات پیشرفته.'
             ], 500);
             
         } catch (\InvalidArgumentException $e) {
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => $e->getMessage()
             ], 400);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.advanced_update.failed', [
                 'channel' => 'feature_flag',
@@ -646,18 +719,23 @@ class FeatureFlagController extends BaseAdminController
                 'line' => $e->getLine(),
             ]);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
-                'message' => 'خطای سرور: ' . $e->getMessage()
+                'message' => 'خطای سرور در پردازش درخواست.'
             ], 500);
         }
     }
     
-    public function getMetrics($name)
+    public function getMetrics(string $name): void
     {
+        // 🧭 FIX-X205: مرورگر → صفحهٔ فیچرها؛ AJAX → JSON (قرارداد status())
+        if (!is_ajax()) {
+            redirect(url('/admin/features'));
+        }
+
         try {
             if (!$name) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'نام فیچر الزامی است.'
                 ], 400);
@@ -665,7 +743,7 @@ class FeatureFlagController extends BaseAdminController
             
             $feature = $this->featureService->findByName($name);
             if (!$feature) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'فیچر مورد نظر یافت نشد.'
                 ], 404);
@@ -708,11 +786,13 @@ class FeatureFlagController extends BaseAdminController
                 $aggregated['success_rate'] = round(($aggregated['enabled_count'] / $aggregated['total_checks']) * 100, 1);
             }
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => true,
                 'metrics' => $aggregated
             ]);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.metrics.failed', [
                 'channel' => 'feature_flag',
@@ -722,18 +802,23 @@ class FeatureFlagController extends BaseAdminController
                 'line' => $e->getLine(),
             ]);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
-                'message' => 'خطا در دریافت آمار: ' . $e->getMessage()
+                'message' => 'خطا در دریافت آمار.'
             ], 500);
         }
     }
     
-    public function getHistory($name)
+    public function getHistory(string $name): void
     {
+        // 🧭 FIX-X205: مرورگر → صفحهٔ فیچرها؛ AJAX → JSON (قرارداد status())
+        if (!is_ajax()) {
+            redirect(url('/admin/features'));
+        }
+
         try {
             if (!$name) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'نام فیچر الزامی است.'
                 ], 400);
@@ -741,7 +826,7 @@ class FeatureFlagController extends BaseAdminController
             
             $feature = $this->featureService->findByName($name);
             if (!$feature) {
-                return $this->response->json([
+                $this->response->json([
                     'success' => false,
                     'message' => 'فیچر مورد نظر یافت نشد.'
                 ], 404);
@@ -749,11 +834,13 @@ class FeatureFlagController extends BaseAdminController
             
             $history = $this->featureService->getHistory($name);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => true,
                 'history' => $history
             ]);
             
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
             $this->logger->error('feature_flag.history.failed', [
                 'channel' => 'feature_flag',
@@ -763,9 +850,9 @@ class FeatureFlagController extends BaseAdminController
                 'line' => $e->getLine(),
             ]);
             
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
-                'message' => 'خطا در دریافت تاریخچه: ' . $e->getMessage()
+                'message' => 'خطا در دریافت تاریخچه.'
             ], 500);
         }
     }
