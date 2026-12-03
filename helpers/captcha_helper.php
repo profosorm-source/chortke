@@ -4,7 +4,7 @@ if (!function_exists('captcha')) {
     /**
      * تولید CAPTCHA
      */
-    function captcha(string $type = null): array
+    function captcha(?string $type = null): array
     {
         $service = app(\App\Services\CaptchaService::class);
         return $service->generate($type);
@@ -15,7 +15,7 @@ if (!function_exists('captcha_field')) {
     /**
      * فیلد CAPTCHA برای فرم
      */
-    function captcha_field(string $type = null): string
+    function captcha_field(?string $type = null): string
     {
         $service = app(\App\Services\CaptchaService::class);
         
@@ -34,21 +34,23 @@ if (!function_exists('captcha_field')) {
             case 'math':
                 $refreshUrl = url('captcha/refresh?type=math');
                 ?>
-                <div class="form-group captcha-container" id="<?= $captchaId ?>_wrap"
+                <div class="form-group captcha-container" id="<?= e($captchaId) ?>_wrap"
                      data-refresh-url="<?= e($refreshUrl) ?>"
                      data-type="math">
-                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
-                        <label style="margin:0;">حل کنید:</label>
-                        <span id="<?= e($captchaId) ?>_question" style="font-weight:700;font-size:16px;direction:ltr;">
-                            <?= e($captcha['question']) ?>
+                    <div class="captcha-row captcha-row--math">
+                            <label class="captcha-label" for="<?= e($captchaId) ?>_response">حل کنید:</label>
+                        <!-- bdi dir=ltr: فرمول ریاضی باید همیشه چپ‌به‌راست رندر شود؛
+                             در زمینه RTL الگوریتم bidi عبارت «26 - 12» را برعکس نشان می‌داد -->
+                        <span id="<?= e($captchaId) ?>_question" class="captcha-question" dir="ltr">
+                            <bdi dir="ltr"><?= e($captcha['question']) ?></bdi>
                         </span>
                         <button type="button"
                                 data-captcha-refresh="<?= e($captchaId) ?>"
-                                style="background:none;border:none;cursor:pointer;color:#0066cc;padding:2px 6px;font-size:20px;line-height:1;"
+                                class="captcha-refresh-btn"
                                 title="تعویض کپچا">&#x21BB;</button>
                     </div>
                     <input type="hidden" name="captcha_token" id="<?= e($captchaId )?>_token" value="<?= e($captcha['token']) ?>">
-                    <input type="text" name="captcha_response" class="form-control" required autocomplete="off" placeholder="جواب را وارد کنید">
+                    <input type="text" name="captcha_response" id="<?= e($captchaId) ?>_response" class="form-control" required autocomplete="off" placeholder="جواب را وارد کنید">
                 </div>
                 <?php
                 break;
@@ -62,19 +64,19 @@ if (!function_exists('captcha_field')) {
                 <div class="form-group captcha-container" id="<?= e($captchaId) ?>_wrap"
                      data-refresh-url="<?= e($refreshUrl) ?>"
                      data-type="image">
-                    <label>کد تصویر را وارد کنید:</label>
-                    <div style="display:flex;align-items:center;gap:10px;margin:6px 0;">
+                    <label for="<?= e($captchaId) ?>_response">کد تصویر را وارد کنید:</label>
+                    <div class="captcha-row captcha-row--image">
                         <img id="<?= e($captchaId) ?>_img"
                              src="<?= e($imgUrl) ?>"
                              alt="CAPTCHA"
-                             style="border:1px solid #ddd;border-radius:4px;height:50px;">
+                             class="captcha-image">
                         <button type="button"
                                 data-captcha-refresh="<?= e($captchaId) ?>"
-                                style="background:none;border:none;cursor:pointer;color:#0066cc;padding:2px 6px;font-size:20px;line-height:1;"
+                                class="captcha-refresh-btn"
                                 title="تعویض کپچا">&#x21BB;</button>
                     </div>
                     <input type="hidden" name="captcha_token" id="<?= e($captchaId )?>_token" value="<?= e($captcha['token']) ?>">
-                    <input type="text" name="captcha_response" class="form-control" required autocomplete="off" placeholder="کد تصویر">
+                    <input type="text" name="captcha_response" id="<?= e($captchaId) ?>_response" class="form-control" required autocomplete="off" placeholder="کد تصویر">
                 </div>
                 <?php
                 break;
@@ -84,15 +86,15 @@ if (!function_exists('captcha_field')) {
                 <div class="form-group captcha-container">
                     <div class="g-recaptcha" data-sitekey="<?= e($captcha['site_key']) ?>"></div>
                 </div>
-                <script src="https://www.google.com/recaptcha/api.js" async defer></script>
+                <script nonce="<?= e(csp_nonce()) ?>" src="https://www.google.com/recaptcha/api.js" async defer></script>
                 <?php
                 break;
             
             case 'recaptcha_v3':
                 ?>
                 <input type="hidden" id="recaptcha_response" name="recaptcha_response">
-                <script src="https://www.google.com/recaptcha/api.js?render=<?= e($captcha['site_key']) ?>"></script>
-                <script>
+                <script nonce="<?= e(csp_nonce()) ?>" src="https://www.google.com/recaptcha/api.js?render=<?= e($captcha['site_key']) ?>"></script>
+                <script nonce="<?= e(csp_nonce()) ?>">
                 grecaptcha.ready(function() {
                     grecaptcha.execute('<?= e($captcha['site_key']) ?>', {action: 'submit'}).then(function(token) {
                         document.getElementById('recaptcha_response').value = token;
@@ -103,11 +105,38 @@ if (!function_exists('captcha_field')) {
                 break;
             
             case 'behavioral':
+                // ═══ W4-C — ویجت رفتاری خودکفا ═══
+                // قرارداد پارامترها (مطابق CaptchaService::verify/verifyBehavioral):
+                //   captcha_token      → توکن HMAC (payload.sig)
+                //   behavioral_state   → state امضاشده از /captcha/behavioral/ping
+                //                        (سمت کلاینت پر می‌شود؛ خالی = fail-closed)
+                //   behavioral_score   → امتیاز مشورتی کلاینت (۰..۱۰۰)
+                //   events             → JSON رویدادهای خام (سقف ۵۰۰ رویداد / ۸KB)
+                //   captcha_response   → مارکر ثابت «behavioral» — شاخهٔ رفتاریِ
+                //                        سرویس آن را نادیده می‌گیرد؛ فقط برای
+                //                        سایت‌های عمومی verify() که فیلد response
+                //                        غیرخالی را پیش‌شرط می‌دانند
+                //                        (ContactService::sendMessage) لازم است.
+                // کالکتور (behavioral-captcha.js) با nonce لود می‌شود؛ بدون JS
+                // ورودی‌ها خالی می‌مانند و سرور fail-closed رد می‌کند.
+                if (!defined('CHORTKE_BEHAVIORAL_CAPTCHA_JS')) {
+                    define('CHORTKE_BEHAVIORAL_CAPTCHA_JS', '1');
+                    ?>
+                    <script nonce="<?= e(csp_nonce()) ?>" src="<?= e(asset('assets/js/shared/behavioral-captcha.js')) ?>?v=<?= e(asset_ver()) ?>" defer></script>
+                    <?php
+                }
                 ?>
-                <input type="hidden" name="captcha_token" value="<?= e($captcha['token']) ?>">
-                <div class="alert alert-info" style="font-size: 13px;">
-                    <i class="material-icons" style="vertical-align: middle;">touch_app</i>
-                    <?= e($captcha['instruction']) ?>
+                <div class="form-group captcha-container" data-behavioral="1"
+                     data-ping-url="<?= e(url('captcha/behavioral/ping')) ?>">
+                    <input type="hidden" name="captcha_token" value="<?= e($captcha['token']) ?>">
+                    <input type="hidden" name="behavioral_state" value="">
+                    <input type="hidden" name="behavioral_score" value="">
+                    <input type="hidden" name="events" value="">
+                    <input type="hidden" name="captcha_response" value="behavioral">
+                    <div class="alert alert-info captcha-behavioral-alert">
+                        <i class="material-icons captcha-behavioral-icon">touch_app</i>
+                        <?= e($captcha['instruction']) ?>
+                    </div>
                 </div>
                 <?php
                 break;
@@ -151,8 +180,10 @@ if (!function_exists('verify_captcha')) {
 if (!function_exists('captcha_refresh_script')) {
     function captcha_refresh_script(): string
     {
-        return <<<'JSCRIPT'
-<script>
+        $nonce = function_exists('csp_nonce') ? csp_nonce() : '';
+        $nonceAttr = $nonce !== '' ? ' nonce="' . e($nonce) . '"' : '';
+        return <<<JSCRIPT
+<script{$nonceAttr}>
 (function() {
     if (window._captchaRefreshInit) return;
     window._captchaRefreshInit = true;
@@ -183,7 +214,11 @@ if (!function_exists('captcha_refresh_script')) {
         .then(function(data) {
             if (type === 'math') {
                 var q = document.getElementById(id + '_question');
-                if (q && data.question) q.textContent = data.question;
+                if (q && data.question) {
+                    // bdi داخلی را به‌روزرسانی کن تا جهت ltr حفظ شود
+                    var bdi = q.querySelector('bdi') || q;
+                    bdi.textContent = data.question;
+                }
                 var t = document.getElementById(id + '_token');
                 if (t && data.token) t.value = data.token;
             } else {

@@ -7,55 +7,44 @@
 if (!function_exists('url')) {
     function url(string $path = ''): string
     {
-        // جلوگیری از آدرس‌های مطلق خارجی ناامن برای رفع خطر Open Redirect
-        $trimmedPath = ltrim($path, '/\\');
-        if (preg_match('#^https?://#i', $trimmedPath) || str_starts_with($trimmedPath, '//')) {
-            throw new \InvalidArgumentException('url() accepts relative paths only');
-        }
-
-        // ۱. اولویت با APP_URL تنظیم شده در config است
-        $baseUrl = config('app.url');
-
-        if (!$baseUrl) {
-            // ۳. در نهایت اگر هیچ‌کدام نبود، از SERVER تشخیص بده (Sanitized)
-            $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-            // پاکسازی Host برای جلوگیری از تزریق
-            $host = preg_replace('/[^a-zA-Z0-9.:-]/', '', $host);
-            
-            $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
-            $basePath = str_replace('/public/index.php', '', $scriptName);
-            $basePath = str_replace('\\', '/', $basePath);
-            
-            $baseUrl = $protocol . '://' . $host . $basePath;
-        }
-
-        $baseUrl = rtrim($baseUrl, '/');
-        $path = '/' . ltrim($path, '/');
-
-        $parsedBasePath = parse_url($baseUrl, PHP_URL_PATH) ?: '';
-        $parsedBasePath = rtrim($parsedBasePath, '/');
-        if ($parsedBasePath !== '' && ($path === $parsedBasePath || str_starts_with($path, $parsedBasePath . '/'))) {
-            $path = substr($path, strlen($parsedBasePath));
-            $path = '/' . ltrim($path, '/');
-        }
-
-        return $baseUrl . $path;
+        return app(\Core\UrlGenerator::class)->to($path);
     }
 }
 
 if (!function_exists('asset')) {
     function asset(string $path): string
     {
-        $path = ltrim($path, '/');
-        $baseUrl = config('app.url') ?: url('/');
-        return rtrim($baseUrl, '/') . '/' . $path;
+        return app(\Core\UrlGenerator::class)->asset($path);
+    }
+}
+
+if (!function_exists('asset_ver')) {
+    /**
+     * FIX-R15D: نسخهٔ cache-bust استاتیک‌ها (پارامتر ?v= در لینک‌های CSS/JS).
+     * تاکنون لی‌اوت‌ها «?v=1.0.0» را هاردکد می‌کردند و بعد از هر تغییرِ
+     * asset، کش مرورگر باطل نمی‌شد. مقدار از CHORTKE_ASSET_VER (bootstrap/app.php،
+     * قابل‌بازنویسی با ASSET_VERSION در .env) خوانده می‌شود؛ fallback برای
+     * entry-pointهای جانبی (CLI/tests) که bootstrap کامل را رد نمی‌کنند.
+     */
+    function asset_ver(): string
+    {
+        if (defined('CHORTKE_ASSET_VER')) {
+            return CHORTKE_ASSET_VER;
+        }
+        return (string)config('app.version', '1.1.0');
     }
 }
 
 if (!function_exists('redirect')) {
     function redirect(string $path, int $statusCode = 302): never
     {
+        // FIX-R71-D1 (سگای ۹): URLهای دارای اسکیم غیر-HTTP (deeplink اپ مثل
+        // chortke://) نباید به url() سپرده شوند — UrlGenerator فقط مسیر نسبی
+        // می‌پذیرد و استثنا می‌پرتاباند. اعتبارسنجی/پاس اسکیم‌ها به
+        // Core\Response::redirectAppDeepLink واگذار می‌شود (fail-closed).
+        if (!preg_match('#^https?://#i', $path) && !preg_match('#^[a-z][a-z0-9+.-]*://#i', $path) && function_exists('url')) {
+            $path = url($path);
+        }
         app(\Core\Response::class)->redirect($path, $statusCode);
         exit;
     }
@@ -66,5 +55,13 @@ if (!function_exists('back')) {
     {
         app(\Core\Response::class)->back();
         exit;
+    }
+}
+
+if (!function_exists('current_url')) {
+    function current_url(): string
+    {
+        $uri = $_SERVER['REQUEST_URI'] ?? '/';
+        return url($uri);
     }
 }

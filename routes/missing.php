@@ -7,14 +7,15 @@
 use App\Middleware\AuthMiddleware;
 use App\Middleware\AdminMiddleware;
 use App\Middleware\CSRFMiddleware;
+use App\Middleware\RateLimitMiddleware;
+use App\Middleware\AdminPermissionGuard;
 
 // ── User Controllers ──────────────────────────────────────────────────────
 use App\Controllers\User\PredictionController;
 use App\Controllers\User\AdtubeController;
 use App\Controllers\User\InfluencerController;
-use App\Controllers\User\OnlineStoreController;
 use App\Controllers\User\VitrineController;
-use App\Controllers\User\SeoAdController;
+// User SeoAdController removed — unified under AdsController
 // UserBannerController definition removed
 
 use App\Controllers\User\ManualDepositController;
@@ -26,18 +27,19 @@ use App\Controllers\User\LotteryController  as UserLotteryController;
 
 // ── Admin Controllers ─────────────────────────────────────────────────────
 use App\Controllers\Admin\PredictionController   as AdminPredictionController;
-use App\Controllers\Admin\OnlineStoreController  as AdminOnlineStoreController;
 use App\Controllers\Admin\VitrineController      as AdminVitrineController;
 use App\Controllers\Admin\SeoAdController        as AdminSeoAdController;
-use App\Controllers\Admin\StartupBannerController as AdminStartupBannerController;
 use App\Controllers\Admin\LogController          as AdminLogController;
 use App\Controllers\Admin\FraudDashboardController;
-use App\Controllers\Admin\SystemController       as AdminSystemController;
 
 $auth      = [AuthMiddleware::class];
-$authCSRF  = [AuthMiddleware::class, CSRFMiddleware::class];
-$admin     = [AuthMiddleware::class, AdminMiddleware::class];
-$adminCSRF = [AuthMiddleware::class, AdminMiddleware::class, CSRFMiddleware::class];
+// 🛡️ FIX-S15-5: هم‌ترازسازی با routes/user.php ($authCSRF آنجایی RateLimit:15,1 دارد).
+// این گروه شامل اقدامات حساس مالی/سوءاستفاده است (prediction place-bet، adtube
+// start/submit/claim-boost، همهٔ اکشن‌های اینفلوئنسر) — سنج‌ساز سراسری ۱۵/دقیقه
+// دفاع در عمق است؛ سهمیه‌های اختصاصی سرویس‌ها (idempotency/lock/cap) حفظ می‌شوند.
+$authCSRF  = [AuthMiddleware::class, CSRFMiddleware::class, RateLimitMiddleware::class . ':15,1'];
+$admin     = [AuthMiddleware::class, AdminMiddleware::class, CSRFMiddleware::class, RateLimitMiddleware::class . ':30,1', AdminPermissionGuard::class];
+$adminCSRF = $admin;
 
 $vitrineAuth     = array_merge($auth, [\App\Middleware\RequireFeature::class . ':vitrine_enabled']);
 $vitrineAuthCSRF = array_merge($authCSRF, [\App\Middleware\RequireFeature::class . ':vitrine_enabled']);
@@ -45,58 +47,73 @@ $vitrineAuthCSRF = array_merge($authCSRF, [\App\Middleware\RequireFeature::class
 $r         = app()->router;
 
 // ── Metrics & Health ──────────────────────────────────────────────────────
-$r->get('/health', [\App\Controllers\MetricsController::class, 'health']);
-$r->get('/metrics', [\App\Controllers\MetricsController::class, 'metrics']);
+// FIX-R36-W3 (F-A3-07): گارد /metrics درون کنترلر است (IP-allowlist پیش‌فرض
+// 127.0.0.1/::1 + توکن فقط از هدر X-Health-Token/X-Monitoring-Token با
+// hash_equals، بدون fallback ?token= — MetricsController::metrics). Route-level
+// فقط RateLimit (دفاع در عمق؛ عمداً بدون AuthMiddleware تا اسکرِیپِر monitoring
+// با توکن معتبر کار کند). با /admin/health که زنجیرهٔ کامل $admin دارد متفاوت است.
+$r->get('/metrics', [\App\Controllers\MetricsController::class, 'metrics'], [RateLimitMiddleware::class]);
 
 // ════════════════════════════════════════════════════════════════════════════
 // USER ROUTES
 // ════════════════════════════════════════════════════════════════════════════
 
-// ── پیش‌بینی ─────────────────────────────────────────────────────────────────
-$r->get('/prediction',            [PredictionController::class, 'index'],    $auth);
-$r->get('/prediction/my-bets',    [PredictionController::class, 'myBets'],   $auth);
-$r->get('/prediction/{id}',       [PredictionController::class, 'show'],     $auth);
-$r->post('/prediction/place-bet', [PredictionController::class, 'placeBet'], $authCSRF);
-
+// ── پیش‌بینی — Hub مستقل تک‌صفحه‌ای ─────────────────────────────────────────
+$r->get('/prediction',            [PredictionController::class, 'index'],    $auth);     // PRIMARY / INDEPENDENT_MODULE / SINGLE_PAGE_HUB
+$r->get('/prediction/my-bets',    [PredictionController::class, 'myBets'],   $auth);     // COMPATIBILITY_REDIRECT → /prediction?section=my-bets
+$r->get('/prediction/{id}',       [PredictionController::class, 'show'],     $auth);     // PRIMARY_DETAIL / DIRECT_LINK_COMPATIBILITY
+$r->get('/prediction/game/{id}',  [PredictionController::class, 'show'],     $auth);
+$r->post('/prediction/place-bet', [PredictionController::class, 'placeBet'], $authCSRF); // COMPATIBILITY_ACTION / LEGACY_FORM_ACTION
+$r->post('/prediction/{id}/bet',  [PredictionController::class, 'placeBet'], $authCSRF); // PRIMARY_ACTION / ESCROW_HOLD
+$r->post('/prediction/game/{id}/bet', [PredictionController::class, 'placeBet'], $authCSRF);
 
 // ── تبلیغات ویدیویی (AdtubeController) ──────────────────────────────────────
 // انجام‌دهنده
 $r->get('/adtube',                             [AdtubeController::class, 'index'],       $auth);
 $r->get('/adtube/history',                     [AdtubeController::class, 'history'],     $auth);
+$r->get('/adtube/dash-video',                  [AdtubeController::class, 'dashVideo'],   $auth); // FIX-YT-6: ویدیوی واقعی مودال داشبورد
 $r->post('/adtube/start',                      [AdtubeController::class, 'start'],       $authCSRF);
 $r->get('/adtube/{id}/execute',                [AdtubeController::class, 'showExecute'], $auth);
 $r->post('/adtube/{id}/submit',                [AdtubeController::class, 'submit'],      $authCSRF);
+$r->post('/adtube/{id}/heartbeat',            [AdtubeController::class, 'heartbeat'],   $authCSRF); // FIX-S20-CLOSE-F1: سیگنال پخش واقعی (فقط حین پخش، کلمپ ۱× سمت سرور)
+$r->post('/adtube/{id}/complete',              [AdtubeController::class, 'submit'],      $authCSRF);
+$r->post('/adtube/claim-boost',                [AdtubeController::class, 'claimBoost'],  $authCSRF);
+// FIX-POP: پاپ‌آپ‌های بوست هدیه — معماری «برگه/تمبر»: start جلسهٔ pending می‌سازد؛
+// پاداش فقط با postback امضاشدهٔ S2S در s2sWebhook ثبت می‌شود (endpoint accept حذف شد —
+// هیچ مسیر کلاینتی نباید پاداش صادر کند) + state نمایش + dismiss آرامش.
+$r->get('/rewards/boost-popup/state',          [AdtubeController::class, 'boostPopupState'],   $auth);
+$r->post('/rewards/boost-popup/start',         [AdtubeController::class, 'boostPopupStart'],   $authCSRF);
+$r->post('/rewards/boost-popup/dismiss',       [AdtubeController::class, 'dismissBoostPopup'], $authCSRF);
 // تبلیغ‌دهنده
-$r->get('/adtube/ads',                   [AdtubeController::class, 'advertise'],   $auth);
-$r->get('/adtube/ads/create',            [AdtubeController::class, 'create'],      $auth);
-$r->post('/adtube/ads/store',            [AdtubeController::class, 'store'],       $authCSRF);
-$r->get('/adtube/ads/{id}',              [AdtubeController::class, 'showAd'],      $auth);
-$r->post('/adtube/ads/{id}/pause',       [AdtubeController::class, 'pause'],       $authCSRF);
-$r->post('/adtube/ads/{id}/resume',      [AdtubeController::class, 'resume'],      $authCSRF);
+// ── AdTube Advertiser routes REMOVED: unified under /ads (AdsController)
+// All AdTube ad creation/management now goes through /ads/create wizard.
 
-// ── اینفلوئنسر ───────────────────────────────────────────────────────────────
-// پروفایل و سفارش‌های دریافتی (انجام‌دهنده)
-$r->get('/influencer',                                [InfluencerController::class, 'myProfile'],       $auth);
-$r->get('/influencer/register',                       [InfluencerController::class, 'register'],        $auth);
-$r->post('/influencer/register',                      [InfluencerController::class, 'storeProfile'],    $authCSRF);
-$r->post('/influencer/verify',                        [InfluencerController::class, 'submitVerification'], $authCSRF);
-// سفارش‌های دریافتی اینفلوئنسر
-$r->get('/influencer/orders',                         [InfluencerController::class, 'myOrders'],        $auth);
-$r->post('/influencer/orders/{id}/respond',           [InfluencerController::class, 'respondOrder'],    $authCSRF);
-$r->post('/influencer/orders/{id}/proof',             [InfluencerController::class, 'submitProof'],     $authCSRF);
-$r->get('/influencer/orders/{id}/dispute',            [InfluencerController::class, 'disputePanel'],    $auth);
-$r->post('/influencer/orders/{id}/dispute/message',   [InfluencerController::class, 'sendDisputeMsg'],  $authCSRF);
-$r->post('/influencer/orders/{id}/dispute/escalate',  [InfluencerController::class, 'escalateDispute'], $authCSRF);
-$r->post('/influencer/orders/{id}/dispute/resolve',   [InfluencerController::class, 'resolveDisputePeer'], $authCSRF);
-// تبلیغ‌دهنده
-$r->get('/influencer/ads',                      [InfluencerController::class, 'advertise'],       $auth);
-$r->get('/influencer/ads/create',               [InfluencerController::class, 'createOrder'],     $auth);
-$r->post('/influencer/ads/store',               [InfluencerController::class, 'storeOrder'],      $authCSRF);
-$r->get('/influencer/ads/my-orders',            [InfluencerController::class, 'myPlacedOrders'],  $auth);
-$r->post('/influencer/ads/orders/{id}/confirm', [InfluencerController::class, 'buyerConfirm'],    $authCSRF);
-$r->post('/influencer/ads/orders/{id}/dispute', [InfluencerController::class, 'buyerDispute'],    $authCSRF);
+// ── اینفلوئنسر — ماژول مستقل Marketplace / Hub تک‌صفحه‌ای ────────────────
+// PRIMARY: تجربه اصلی همه spokeها داخل /influencer است.
+$r->get('/influencer',                                [InfluencerController::class, 'myProfile'],       $auth);      // PRIMARY / INDEPENDENT_MODULE
 
-// ── ویترین (جایگزین Online Store) ────────────────────────────────────────────
+// COMPATIBILITY_REDIRECT: مسیرهای قدیمی GET به تب‌های داخلی Hub هدایت می‌شوند.
+$r->get('/influencer/register',                       [InfluencerController::class, 'register'],        $auth);      // COMPATIBILITY_REDIRECT → /influencer?section=profile
+$r->get('/influencer/orders',                         [InfluencerController::class, 'myOrders'],        $auth);      // COMPATIBILITY_REDIRECT → /influencer?section=incoming
+$r->get('/influencer/ads',                            [InfluencerController::class, 'advertise'],       $auth);      // COMPATIBILITY_REDIRECT → /influencer?section=market
+$r->get('/influencer/ads/create',                     [InfluencerController::class, 'createOrder'],     $auth);      // COMPATIBILITY_REDIRECT → /influencer?section=market
+$r->get('/influencer/ads/my-orders',                  [InfluencerController::class, 'myPlacedOrders'],  $auth);      // COMPATIBILITY_REDIRECT → /influencer?section=placed
+
+// PRIMARY ACTIONS: این endpointها هنوز عملیات واقعی Hub/AJAX را انجام می‌دهند.
+$r->post('/influencer/register',                      [InfluencerController::class, 'storeProfile'],    $authCSRF);  // PRIMARY_ACTION / PROFILE
+$r->post('/influencer/verification/start',            [InfluencerController::class, 'startVerification'], $authCSRF); // PRIMARY_ACTION / 🛡️ FIX-R52-T25-17f: تولید کد تأیید در POST (قبلاً در GET هاب)
+$r->post('/influencer/verify',                        [InfluencerController::class, 'submitVerification'], $authCSRF); // PRIMARY_ACTION / SCREENSHOT_VERIFICATION
+$r->post('/influencer/orders/{id}/respond',           [InfluencerController::class, 'respondOrder'],    $authCSRF);  // PRIMARY_ACTION / INFLUENCER_ONLY
+$r->post('/influencer/orders/{id}/proof',             [InfluencerController::class, 'submitProof'],     $authCSRF);  // PRIMARY_ACTION / INFLUENCER_ONLY
+$r->get('/influencer/orders/{id}/dispute',            [InfluencerController::class, 'disputePanel'],    $auth);      // PRIMARY_DETAIL / DISPUTE
+$r->post('/influencer/orders/{id}/dispute/message',   [InfluencerController::class, 'sendDisputeMsg'],  $authCSRF);  // PRIMARY_ACTION / DISPUTE
+$r->post('/influencer/orders/{id}/dispute/escalate',  [InfluencerController::class, 'escalateDispute'], $authCSRF);  // PRIMARY_ACTION / DISPUTE
+$r->post('/influencer/orders/{id}/dispute/resolve',   [InfluencerController::class, 'resolveDisputePeer'], $authCSRF); // PRIMARY_ACTION / DISPUTE
+$r->post('/influencer/ads/store',                     [InfluencerController::class, 'storeOrder'],      $authCSRF);  // PRIMARY_ACTION / BUYER
+$r->post('/influencer/ads/orders/{id}/confirm',       [InfluencerController::class, 'buyerConfirm'],    $authCSRF);  // PRIMARY_ACTION / BUYER
+$r->post('/influencer/ads/orders/{id}/dispute',       [InfluencerController::class, 'buyerDispute'],    $authCSRF);  // PRIMARY_ACTION / BUYER
+
+// ── ویترین ─────────────────────────────────────────────────────────────────────
 $r->get('/vitrine',                        [VitrineController::class, 'index'],          $vitrineAuth);
 $r->get('/vitrine/wanted',                 [VitrineController::class, 'wantedIndex'],    $vitrineAuth);
 $r->get('/vitrine/wanted/create',          [VitrineController::class, 'createWanted'],   $vitrineAuth);
@@ -110,22 +127,17 @@ $r->post('/vitrine/request/{rid}/reject',  [VitrineController::class, 'rejectReq
 $r->get('/vitrine/{id}',                   [VitrineController::class, 'show'],           $vitrineAuth);
 $r->post('/vitrine/{id}/buy',              [VitrineController::class, 'buy'],            $vitrineAuthCSRF);
 $r->post('/vitrine/{id}/request',          [VitrineController::class, 'sendRequest'],    $vitrineAuthCSRF);
+$r->post('/vitrine/{id}/cancel',           [VitrineController::class, 'cancel'],         $vitrineAuthCSRF);
+$r->post('/vitrine/{id}/ownership-request',  [VitrineController::class, 'requestOwnershipProof'], $vitrineAuthCSRF);
+$r->post('/vitrine/{id}/ownership-ready',    [VitrineController::class, 'confirmOwnershipCode'],  $vitrineAuthCSRF);
 $r->post('/vitrine/{id}/confirm',          [VitrineController::class, 'confirmDelivery'],$vitrineAuthCSRF);
 $r->post('/vitrine/{id}/dispute',          [VitrineController::class, 'dispute'],        $vitrineAuthCSRF);
+$r->get('/vitrine/{id}/dispute/messages',  [VitrineController::class, 'disputeMessages'], $vitrineAuth);
+$r->post('/vitrine/{id}/dispute/message',  [VitrineController::class, 'disputeMessage'],  $vitrineAuthCSRF);
 $r->post('/vitrine/{id}/watch',            [VitrineController::class, 'watch'],          $vitrineAuthCSRF);
-// redirect قدیمی → vitrine (backward compat)
-$r->get('/online-store',              [VitrineController::class, 'index'],       $vitrineAuth);
-$r->get('/online-store/sell',         [VitrineController::class, 'myListings'],  $vitrineAuth);
-$r->get('/online-store/my-purchases', [VitrineController::class, 'myPurchases'], $vitrineAuth);
-
 // ── تبلیغ سئو (کاربر) ────────────────────────────────────────────────────────
-$r->get('/seo-ad',               [SeoAdController::class, 'index'],  $auth);
-$r->get('/seo-ad/create',        [SeoAdController::class, 'create'], $auth);
-$r->post('/seo-ad/store',        [SeoAdController::class, 'store'],  $authCSRF);
-$r->get('/seo-ad/{id}',          [SeoAdController::class, 'show'],   $auth);
-$r->post('/seo-ad/{id}/pause',   [SeoAdController::class, 'pause'],  $authCSRF);
-$r->post('/seo-ad/{id}/resume',  [SeoAdController::class, 'resume'], $authCSRF);
-$r->get('/seo-ad/{id}/export-csv',  [SeoAdController::class, 'exportCsv'], $auth);
+// REMOVED: User SEO advertiser routes unified under /ads (AdsController)
+// All SEO ad creation/management now goes through /ads/create (wizard)
 
 // Banners now routed via banner-request in routes/user.php
 
@@ -134,16 +146,15 @@ $r->get('/seo-ad/{id}/export-csv',  [SeoAdController::class, 'exportCsv'], $auth
 // ════════════════════════════════════════════════════════════════════════════
 
 // ── پیش‌بینی (ادمین) ─────────────────────────────────────────────────────────
-$r->get('/admin/prediction',                     [AdminPredictionController::class, 'index'],       $admin);
-$r->get('/admin/prediction/create',              [AdminPredictionController::class, 'create'],      $admin);
-$r->post('/admin/prediction/store',              [AdminPredictionController::class, 'store'],       $adminCSRF);
-$r->get('/admin/prediction/{id}',                [AdminPredictionController::class, 'show'],        $admin);
-$r->post('/admin/prediction/{id}/settle',        [AdminPredictionController::class, 'settle'],      $adminCSRF);
-$r->post('/admin/prediction/{id}/update',        [AdminPredictionController::class, 'update'],      $adminCSRF);
-$r->post('/admin/prediction/{id}/cancel',        [AdminPredictionController::class, 'cancel'],      $adminCSRF);
-$r->post('/admin/prediction/{id}/close-betting', [AdminPredictionController::class, 'closeBetting'],$adminCSRF);
+$r->get('/admin/prediction',                     [AdminPredictionController::class, 'index'],       $admin);     // PRIMARY / ADMIN_ONLY / MODERN_LIST
+$r->get('/admin/prediction/create',              [AdminPredictionController::class, 'create'],      $admin);     // PRIMARY / ADMIN_ONLY / CREATE_FORM
+$r->post('/admin/prediction/store',              [AdminPredictionController::class, 'store'],       $adminCSRF); // PRIMARY_ACTION / ADMIN_ONLY
+$r->get('/admin/prediction/{id}',                [AdminPredictionController::class, 'show'],        $admin);     // PRIMARY_DETAIL / ADMIN_ONLY
+$r->post('/admin/prediction/{id}/settle',        [AdminPredictionController::class, 'settle'],      $adminCSRF); // PRIMARY_ACTION / ADMIN_SETTLEMENT
+$r->post('/admin/prediction/{id}/update',        [AdminPredictionController::class, 'update'],      $adminCSRF); // PRIMARY_ACTION / ADMIN_ONLY
+$r->post('/admin/prediction/{id}/cancel',        [AdminPredictionController::class, 'cancel'],      $adminCSRF); // PRIMARY_ACTION / ADMIN_REFUND
+$r->post('/admin/prediction/{id}/close-betting', [AdminPredictionController::class, 'closeBetting'],$adminCSRF); // PRIMARY_ACTION / ADMIN_ONLY
 
-// ── فروشگاه آنلاین (ادمین) ───────────────────────────────────────────────────
 // ── ادمین ویترین ─────────────────────────────────────────────────────────────
 $r->get('/admin/vitrine',                    [AdminVitrineController::class, 'index'],       $admin);
 $r->get('/admin/vitrine/settings',           [AdminVitrineController::class, 'settings'],    $admin);
@@ -154,14 +165,10 @@ $r->get('/admin/vitrine/{id}/dispute',       [AdminVitrineController::class, 'sh
 $r->post('/admin/vitrine/{id}/resolve',      [AdminVitrineController::class, 'resolve'],     $adminCSRF);
 $r->post('/admin/vitrine/{id}/release',      [AdminVitrineController::class, 'releaseFunds'],$adminCSRF);
 $r->post('/admin/vitrine/{id}/refund',       [AdminVitrineController::class, 'refund'],      $adminCSRF);
-// redirect قدیمی → vitrine
-$r->get('/admin/online-store',               [AdminVitrineController::class, 'index'],       $admin);
-
+// FIX-R61 (پین R49WiringPins): مسیر گزارش‌های تخلف ویترین تا این رفع ثبت نشده
+// بود — کنترلر/ویو/لینکِ صفحهٔ مدیریت همگی موجود بودند ولی صفحه عملاً مرده بود.
+$r->get('/admin/vitrine/reports',            [AdminVitrineController::class, 'reports'],     $admin);
 // ── تبلیغ سئو (ادمین) ────────────────────────────────────────────────────────
-$r->get('/admin/seo-ad',                   [AdminSeoAdController::class, 'index'],   $admin);
-$r->post('/admin/seo-ad/{id}/approve',     [AdminSeoAdController::class, 'approve'], $adminCSRF);
-$r->post('/admin/seo-ad/{id}/reject',      [AdminSeoAdController::class, 'reject'],  $adminCSRF);
-$r->post('/admin/seo-ad/{id}/pause',       [AdminSeoAdController::class, 'pause'],   $adminCSRF);
 
 // ── لاگ فعالیت‌ها (route گمشده: activityLogs) ────────────────────────────────
 $r->get('/admin/logs/activity', [AdminLogController::class, 'activityLogs'], $admin);
@@ -173,26 +180,30 @@ $r->get('/admin/fraud', [FraudDashboardController::class, 'index'], $admin);
 // /admin/captcha/settings از طریق SystemSettingController سرو می‌شود
 // چون فرم آن به /admin/settings/update پست می‌کند (بررسی view تأیید کرد)
 // ریدایرکت ساده به صفحه تنظیمات:
-$r->get('/admin/captcha/settings', function() {
-    app()->response->redirect(url('/admin/settings?section=captcha'));
-}, $admin);
-
+// 🛡️ FIX-CAPTCHA-SETTINGS: پارامتر قبلاً ?section=captcha بود اما index()
+// فقط پارامتر category را می‌خواند؛ نتیجه فرام می‌افتاد روی تب «عمومی».
+// تب 'captcha' اکنون در SystemSettingController + seed کلیدها اضافه شد.
+$r->get('/admin/captcha/settings', [\App\Controllers\Admin\SystemSettingController::class, 'captchaSettings'], $admin); // FIX-X112: closure → controller
 
 // ════════════════════════════════════════════════════════════════════════════
 // WALLET SHORTCUTS — مسیرهای کوتاه که view ها مستقیم استفاده می‌کنند
 // ════════════════════════════════════════════════════════════════════════════
 
-
 // واریز دستی — shortcut
 $r->get('/manual-deposit/create',   [ManualDepositController::class, 'create'], $auth);
 
 // واریز کریپتو — shortcut
-$r->get('/crypto-deposit/create',   [CryptoDepositController::class, 'create'], $auth);
+// 🛡️ FIX-S19-1: shortcut باید همان گیت فیچر مسیر canonical /wallet/deposit/crypto را
+// داشته باشد — قبلاً فقط $auth بود؛ کاربر بدون فیچر crypto_deposit می‌توانست از
+// درِ کوتاه صفحهٔ واریز کریپتو را باز کند (نقض پاریتی گیت فیچر).
+$r->get('/crypto-deposit/create',   [CryptoDepositController::class, 'create'], array_merge($auth, [\App\Middleware\RequireFeature::class . ':crypto_deposit']));
 
 // برداشت — shortcut
 $r->get('/withdrawal/create',       [WithdrawalController::class, 'create'],     $auth);
-$r->post('/withdrawal/challenge/request', [WithdrawalController::class, 'requestWithdrawalChallenge'], $authCSRF);
-$r->post('/withdrawal/challenge/verify',  [WithdrawalController::class, 'verifyWithdrawalChallenge'],  $authCSRF);
+// 🛡️ FIX #5 (P2): روت‌های challenge (OTP) حذف شدند — کنترلرشان خالی بود، در
+// جریان store هیچ چکی روی چالش وجود نداشت و پاسخِ 200ِ خالی، این توهم را می‌ساخت
+// که چالش OTP فعال است. تا زمانی که OTP واقعی پیاده شود، روت ثبت نمی‌شود
+// (حذف روت → 404، برخلاف 200ِ خالیِ قبلی، گمراه‌کننده نیست).
 
 // ════════════════════════════════════════════════════════════════════════════
 // BANK CARDS — مسیرهای GET برای ایجاد/نمایش در user.php موجودند
@@ -203,4 +214,4 @@ $r->post('/withdrawal/challenge/verify',  [WithdrawalController::class, 'verifyW
 // ════════════════════════════════════════════════════════════════════════════
 
 // vote لاتاری از داشبورد (fetch مستقیم)
-$r->post('/user/lottery/vote',   [UserLotteryController::class, 'vote'],  $authCSRF);
+$r->post('/user/lottery/vote',   [UserLotteryController::class, 'vote'],  array_merge($authCSRF, [\App\Middleware\RequireFeature::class . ':lottery']));

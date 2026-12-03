@@ -1,0 +1,290 @@
+version: '3.8'
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FIX-M3-03: the app refuses to boot without APP_KEY / SECURITY_API_TOKEN_SECRET
+# (bootstrap fail-closed) and WEBHOOK_SECRET + a real APP_URL (EnvValidator +
+# config/oauth.php in production). These MUST be provided for every service that
+# boots the application (app, workers, scheduler) — the image ships no .env
+# (.dockerignore) and Compose does not inject a host .env into containers.
+# FIX-M3-15: base images pinned to immutable minor tags (no :latest/:alpine).
+# Required host env (e.g. deploy/docker/.env): APP_KEY, SECURITY_API_TOKEN_SECRET,
+#   WEBHOOK_SECRET, APP_URL, DB_PASS, DB_ROOT_PASSWORD, REDIS_PASSWORD.
+# ─────────────────────────────────────────────────────────────────────────────
+
+x-app-env: &app-env
+  APP_ENV: production
+  APP_DEBUG: "false"
+  # FIX-M3-03: boot-critical secrets/URL — fail fast with an explicit message
+  APP_KEY: ${APP_KEY:?set APP_KEY in .env (64 hex chars)}
+  SECURITY_API_TOKEN_SECRET: ${SECURITY_API_TOKEN_SECRET:?set SECURITY_API_TOKEN_SECRET in .env}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in .env}
+  APP_URL: ${APP_URL:?set APP_URL in .env (https://your-domain)}
+
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    container_name: chortke-app
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      <<: *app-env
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: chortke
+      DB_USER: chortke_user
+      DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # FIX-9a-2: QUEUE_DRIVER نام کانونیکال درایور صف است (QUEUE_CONNECTION فقط
+      # به‌عنوان fallback منسوخ در config خوانده می‌شود).
+      QUEUE_DRIVER: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - chortke_storage:/var/www/chortke/storage
+    networks:
+      - frontend
+      - backend
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "2.0"
+        reservations:
+          memory: 256M
+
+  # Background workers (separate containers = horizontal scaling)
+  worker-queue:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    container_name: chortke-worker-queue
+    command: php cli.php queue:work --daemon --sleep=1 --tries=3
+    environment:
+      <<: *app-env
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: chortke
+      DB_USER: chortke_user
+      DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # FIX-9a-2: کانونیکال QUEUE_DRIVER (قبلاً QUEUE_CONNECTION بی‌اثر بود)
+      QUEUE_DRIVER: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+        reservations:
+          memory: 128M
+
+  worker-outbox:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    container_name: chortke-worker-outbox
+    command: php cli.php outbox:publish --limit=100 --sleep=5
+    environment:
+      <<: *app-env
+      DB_HOST: db
+      # FIX-S22: outbox worker reads events from the database — full DB env
+      # is mandatory (missing credentials caused a crash-loop here).
+      DB_PORT: 3306
+      DB_NAME: chortke
+      DB_USER: chortke_user
+      DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # FIX-M3-03: outbox پابلیش صف می‌کند — بدون QUEUE_DRIVER کانونیکال،
+      # درایور پیش‌فرض database می‌شد و صف publisher/consumer دوشاخه می‌شد.
+      QUEUE_DRIVER: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
+
+  worker-dlq:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    container_name: chortke-worker-dlq
+    command: php cli.php dlq:work --limit=50 --sleep=10
+    environment:
+      <<: *app-env
+      DB_HOST: db
+      # FIX-S22: dlq worker reads failed_jobs from the database — full DB env
+      # is mandatory (missing credentials caused a crash-loop here).
+      DB_PORT: 3306
+      DB_NAME: chortke
+      DB_USER: chortke_user
+      DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # FIX-M3-03: retry/DLQ جاب‌ها را دوباره به صف پابلیش می‌کند — QUEUE_DRIVER لازم است.
+      QUEUE_DRIVER: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
+
+  # Scheduler — crontab-based (not while+sleep)
+  scheduler:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    container_name: chortke-scheduler
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        # FIX-36/F-A24a-02 (راند R36-W2-D): crontab باید در spool واقعی crond نصب‌شده
+        # بنشیند. Dockerfile پکیج dcron دبیان را نصب می‌کند و spool آن
+        # /var/spool/cron/crontabs است (الگوی /etc/crontabs مال busybox crond آلپاین است
+        # که در این ایمیج نیست) → نوشتن صرف در /etc/crontabs یعنی cron.php هرگز اجرا
+        # نمی‌شد (کانتینر «سالم» به‌نظر می‌رسید). محافظه‌کارانه: crontab در «هر دو» مسیر
+        # نصب می‌شود تا با تغییر crond ایمیج هم سالم بماند.
+        mkdir -p /var/spool/cron/crontabs /etc/crontabs
+        echo '* * * * * php /var/www/chortke/cron.php >> /var/log/chortke/cron.log 2>&1' | tee /etc/crontabs/www-data /var/spool/cron/crontabs/www-data > /dev/null
+        chown www-data:www-data /etc/crontabs/www-data /var/spool/cron/crontabs/www-data
+        chmod 600 /etc/crontabs/www-data /var/spool/cron/crontabs/www-data
+        crond -f -l 2
+    environment:
+      <<: *app-env
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: chortke
+      DB_USER: chortke_user
+      DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+        reservations:
+          memory: 64M
+
+  db:
+    image: mariadb:11.8
+    container_name: chortke-db
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in .env}
+      MARIADB_DATABASE: chortke
+      MARIADB_USER: chortke_user
+      MARIADB_PASSWORD: ${DB_PASS:?set DB_PASS in .env}
+    volumes:
+      - chortke_db_data:/var/lib/mysql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+        reservations:
+          memory: 512M
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: chortke-redis
+    # FIX-M3-15: pin to a minor tag (was redis:7-alpine).
+    # FIX-M3-12: the password never appears as a command-line argument (it was
+    # visible via `docker inspect` and `ps` inside the container). The shell
+    # expands $REDIS_PASSWORD from the container environment at runtime; the
+    # compose file only ever contains the variable NAME.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server
+        --appendonly yes
+        --requirepass "$$REDIS_PASSWORD"
+        --maxmemory 512mb
+        --maxmemory-policy allkeys-lru
+    healthcheck:
+      # FIX-M3-12: CMD-SHELL + $$REDIS_PASSWORD passthrough (no secret in inspect)
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: "1.0"
+        reservations:
+          memory: 128M
+
+volumes:
+  chortke_db_data:
+  chortke_storage:
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    # SECURITY: isolated egress-free network — db/redis have no internet access
+    internal: true

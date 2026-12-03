@@ -14,7 +14,9 @@ if (!function_exists('csrf_token')) {
 if (!function_exists('csrf_field')) {
     function csrf_field(): string
     {
-        $tokenName = config('csrf.token_name') ?? '_csrf_token';
+        // FIX-M2M15: نام توکن از قرارداد مرکزی Core\CSRF::TOKEN_NAME —
+        // config-driven name drift دیگر ممکن نیست (verifier همین ثابت را می‌پذیرد)
+        $tokenName = \Core\CSRF::TOKEN_NAME;
         return '<input type="hidden" name="' . e($tokenName) . '" value="' . e(csrf_token()) . '">';
     }
 }

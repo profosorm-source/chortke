@@ -11,5 +11,6 @@ return [
     'password' => env('REDIS_PASSWORD', null),
     'db'       => (int)env('REDIS_DB', 0),
     'timeout'  => (float)env('REDIS_TIMEOUT', 1.5),
+    'retry_interval' => (int)env('REDIS_RETRY_INTERVAL', 100), // ارتقای تاب‌آوری کلاستر ردیس جهت اتصال مجدد پایدار در زمان سوییچینگ نودها
     'prefix'   => env('REDIS_PREFIX', 'chortke'),
 ];

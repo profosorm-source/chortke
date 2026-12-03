@@ -2,61 +2,14 @@
 
 /**
  * توابع کمکی امنیتی
+ *
+ * W4-A (F-A24a-04 cleanup): خانوادهٔ مردهٔ escape_html/escape_js/escape_url/escape_css/
+ * sanitize/is_valid_ip/get_real_ip/secure_hash/is_strong_password با ساین-آف کارفرما حذف شد.
+ * کانونی‌ها: e()/sanitize_url، JSON-encode، get_client_ip، hash_hmac+secure_key، PasswordPolicy.
  */
 
-if (!function_exists('escape_html')) {
-    function escape_html(string $str): string
-    {
-        return htmlspecialchars($str, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-    }
-}
-
-if (!function_exists('escape_js')) {
-    function escape_js(string $str): string
-    {
-        return json_encode($str, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
-    }
-}
-
-if (!function_exists('escape_url')) {
-    function escape_url(string $str): string
-    {
-        return rawurlencode($str);
-    }
-}
-
-if (!function_exists('escape_css')) {
-    function escape_css(string $str): string
-    {
-        return preg_replace('/[^a-zA-Z0-9\-_]/', '', $str);
-    }
-}
-
-if (!function_exists('sanitize')) {
-    function sanitize(mixed $input): mixed
-    {
-        if (is_array($input)) {
-            return array_map('sanitize', $input);
-        }
-        if (is_string($input)) {
-            if (function_exists('config') && config('app.env') !== 'production') {
-                @trigger_error('sanitize() is deprecated. Use context-specific escape_*() functions instead.', E_USER_DEPRECATED);
-            }
-            return escape_html(strip_tags(trim($input)));
-        }
-        return $input;
-    }
-}
-
-if (!function_exists('is_valid_ip')) {
-    function is_valid_ip(string $ip): bool
-    {
-        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
-    }
-}
-
-if (!function_exists('get_real_ip')) {
-    function get_real_ip(): string
+if (!function_exists('client_ip')) {
+    function client_ip(): string
     {
         return get_client_ip();
     }
@@ -72,110 +25,14 @@ if (!function_exists('get_user_agent')) {
 if (!function_exists('secure_key')) {
     function secure_key(): string
     {
-        $key = config('app.key');
-        if (empty($key) || strlen($key) < 32 || $key === 'default_key') {
+        $configured = config('app.key');
+        $key = is_string($configured) && $configured !== ''
+            ? $configured
+            : env('APP_KEY', '');
+        if (!is_string($key) || strlen($key) < 32 || $key === 'default_key') {
             throw new \RuntimeException('Secure application key (APP_KEY) is not properly configured.');
         }
         return (string)$key;
-    }
-}
-
-if (!function_exists('secure_hash')) {
-    function secure_hash(string $data, string $algo = 'sha256'): string
-    {
-        $key = secure_key();
-        $allowedAlgos = ['sha256', 'sha384', 'sha512', 'blake2b'];
-        if (!in_array($algo, $allowedAlgos, true)) $algo = 'sha256';
-        return hash_hmac($algo, $data, $key);
-    }
-}
-
-if (!function_exists('get_trace_context')) {
-    function get_trace_context(): array
-    {
-        $traceId = $_SERVER['TRACE_ID'] ?? $_SERVER['HTTP_X_B3_TRACEID'] ?? $_SERVER['HTTP_X_CORRELATION_ID'] ?? bin2hex(random_bytes(16));
-        $spanId = $_SERVER['SPAN_ID'] ?? $_SERVER['HTTP_X_B3_SPANID'] ?? bin2hex(random_bytes(8));
-        $parentId = $_SERVER['PARENT_SPAN_ID'] ?? $_SERVER['HTTP_X_B3_PARENTSPANID'] ?? null;
-
-        return [
-            'trace_id' => $traceId,
-            'span_id' => $spanId,
-            'parent_span_id' => $parentId,
-        ];
-    }
-}
-
-if (!function_exists('trace_headers')) {
-    function trace_headers(): array
-    {
-        $traceContext = get_trace_context();
-        return [
-            'X-B3-TraceId: ' . $traceContext['trace_id'],
-            'X-B3-SpanId: ' . $traceContext['span_id'],
-            'X-B3-ParentSpanId: ' . ($traceContext['parent_span_id'] ?? ''),
-            'X-B3-Sampled: 1',
-            'X-Request-Id: ' . ($_SERVER['REQUEST_ID'] ?? $traceContext['trace_id']),
-        ];
-    }
-}
-
-if (!function_exists('is_strong_password')) {
-    function is_strong_password(string $password): bool
-    {
-        // حداقل طول
-        if (strlen($password) < 8) {
-            return false;
-        }
-        
-        // حداکثر طول
-        if (strlen($password) > 128) {
-            return false;
-        }
-        
-        // حروف بزرگ
-        if (!preg_match('/[A-Z]/', $password)) {
-            return false;
-        }
-        
-        // حروف کوچک
-        if (!preg_match('/[a-z]/', $password)) {
-            return false;
-        }
-        
-        // اعداد
-        if (!preg_match('/[0-9]/', $password)) {
-            return false;
-        }
-        
-        // کاراکترهای خاص
-        if (!preg_match('/[\W_]/', $password)) {
-            return false;
-        }
-        
-        // بررسی الگوهای رایج و ضعیف
-        $commonPasswords = [
-            '12345678', 'password', 'qwerty', '123456789',
-            'abc123', 'password1', '1234567890', 'pass1234'
-        ];
-        
-        if (in_array(strtolower($password), $commonPasswords, true)) {
-            return false;
-        }
-        
-        // بررسی تکرار کاراکترها (مثل aaaa, 1111)
-        if (preg_match('/(.)\1{3,}/', $password)) {
-            return false;
-        }
-        
-        // بررسی الگوهای Keyboard (qwerty, asdf)
-        $keyboardPatterns = ['qwerty', 'asdf', 'zxcv', '1234', 'abcd'];
-        foreach ($keyboardPatterns as $pattern) {
-            if (stripos($password, $pattern) !== false) {
-                return false;
-            }
-        }
-        
-        return true;
     }
 }
 
@@ -226,15 +83,146 @@ if (!function_exists('ip_in_range')) {
             
             return ($ipLong & $mask) === ($subnetLong & $mask);
         }
-        
+
         return false;
     }
 }
 
+if (!function_exists('is_trusted_proxy_peer')) {
+    /**
+     * FIX-M1M4 + FIX-M2M16 (گزارش‌های ماژول ۱ و ۲): سیاست واحدِ trusted-proxy —
+     * تک منبع حقیقت برای همهٔ مصرف‌کننده‌های هدرهای فورواردشده (Client-IP،
+     * X-Forwarded-Proto، X-Forwarded-Host، UrlGenerator origin، HttpsMiddleware،
+     * front-controller). قبلاً هر مسیر policy خودش را داشت:
+     *   - helpers/security.php گات opt-in مستقل TRUST_PROXY_HEADERS داشت
+     *   - Request::isSecure فقط peer check با پیش‌فرض متفاوت
+     *   - public/index.php رنج خصوصی هاردکد (172.* وسیع‌تر از RFC1918 172.16/12)
+     *   - UrlGenerator هیچ گاتی نداشت
+     *
+     * قرارداد: peer مستقیم (REMOTE_ADDR) باید در app.trusted_proxies (پیش‌فرض
+     * loopback) باشد؛ فهرست خالی یعنی هیچ proxy معتبر نیست (fail-closed).
+     * هدرهای سمت‌کلاینت (Client-IP) گات سخت‌گیرانهٔ TRUST_PROXY_HEADERS جداگانه
+     * دارند (در get_client_ip) — این تابع فقط «اعتماد به peer» را تعریف می‌کند.
+     */
+    function is_trusted_proxy_peer(?string $remoteAddr = null): bool
+    {
+        $remoteAddr = $remoteAddr ?? ($_SERVER['REMOTE_ADDR'] ?? '');
+        if (!filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+            return false;
+        }
+
+        /** @var array<int, string> $trustedProxies */
+        $trustedProxies = (array)config('app.trusted_proxies', ['127.0.0.1']);
+        if ($trustedProxies === []) {
+            return false;
+        }
+
+        foreach ($trustedProxies as $proxy) {
+            if (ip_in_range($remoteAddr, trim(str_value($proxy)))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
+if (!function_exists('is_allowed_origin_host')) {
+    /**
+     * FIX-M1M4 (گزارش ماژول ۱، M4): allowlist هاست برای origin حساس در محیط‌های
+     * غیر-production (مبنای CSRF origin-check و redirect same-origin).
+     * FIX-M1BR05 (سناریوی مرورگری M1-BR-05): اگر app.allowed_hosts پیکربندی نشده
+     * باشد، به‌جای fail-open (پذیرش هر Host — باعث بازتاب Host مهاجم در URLهای
+     * مطلق صفحه می‌شد) به مجموعهٔ امن پیش‌فرض loopback + میزبان APP_URL
+     * fail-closed می‌شود؛ میزبان‌های دیگر (پیش‌نمایش/پراکسی) باید صریح در
+     * APP_ALLOWED_HOSTS اعلام شوند.
+     */
+    function is_allowed_origin_host(string $host): bool
+    {
+        $host = strtolower(preg_replace('/:\d{1,5}$/', '', $host) ?? $host);
+        $allowed = array_filter(array_map('trim', (array)config('app.allowed_hosts', [])));
+        if ($allowed === []) {
+            // FIX-M1BR05: allowlist پیکربندی‌نشده ⇒ fail-closed به مجموعهٔ امن پیش‌فرض
+            // (loopback + میزبان canonical APP_URL). رفتار قبلی fail-open بود و Host
+            // مهاجم در URLهای مطلق صفحه بازتاب می‌یافت (سناریوی مرورگری M1-BR-05:
+            // http://evil.example.com/login در خروجی رندر شده بود). برای میزبان‌های
+            // پیش‌نمایش/پراکسی غیر-loopback، APP_ALLOWED_HOSTS باید صریح تنظیم شود.
+            $allowed = ['localhost', '127.0.0.1', '::1'];
+            $appHost = strtolower((string)parse_url((string)config('app.url', ''), PHP_URL_HOST));
+            if ($appHost !== '' && !in_array($appHost, $allowed, true)) {
+                $allowed[] = $appHost;
+            }
+        }
+        foreach ($allowed as $candidate) {
+            if (strtolower(trim((string)$candidate)) === $host) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('is_acceptable_secret')) {
+    /**
+     * FIX-M1M18 (گزارش ماژول ۱، M18): قرارداد واحد قوت secret — فقط طول ≥۳۲
+     * قبلاً ملاک بود و مقدار تکراری/حدس‌پذیر ۳۲ کاراکتری هم قبول می‌شد.
+     * ① طول ≥ ۳۲؛ ② قالب hex یا base64-charset (بدون کنترل‌کده/فارسی/فاصله)؛
+     * ③ حداقل تنوع کاراکتر (secret تصادفی واقعی distinct بالا دارد؛ «aaaa…»
+     * و الگوهای تکراری رد می‌شوند). مقدار جاری .env با هر سه شرط سازگار است.
+     */
+    function is_acceptable_secret(string $secret): bool
+    {
+        $len = strlen($secret);
+        if ($len < 32) {
+            return false;
+        }
+        $normalized = strtolower($secret);
+        if ($normalized === 'default_key' || $normalized === 'change_me' || $normalized === 'secret') {
+            return false;
+        }
+        // قالب: hex مستقیم/uuid-like یا base64/base64url با جداکننده‌های متعارف
+        $isHex = preg_match('/^[a-f0-9\-]{32,}$/i', $secret) === 1;
+        $isB64 = preg_match('/^[A-Za-z0-9+\/=_\-\.]{32,}$/', $secret) === 1;
+        if (!$isHex && !$isB64) {
+            return false;
+        }
+        // حداقل تنوع کاراکتر — آستانهٔ ۱۲ ردِ الگوهای بدوی بدون شکستن secretهای واقعی
+        if (count(count_chars($secret, 1)) < 12) {
+            return false;
+        }
+        return true;
+    }
+}
+
 if (!function_exists('get_client_ip')) {
+    /**
+     * FIX-36/F-A9b-01 (راند R36-W2-D): هدرهای فورواردشدهٔ Client-IP (CF-Connecting-IP /
+     * True-Client-IP / X-Real-IP / X-Forwarded-For) فقط وقتی خوانده می‌شوند که:
+     *   ① peer مستقیم (REMOTE_ADDR) در trusted_proxies باشد (گات قدیمی — حفظ شد)، «و»
+     *   ② TRUST_PROXY_HEADERS=true به‌صراحت در env ست شده باشد (گات جدید — پیش‌فرض OFF).
+     *
+     * پیش از این فیکس، شرط ① به‌صورت ضمنی localhost/CDN بود (TRUSTED_PROXIES پیش‌فرض
+     * 127.0.0.1)؛ یعنی با هر peer معتمدِ غیر-CF که هدرهای سمت‌کلاینت را overwrite
+     * نمی‌کرد (nginx ساده/LB)، کلاینت می‌توانست CF-Connecting-IP/X-Real-IP خودش را
+     * جعل کند → بایپس rate-limit/سیگنال تقلب (گیت IP پرداخت fail-closed است و نمی‌شکست).
+     * پیش‌فرض OFF یعنی بدون opt-in صریح، منبع حقیقت همیشه REMOTE_ADDR است.
+     *
+     * دیپلوی CF موجود (پشت tunnel لوکال): پس از ارزیابی اینکه peerِ لبه هدرهای
+     * کلاینت را strip/overwrite می‌کند، TRUST_PROXY_HEADERS=true را در env ست کنید
+     * تا رفتار قبلی (خواندن زنجیرهٔ هدر با پیمایش راست‌به‌چپ) دقیقاً برگردد.
+     */
     function get_client_ip(): string
     {
         $remoteAddr = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+
+        $trustProxyHeaders = filter_var(
+            env('TRUST_PROXY_HEADERS', config('app.trust_proxy_headers', false)),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        if (!$trustProxyHeaders) {
+            return filter_var($remoteAddr, FILTER_VALIDATE_IP) ? $remoteAddr : '0.0.0.0';
+        }
+
         $trustedProxies = (array)config('app.trusted_proxies', []);
         if (empty($trustedProxies)) {
             $trustedProxies = ['127.0.0.1', '::1'];
@@ -290,7 +278,6 @@ if (!function_exists('generate_device_fingerprint')) {
     function generate_device_fingerprint(): string
     {
         $ip = get_client_ip();
-        $sessionId = session_id() ?: 'unknown';
         $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? 'unknown';
         $acceptLang = $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? 'unknown';
 
@@ -312,9 +299,16 @@ if (!function_exists('generate_device_fingerprint')) {
             $ipMasked = implode(':', array_slice($parts, 0, 3)) . ':0:0:0:0:0';
         }
 
+        // FIX-R36-W3 (F-A24a-09): session_id از ترکیب هش حذف شد (نسخهٔ v2 fingerprint) —
+        // با session_id در هش، همان دستگاه در هر نشست/رفرش اثر انگشت متفاوت می‌ساخت:
+        // (۱) کلید rate-limit مبتنی بر fingerprint (مثلاً SearchController) با هر
+        // رفرش نشست دور زدنی می‌شد؛ (۲) device_fingerprint ثبت‌شده در
+        // تراکنش‌ها/KYC بین نشست‌های یک کاربر قابل هم‌بستگی نبود. مسیر real
+        // device-block/ATO از BrowserFingerprintService سمت کلاینت می‌گذرد (دامنهٔ
+        // A10) و با این تغییر بی‌تأثیر است. ⚠️ سازگاری: مقادیر ذخیره‌شدهٔ قبلی با
+        // نسخهٔ جدید match نمی‌شوند (انتظار‌رفته و مقصود فیکس است).
         $components = [
             $ipMasked,
-            $sessionId,
             $browserFamily,
             substr($acceptLang, 0, 5),
             secure_key(), // Application key salt
@@ -329,7 +323,17 @@ if (!function_exists('get_request_id')) {
     {
         static $requestId = null;
         if ($requestId === null || $reset) {
-            if (isset($_SERVER['HTTP_X_REQUEST_ID']) && preg_match('/^[a-zA-Z0-9\-_]{8,64}$/', $_SERVER['HTTP_X_REQUEST_ID'])) {
+            // FIX-S4-PIN (هم‌راستاسازی): REQUEST_ID سمت-سرور — مقداری که bootstrap
+            // (FIX-S4-7) با الگوی canonical اعتبارسنجی و TracingMiddleware پس از
+            // sanitize در آن می‌نویسد — بر هدر خام کلاینت مقدم است. پیش از این
+            // هدر اولویت داشت و مقدار resolve-شدهٔ middleware را دور می‌زد.
+            $serverResolved = $_SERVER['REQUEST_ID'] ?? null;
+            if (is_string($serverResolved)
+                && $serverResolved !== ''
+                && preg_match('/^[\w.\-:]{1,128}$/', $serverResolved) === 1
+            ) {
+                $requestId = $serverResolved;
+            } elseif (isset($_SERVER['HTTP_X_REQUEST_ID']) && preg_match('/^[a-zA-Z0-9\-_]{8,64}$/', $_SERVER['HTTP_X_REQUEST_ID'])) {
                 $requestId = $_SERVER['HTTP_X_REQUEST_ID'];
             } else {
                 $requestId = sprintf('REQ_%s_%s', date('YmdHis'), bin2hex(random_bytes(8)));
@@ -343,9 +347,27 @@ if (!function_exists('get_request_id')) {
 if (!function_exists('get_trace_context')) {
     function get_trace_context(): array
     {
-        $traceId = $_SERVER['HTTP_X_TRACE_ID'] ?? ($_SERVER['REQUEST_ID'] ?? get_request_id());
-        $spanId = $_SERVER['HTTP_X_SPAN_ID'] ?? bin2hex(random_bytes(8));
-        $parentSpanId = $_SERVER['HTTP_X_PARENT_SPAN_ID'] ?? null;
+        // FIX-S4-1: هدرهای ردیابیِ کنترل‌شده توسط کاربر (X-Trace-Id/X-Span-Id/X-Parent-Span-Id)
+        // قبلاً بدون اعتبارسنجی به context لاگ‌ها و هدرهای پاسخ جریان می‌یافتند؛ در حالی که
+        // get_request_id برای X-Request-Id الگوی سخت‌گیرانه دارد. الگوی canonical این‌جا
+        // هم‌راستا با ExceptionHandler::fallbackTraceId است: طول ≤۱۲۸ و فقط
+        // حروف/رقم/زیرخط/نقطه/خط‌تیره/دونقطه. مقدار نامعتبر → تولید/حذف امن
+        // (ضد تزریق لاگ، ضد سیل‌آب حجمی، حفظ UTF-8 معتبر برای json_encode).
+        $sanitize = static function (mixed $candidate): ?string {
+            if (!is_string($candidate)) {
+                return null;
+            }
+            $candidate = trim($candidate);
+            return ($candidate !== '' && preg_match('/^[\w.\-:]{1,128}$/', $candidate) === 1)
+                ? $candidate
+                : null;
+        };
+
+        $traceId = $sanitize($_SERVER['HTTP_X_TRACE_ID'] ?? null)
+            ?? $sanitize($_SERVER['REQUEST_ID'] ?? null)
+            ?? get_request_id();
+        $spanId = $sanitize($_SERVER['HTTP_X_SPAN_ID'] ?? null) ?? bin2hex(random_bytes(8));
+        $parentSpanId = $sanitize($_SERVER['HTTP_X_PARENT_SPAN_ID'] ?? null);
 
         return [
             'trace_id' => $traceId,
@@ -377,15 +399,124 @@ if (!function_exists('sanitize_url')) {
     {
         if (empty($url)) return '#';
         $url = trim((string)$url);
-        
+
+        // R33 (دفاع عمقی): کاراکتر کنترلی در URL مشروع نیست؛ مرورگرها \t/\n/\r را از
+        // href حذف می‌کنند (ترفند java\tscript:) — صریح رد می‌شود.
+        if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+            return '#';
+        }
+
         $parsed = parse_url($url);
         $scheme = isset($parsed['scheme']) ? strtolower($parsed['scheme']) : '';
-        
+
         if (!in_array($scheme, ['http', 'https'])) {
             return '#';
         }
-        
+
         return htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 🛡️ FIX-R3-F5 (P2 — R3 Ads/AdTube): اعتبارسنجی واقعی لینک یوتیوب با allowlist
+// ───────────────────────────────────────────────────────────────────────────
+// الگوی قبلی (فقط regex «youtube.com یا youtu.be در هر جای رشته») دامنه‌های
+// مهاجم مثل https://evil.tld/?x=youtube.com را می‌پذیرفت؛ sanitize_url هم فقط
+// scheme را محدود می‌کند نه host را. این دو تابع منبع واحد allowlist هستند:
+//  - youtube_video_id:  استخراج شناسهٔ ۱۱ کاراکتری فقط از هاست‌های مجاز (https)
+//    و مسیرهای کانونی (/watch?v=، youtu.be/<id>، /shorts، /embed، /live)
+//  - youtube_watch_link_allowed: اجازهٔ «لینک خارجی» (fallback) فقط روی
+//    همان هاست‌های مجاز با https — مصرف‌کننده: views/user/adtube/execute.php
+// توجه: sanitize_url دست‌نخورده ماند؛ سایر مصرف‌کننده‌ها (لینک اثبات/پروفایل/…)
+// URLهای دلخواهِ مشروع دارند و نباید به allowlist یوتیوب محدود شوند.
+// ═══════════════════════════════════════════════════════════════════════════
+
+if (!function_exists('youtube_allowed_hosts')) {
+    /**
+     * هاست‌های مجاز یوتیوب (قرارداد ردیف ۲۰۰ گزارش R3 — بدون wildcard/زیر‌دامنهٔ دلخواه).
+     *
+     * @return list<string>
+     */
+    function youtube_allowed_hosts(): array
+    {
+        return ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
+    }
+}
+
+if (!function_exists('youtube_video_id')) {
+    /**
+     * استخراج سخت‌گیرانهٔ شناسهٔ ویدیوی یوتیوب (۱۱ کاراکتر [A-Za-z0-9_-]).
+     *
+     * فقط https + هاست مجاز + الگوهای کانونی پذیرفته می‌شود؛ هر چیز دیگری
+     * (دامنهٔ جعلی با «youtube.com» در query، http، زیر‌دامنهٔ ناشناس) null برمی‌گرداند.
+     *
+     * @return string|null شناسهٔ ۱۱ کاراکتری یا null
+     */
+    function youtube_video_id(mixed $url): ?string
+    {
+        if (!is_string($url)) {
+            return null;
+        }
+        $url = trim($url);
+        if ($url === '' || mb_strlen($url) > 2048 || preg_match('/[\x00-\x1F\x7F]/', $url)) {
+            return null;
+        }
+
+        $parsed = parse_url($url);
+        if (!is_array($parsed)) {
+            return null;
+        }
+
+        $scheme = strtolower(str_value($parsed['scheme'] ?? ''));
+        $host = strtolower(str_value($parsed['host'] ?? ''));
+        if ($scheme !== 'https' || !in_array($host, youtube_allowed_hosts(), true)) {
+            return null;
+        }
+
+        $path = str_value($parsed['path'] ?? '');
+        $query = str_value($parsed['query'] ?? '');
+
+        // youtu.be/<id> — کوت‌لینکر رسمی
+        if ($host === 'youtu.be') {
+            $candidate = ltrim($path, '/');
+            return preg_match('/^[A-Za-z0-9_-]{11}$/', $candidate) === 1 ? $candidate : null;
+        }
+
+        // youtube.com/watch?v=<id> — v باید در query string باشد (نه بخشی از مسیر/other پارامترها)
+        if (preg_match('/(?:^|&)v=([A-Za-z0-9_-]{11})(?:&|$)/', $query, $m) === 1) {
+            return $m[1];
+        }
+
+        // youtube.com/shorts|embed|live/<id>
+        if (preg_match('~^/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})(?:[/?#]|$)~', $path, $m) === 1) {
+            return $m[1];
+        }
+
+        return null;
+    }
+}
+
+if (!function_exists('youtube_watch_link_allowed')) {
+    /**
+     * آیا URL فقط به‌عنوان «لینک خارجی» قابل نمایش است؟ (https + هاست مجاز —
+     * بدون الزام به شناسهٔ ویدیو؛ برای fallbackِ ردیف‌های قدیمی بدون ID قابل‌استخراج)
+     */
+    function youtube_watch_link_allowed(mixed $url): bool
+    {
+        if (!is_string($url)) {
+            return false;
+        }
+        $url = trim($url);
+        if ($url === '' || mb_strlen($url) > 2048 || preg_match('/[\x00-\x1F\x7F]/', $url)) {
+            return false;
+        }
+        $parsed = parse_url($url);
+        if (!is_array($parsed)) {
+            return false;
+        }
+        $scheme = strtolower(str_value($parsed['scheme'] ?? ''));
+        $host = strtolower(str_value($parsed['host'] ?? ''));
+        return $scheme === 'https' && in_array($host, youtube_allowed_hosts(), true);
     }
 }
 
@@ -437,5 +568,101 @@ if (!function_exists('csp_nonce')) {
             }
         } catch (\Throwable $e) {}
         return '';
+    }
+}
+
+if (!function_exists('assert_fraud_allowed')) {
+    /**
+     * Fraud Policy Guard — بررسی ضدتقلب قبل از عملیات مالی
+     *
+     * FIX-S10-2 (بچ S10 — اصلاح docblock گمراه‌کننده): خط قبلی «fail-open»
+     * کهنه بود و با رفتار واقعی (H-11) می‌گفت.
+     *
+     * fail-CLOSED: اگر FraudGuard در دسترس نباشد عملیات رد می‌شود
+     * (ریشه‌ای‌شده در H-11 — هر فراخوانندهٔ این گارد عملیات مالی/پاداش است).
+     *
+     * @throws \App\Exceptions\BusinessException اگه fraud blocked بشه
+     */
+    function assert_fraud_allowed(int $userId, string $action, array $context = []): void
+    {
+        try {
+            $fraudGuard = app(\App\Contracts\AntiFraud\FraudGuardInterface::class);
+            $risk = $fraudGuard->checkAction($userId, $action, $context);
+
+            if (empty($risk['allowed'])) {
+                throw new \App\Exceptions\BusinessException(
+                    'عملیات مالی به دلیل محدودیت‌های امنیتی مجاز نیست.'
+                );
+            }
+
+            // 🛡️ FIX-R67-01 (T28-08): رده‌های challenge/limit/review تا اینجا با
+            // allowed=true از موتور ریسک برمی‌گشتند و این گارد فقط allowed را
+            // می‌سنجید — یعنی عملیات مالی با امتیاز تقلب ۷۹ (چالش) یا ۴۰+ (محدودیت)
+            // بدون هیچ محدودیتی عبور می‌کرد و «limit» عملاً در هیچ‌جا اعمال نمی‌شد.
+            // قرارداد جدید برای مسیرهای مالیِ این گارد (همهٔ فراخوان‌ها عملیات
+            // مالی/پاداش‌اند): allow ⇒ عبور؛ هر ردهٔ غیر-allow ⇒ بلاک fail-closed
+            // با پیام متمایز. چالشِ قابل‌حل (2FA/کپچا) مسیر middleware است؛ اینجا
+            // مرز مالی محافظت می‌شود.
+            $decisionAction = str_value($risk['action'] ?? 'allow');
+            if ($decisionAction === 'challenge' || $decisionAction === 'review') {
+                throw new \App\Exceptions\BusinessException(
+                    'برای این عملیات مالی تأیید امنیتی تکمیلی لازم است؛ لطفاً از تنظیمات حساب، ورود دومرحله‌ای را فعال کرده و دوباره تلاش کنید.'
+                );
+            }
+            if ($decisionAction === 'limit' || $decisionAction === 'suspend') {
+                throw new \App\Exceptions\BusinessException(
+                    'روی حساب شما محدودیت امنیتی موقت فعال است؛ این عملیات مالی در حال حاضر مجاز نیست.'
+                );
+            }
+        } catch (\App\Exceptions\BusinessException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            // Root fix (H-11): every caller of this guard is a financial/reward action.
+            // If the fraud engine itself is unavailable, fail CLOSED rather than
+            // silently allowing the operation.
+            error_log('assert_fraud_allowed unavailable, failing closed: ' . $e->getMessage());
+            throw new \App\Exceptions\BusinessException(
+                'سرویس بررسی امنیتی در دسترس نیست؛ عملیات مالی موقتاً مجاز نیست.'
+            );
+        }
+    }
+}
+
+if (!function_exists('redact_sensitive_text')) {
+    /**
+     * FIX-M2M20 (گزارش ماژول ۲، M20): حذف اثرِ دادهٔ حساس از پیام‌های لاگ —
+     * ایمیل، توالی PAN-مانند و توکن‌های طولانی (hex/base64) ماسک می‌شوند تا
+     * پیام خام exception/provider/SQL بدون PII به sinkها برسد.
+     */
+    function redact_sensitive_text(string $text): string
+    {
+        $text = preg_replace('/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/', '[email]', $text) ?? $text;
+        $text = preg_replace('/(?:\d[ \-]?){13,19}/', '[pan]', $text) ?? $text;
+        // 🛡️ FIX-R68-03 (T28-25): الگوی قبلی هر رشتهٔ >=۲۰ حرف-و-عدد را
+        // «توکن» می‌زد (شناسه‌های سفارش، کدهای رهگیری، هش‌های کوتاه). فقط
+        // رشته‌هایی که کاراکتر ساختاری توکن (=/+/_ یا :) دارند یا هشِ هگزِ
+        // طولانی ۳۲+ هستند redact می‌شوند.
+        $text = preg_replace('/(?=[A-Za-z0-9+\/=_:\-]*[+=_:\-])[A-Za-z0-9+\/=_:\-]{24,}/', '[token]', $text) ?? $text;
+        $text = preg_replace('/\b[0-9a-fA-F]{32,}\b/', '[token]', $text) ?? $text;
+        return $text;
+    }
+}
+
+if (!function_exists('mask_ip')) {
+    /**
+     * FIX-M2M20: ماسک IP برای telemetry/retention — IPv4: سه اکتت اول + ‎.0‎؛
+     * IPv6: سه هکتت اول (≈/48) + ماسک؛ ورودی نامعتبر → «unknown».
+     */
+    function mask_ip(string $ip): string
+    {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            $parts = explode('.', $ip);
+            return $parts[0] . '.' . $parts[1] . '.' . $parts[2] . '.0';
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            $parts = explode(':', $ip);
+            return implode(':', array_slice($parts, 0, 3)) . '::m';
+        }
+        return 'unknown';
     }
 }

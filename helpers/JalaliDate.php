@@ -64,21 +64,49 @@ class JalaliDate
 
     /**
      * تبدیل شمسی به میلادی
+     *
+     * 🛡️ FIX-S10-06: اعتبارسنجیِ ماه/روز پیش از تبدیل — قبلاً «1370/13/40»
+     * بدونِ خطا به تاریخِ میلادیِ سرریزشده تبدیل می‌شد. طولِ ماه‌های شمسی:
+     * ۱-۶ → ۳۱ روز، ۷-۱۱ → ۳۰ روز، ۱۲ → ۲۹ (سال کبیسه: ۳۰).
      */
     public static function toGregorian($jalaliDate)
     {
         // فرمت: 1402/12/15 یا 1402-12-15
         $parts = preg_split('/[-\/]/', $jalaliDate);
-        
+
         if (count($parts) !== 3) {
             throw new \Exception('Invalid Jalali date format');
         }
-        
+
         list($jYear, $jMonth, $jDay) = $parts;
-        
+
+        $jYear  = (int)$jYear;
+        $jMonth = (int)$jMonth;
+        $jDay   = (int)$jDay;
+
+        if ($jMonth < 1 || $jMonth > 12) {
+            throw new \Exception('Invalid Jalali month');
+        }
+
+        $maxDay = ($jMonth <= 6) ? 31 : (($jMonth <= 11) ? 30 : (self::isJalaliLeap($jYear) ? 30 : 29));
+        if ($jDay < 1 || $jDay > $maxDay) {
+            throw new \Exception('Invalid Jalali day');
+        }
+
         list($gYear, $gMonth, $gDay) = self::jalaliToGregorian($jYear, $jMonth, $jDay);
-        
+
         return $gYear . '-' . str_pad($gMonth, 2, '0', STR_PAD_LEFT) . '-' . str_pad($gDay, 2, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * 🛡️ FIX-S10-06: تشخیصِ کبیسهٔ شمسی (الگوریتمِ ۳۳-سالهٔ رایج، سازگار با
+     * jalaliToGregorian همین فایل): اسفندِ سال کبیسه ۳۰ روز است.
+     */
+    private static function isJalaliLeap(int $jYear): bool
+    {
+        $remainders = [1, 5, 9, 13, 17, 22, 26, 30];
+        $mod = $jYear % 33;
+        return in_array($mod, $remainders, true);
     }
 
     /**

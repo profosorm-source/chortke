@@ -1,0 +1,25 @@
+[Unit]
+Description=Chortke Queue Worker
+After=network.target mysql.service redis.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/chortke
+ExecStart=/usr/bin/php /var/www/chortke/cli.php queue:work --daemon --sleep=1 --tries=3
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/chortke/queue.log
+StandardError=append:/var/log/chortke/queue-error.log
+# FIX-9a-2: QUEUE_DRIVER نامِ کانونیکال درایور صف است (QUEUE_CONNECTION فقط
+# به‌عنوان fallback منسوخ در config خوانده می‌شود).
+Environment=QUEUE_DRIVER=redis
+# SECURITY: systemd sandboxing hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

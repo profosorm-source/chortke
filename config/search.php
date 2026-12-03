@@ -17,4 +17,8 @@
 return [
     'use_projection' => (bool) env('SEARCH_USE_PROJECTION', true),
     'cache_ttl'      => (int) env('SEARCH_CACHE_TTL', 300),
+
+    // FIX راند ۷۹ (X310): کلید سایه‌ای SearchProjectionRepository (default = عین کد)
+    // سقف عمق صفحه‌بندی جستجو به‌عنوان گارد DoS
+    'max_offset'     => (int) env('SEARCH_MAX_OFFSET', 10000),
 ];

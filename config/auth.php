@@ -19,5 +19,20 @@ return [
     ],
 
     'max_concurrent_sessions' => env('AUTH_MAX_CONCURRENT_SESSIONS', 5),
-    'risk_cache_key' => env('AUTH_RISK_CACHE_KEY', secure_key()),
+    // FIX-R36-W3 (F-A24a-05): secure_key() از defaultِ آرگومان حذف شد — PHP آرگومان
+    // default را eager ارزیابی می‌کند و این یعنی بارگذاری config/auth.php به APP_KEY
+    // وابسته می‌شد. مصرف‌کنندهٔ یکتا (app/Services/Auth/LoginRiskService.php:509)
+    // خودش fallback امن دارد: config('auth.risk_cache_key', secure_key()) ⇒ وقتی
+    // env تنظیم نشده باشد خروجی نهایی عین قبل (APP_KEY به‌عنوان salt HMAC) —
+    // رفتار مو‌به‌مو حفظ شده، فقط ارزیابی load-time حذف شد.
+    'risk_cache_key' => env('AUTH_RISK_CACHE_KEY'),
+
+    // FIX راند ۷۹ (X310): کلید سایه‌ای PasswordRecoveryService/AuthController (default = عین کد: ۳۶۰۰ ثانیه)
+    'password_reset_ttl' => env('AUTH_PASSWORD_RESET_TTL', 3600),
+    // FIX-R36-W3 (F-A7-10): بلاکِ سختِ تغییر IP در وریفای 2FA سمت کاربر —
+    // اختیاری (opt-in) هم‌ترازِ oauth.strict_ip_binding. پیش‌فرض false = رفتار
+    // فعلی (تغییر ساب‌نت فقط +۱۰ امتیاز تقلب و لاگ، بدون بلاک). true = تغییر
+    // ساب‌نت در پنجرهٔ pending-2FA نشست را نابود و وریفای را رد می‌کند (هم‌سطح ادمین).
+    '2fa_user_strict_ip_binding' => (bool)env('AUTH_2FA_USER_STRICT_IP_BINDING', false),
+
 ];

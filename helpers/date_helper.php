@@ -64,27 +64,8 @@ if (!function_exists('fa_number')) {
     }
 }
 
-if (!function_exists('to_gregorian')) {
-    function to_gregorian($jalaliDate): string
-    {
-        if (empty($jalaliDate)) {
-            return '';
-        }
-        
-        try {
-            require_once __DIR__ . '/JalaliDate.php';
-            
-            if (!class_exists('\Helpers\JalaliDate')) {
-                throw new \Exception('کلاس JalaliDate یافت نشد');
-            }
-            
-            return \Helpers\JalaliDate::toGregorian($jalaliDate);
-        } catch (\Exception $e) {
-            error_log('خطا در تبدیل تاریخ: ' . $e->getMessage());
-            return '';
-        }
-    }
-}
+// W4-A (F-A24a-04 cleanup): to_gregorian مرده با ساین-آف کارفرما حذف شد —
+// کانونی: to_jalali / \Helpers\JalaliDate::toGregorian.
 
 if (!function_exists('jdate')) {
     function jdate($datetime, $format = 'Y/m/d H:i'): string
@@ -211,7 +192,10 @@ if (!function_exists('jtime')) {
         if (!$mysqlDateTime) return '-';
         $fmt = $seconds ? 'H:i:s' : 'H:i';
         $t = \date($fmt, \strtotime($mysqlDateTime));
-        return $convertNumbers ? to_jalali($t, '', true) : $t;
+        // FIX-R36-W3 (F-A9a-06): مسیر قبلی to_jalali($t, '', true) همیشه '' برمی‌گرداند
+        // (فرمت '' ⇒ خروجی ''؛ به‌علاوه $t رشتهٔ «ساعت» است نه تایم‌ستمپ). زمانِ شبانه‌روز
+        // نیازی به تبدیل جلالی ندارد؛ فقط ارقام فارسی می‌گیرد — caller ندارد (مرده-معیوب).
+        return $convertNumbers ? fa_digits($t) : $t;
     }
 }
 
@@ -223,3 +207,21 @@ if (!function_exists('fa_digits')) {
     }
 }
 
+
+if (!function_exists('initial_letter')) {
+    /**
+     * FIX-X61: حرف اول امن برای آواتار — تگ‌ها و کاراکترهای غیرحرفی را
+     * می‌ریزد تا هرگز «<» یا «/» به‌عنوان سا‌خر حرفِ آواتار رندر نشود.
+     */
+    function initial_letter(?string $name, string $fallback = 'ک'): string
+    {
+        $name = trim(strip_tags((string)$name));
+        if ($name === '') {
+            return $fallback;
+        }
+        if (preg_match('/[\p{L}\p{N}]/u', $name, $m)) {
+            return $m[0];
+        }
+        return mb_substr($name, 0, 1, 'UTF-8');
+    }
+}

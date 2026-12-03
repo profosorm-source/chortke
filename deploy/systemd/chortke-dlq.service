@@ -1,0 +1,27 @@
+[Unit]
+Description=Chortke DLQ Worker (dead-letter retry — php cli.php dlq:work)
+# FIX-9a-8 (Audit Task 9-a): واحد systemd برای بازپخش هوشمند DLQ
+# (retryEligibleFailedJobs — فقط status='retrying' با رعایت next_retry_at
+# بازیابی می‌شود؛ dead_letter/quarantined هرگز خودکار بازیابی نمی‌شوند).
+# برای حالت oneshot/manual و بازیابی دستی ادمین: cli.php queue:retry
+After=network-online.target mariadb.service mysql.service redis.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/chortke
+ExecStart=/usr/bin/php /var/www/chortke/cli.php dlq:work --limit=50 --sleep=10
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/chortke/dlq.log
+StandardError=append:/var/log/chortke/dlq-error.log
+# SECURITY: systemd sandboxing hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,31 @@
+[Unit]
+Description=Chortke Cron Scheduler (dispatch tick — php cron.php)
+# FIX-9a-8 (Audit Task 9-a): واحد systemd برای زمان‌بند cron.php — در این
+# معماری cron.php هیچ کاری را همزمان اجرا نمی‌کند و فقط تسک‌های سررسیده را به
+# صف dispatch می‌کند؛ پس Type=oneshot + تایر دقیقه‌ای کافی و امن است.
+# قفل توزیع‌شدهٔ داخلی cron.php (Redis + heartbeat) جلوی اجرای موازی multi-node
+# را می‌گیرد؛ برای خوانش کامل: deploy/systemd/README.md
+After=network-online.target mariadb.service mysql.service redis.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/chortke
+# cron.php باید با کاربر اپ (www-data) اجرا شود — اجرای root هم سپر cli-مانند
+# محیط را آلوده می‌کند و هم مالکیت فایل‌های cache/log را خراب می‌کند.
+ExecStart=/usr/bin/php /var/www/chortke/cron.php
+# oneshot + تایر: همپوشانی به‌طور طبیعی ممکن نیست، ولی برای اطمینان در برابر
+# اجرای طولانی‌تر از یک دقیقه، تایر فقط یک نمونه فعال نگه می‌دارد.
+TimeoutStartSec=300
+StandardOutput=append:/var/log/chortke/cron.log
+StandardError=append:/var/log/chortke/cron-error.log
+# SECURITY: systemd sandboxing hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

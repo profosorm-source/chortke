@@ -7,6 +7,11 @@
 
 $app = app();
 
+// Health checks must be the FIRST routes registered so they win against
+// any later catch-all routes and bypass middleware groups configured
+// for the rest of the application (BUGFIX-HEALTH-ROUTES-2026-06).
+require_once __DIR__ . '/health.php';
+
 require_once __DIR__ . '/public.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/user.php';

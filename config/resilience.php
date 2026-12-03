@@ -33,25 +33,11 @@ return [
         ],
     ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Circuit Breaker Config
-    |--------------------------------------------------------------------------
-    */
-    'circuit_breaker' => [
-        'default' => [
-            'threshold' => 5,          // تعداد خطاهای متوالی برای باز شدن مدار
-            'timeout' => 60,           // زمان باز ماندن مدار به ثانیه
-        ],
-        'services' => [
-            'payment_gateway' => [
-                'threshold' => 3,
-                'timeout' => 120,      // توقف ۲ دقیقه‌ای در صورت ۳ خطای متوالی بانکی
-            ],
-            'crypto_node' => [
-                'threshold' => 10,
-                'timeout' => 300,
-            ]
-        ]
-    ]
+    // FIX-M4-06: بلاک «circuit_breaker» که اینجا بود هیچ مصرف‌کننده‌ای نداشت —
+    // مصرف‌کنندهٔ واقعی (core/CircuitBreaker.php) کلید «circuit_breaker» (سطح ریشه،
+    // config/config.php) را می‌خواند که env-driven است با کلیدهای CIRCUIT_* و
+    // پیکربندی per-gateway ('payment_gateway:<name>'). دو ساختار شبیه‌هم اپراتور را
+    // گمراه می‌کرد: تغییر اینجا هرگز اثری نداشت. مسیر کانونی فقط همان config.php است؛
+    // برای تنظیم درگاه‌ها CIRCUIT_ZARINPAL_THRESHOLD / CIRCUIT_IDPAY_TIMEOUT / ... را
+    // در .env مقدار بدهید.
 ];

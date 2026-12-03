@@ -35,4 +35,12 @@ return [
         '/health',
         '/ping',
     ],
+
+    // FIX راند ۷۹ (X310): کلیدهای سایه‌ای MaintenanceService (default = عین کد)
+    'archive_batch_limit' => env('MAINTENANCE_ARCHIVE_BATCH_LIMIT', 5000),
+    // Transaction archive has no application reader yet; keep destructive moves disabled.
+    'transaction_archival_enabled' => false,
+    'log_retention_days' => env('MAINTENANCE_LOG_RETENTION_DAYS', 90),
+    'ops_retention_days' => env('MAINTENANCE_OPS_RETENTION_DAYS', 30),
+    'audit_retention_days' => env('MAINTENANCE_AUDIT_RETENTION_DAYS', 180),
 ];

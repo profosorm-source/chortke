@@ -13,13 +13,22 @@ return [
 
     // توکن امنیتی جایگزین برای احراز هویت ابزارهای مانیتورینگ خارجی
     'check_token' => env('HEALTH_CHECK_TOKEN', ''),
+
+    // FIX راند ۷۹ (X310): کلیدهای سایه‌ای HealthCheckController (default = عین کد)
+    'ready_cache_ttl' => env('HEALTH_READY_CACHE_TTL', 5),
+    'degraded_is_ready' => env('HEALTH_DEGRADED_IS_READY', false),
     
     // زمان توقف (Timeout)
     'timeout' => (int)env('HEALTH_CHECK_TIMEOUT', 5),
     
     // بررسی وابستگی‌ها
+    // FIX-M4-05: پرچم enabled هر وابستگی اکنون در HealthCheckService::checkReadiness
+    // واقعاً مصرف می‌شود (وابستگی غیرفعال probe نمی‌شود و 'disabled' گزارش می‌شود).
+    // کلید timeout فقط برای redis معنا دارد (اتصال جدید همان‌جا ساخته می‌شود) و
+    // مصرف می‌شود؛ برای database/queue اتصال DI از قبل برقرار است و timeout
+    // همگام‌سازی‌پذیر نیست — کلید بی‌اثر حذف شد (wire-or-remove).
     'dependencies' => [
-        'database' => ['enabled' => true, 'timeout' => 2],
+        'database' => ['enabled' => true],
         'redis' => ['enabled' => true, 'timeout' => 1],
         'queue' => ['enabled' => false],
     ],

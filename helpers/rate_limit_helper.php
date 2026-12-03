@@ -65,7 +65,9 @@ if (!function_exists('rate_limit')) {
         
         $result = check_rate_limit($key, $config);
         if (!$result['allowed']) {
-            throw new \Exception($result['message'], 429);
+            throw new \Core\Exceptions\RateLimitExceededException(
+                $result['message'] ?? 'تعداد درخواست‌ها بیش از حد مجاز است'
+            );
         }
     }
 }

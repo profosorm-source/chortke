@@ -1,0 +1,14 @@
+[Unit]
+Description=Chortke Cron Scheduler timer (every minute)
+# FIX-9a-8 (Audit Task 9-a): تایر دقیقه‌ای معادل «* * * * *» crontab برای
+# chortke-cron.service. Persistent=true یعنی اگر سرور خاموش بوده، در اولین فرصت
+# جبران می‌شود (dispatch تکراری را گیت last-run/dispatch-mark داخل cron.php
+# کنترل می‌کند).
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Persistent=true
+Unit=chortke-cron.service
+
+[Install]
+WantedBy=timers.target
