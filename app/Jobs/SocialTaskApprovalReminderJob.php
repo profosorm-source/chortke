@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Contracts\NotificationServiceInterface;
+use App\Contracts\OutboxServiceInterface;
 use App\Contracts\LoggerInterface;
 use Core\Database;
 
@@ -23,18 +23,27 @@ class SocialTaskApprovalReminderJob
     private const AUTO_APPROVE_THRESHOLD_HOURS = 72;
 
     private Database $db;
-    private NotificationServiceInterface $notificationService;
+    // 🛡️ FIX-S18-6J (S18.6 — وحدت اعلان‌ها): یادآوری‌ها از درِ واحد
+    // notification.requested (outbox) عبور می‌کنند.
+    private OutboxServiceInterface $outbox;
     private LoggerInterface $logger;
+    private \App\Services\SocialTask\SocialTaskService $socialTaskService;
+
     public function __construct(
         Database $db,
-        NotificationServiceInterface $notificationService,
-        LoggerInterface $logger
-    ) {        $this->db = $db;
-        $this->notificationService = $notificationService;
+        OutboxServiceInterface $outbox,
+        LoggerInterface $logger,
+        \App\Services\SocialTask\SocialTaskService $socialTaskService
+    ) {
+        $this->db = $db;
+        $this->outbox = $outbox;
         $this->logger = $logger;
-}
+        $this->socialTaskService = $socialTaskService;
+    }
 
-    public function handle(array $data = []): void
+    /** @param array<string, mixed> $data */
+    /** @param array<string, mixed> $data */
+public function handle(array $data = []): void
     {
         $this->sendReminders();
         $this->autoApproveLongPending();
@@ -49,7 +58,7 @@ class SocialTaskApprovalReminderJob
             $executions = $this->db->fetchAll(
                 "SELECT ste.id, ste.ad_id, ste.executor_id, sa.user_id as advertiser_id, sa.title
                  FROM social_task_executions ste
-                 JOIN social_ads sa ON sa.id = ste.ad_id
+                 JOIN ads sa ON sa.id = ste.ad_id
                  WHERE ste.status = 'submitted'
                    AND ste.updated_at < DATE_SUB(NOW(), INTERVAL ? HOUR)
                    AND ste.updated_at >= DATE_SUB(NOW(), INTERVAL ? HOUR)
@@ -59,15 +68,27 @@ class SocialTaskApprovalReminderJob
 
             foreach ($executions as $exec) {
                 try {
-                    $this->notificationService->send(
-                        (int) $exec->advertiser_id,
-                        'social_task_approval_reminder',
-                        '⏰ یادآوری: تأیید تسک در انتظار شماست',
-                        "اجرای تسک «{$exec->title}» برای بررسی و تأیید منتظر شماست. لطفاً هرچه زودتر بررسی کنید.",
-                        ['execution_id' => $exec->id, 'ad_id' => $exec->ad_id],
-                        null,
-                        null,
-                        'normal'
+                    // 🛡️ FIX-S18-6J (S18.6): یادآوری تأیید از درِ واحد notification.requested.
+                    // حکم: هر اجرا یک ردیف outbox؛ شکست ثبتِ یک آیتم بقیهٔ حلقه را نمی‌شکند.
+                    $this->outbox->record(
+                        'social_task',
+                        (string)$exec->id,
+                        'notification.requested',
+                        [
+                            // 🛡️ FIX-R18-M11: event_id قطعی 'social_reminder_{executionId}' —
+                            // replay outbox/zombie-recovery اعلان مضاعف نمی‌سازد (claim-dedupe دیسپچر).
+                            'event_id'   => 'social_reminder_' . (int) $exec->id,
+                            'user_id'    => (int) $exec->advertiser_id,
+                            'type'       => 'social_task_approval_reminder',
+                            'title'      => '⏰ یادآوری: تأیید تسک در انتظار شماست',
+                            'message'    => "اجرای تسک «{$exec->title}» برای بررسی و تأیید منتظر شماست. لطفاً هرچه زودتر بررسی کنید.",
+                            'data'       => [
+                                'execution_id' => $exec->id,
+                                'ad_id'        => $exec->ad_id,
+                                'event_id'     => 'social_reminder_' . (int) $exec->id,
+                            ],
+                            'action_url' => '/ads',
+                        ]
                     );
 
                     $this->db->prepare(
@@ -93,16 +114,35 @@ class SocialTaskApprovalReminderJob
     private function autoApproveLongPending(): void
     {
         try {
-            $affected = (int) $this->db->execute(
-                "UPDATE social_task_executions
-                 SET status = 'approved', updated_at = NOW(), auto_approved_at = NOW()
-                 WHERE status = 'submitted'
-                   AND updated_at < DATE_SUB(NOW(), INTERVAL ? HOUR)",
+            $executions = $this->db->fetchAll(
+                "SELECT ste.id, ste.ad_id, ste.executor_id, sa.user_id as advertiser_id, sa.title
+                 FROM social_task_executions ste
+                 JOIN ads sa ON sa.id = ste.ad_id
+                 WHERE ste.status = 'submitted'
+                   AND COALESCE(ste.flag_review, 0) = 0
+                   AND ste.updated_at < DATE_SUB(NOW(), INTERVAL ? HOUR)
+                 ORDER BY ste.updated_at ASC
+                 LIMIT 100",
                 [self::AUTO_APPROVE_THRESHOLD_HOURS]
             );
 
-            if ($affected > 0) {
-                $this->logger->info('social_task.auto_approved', ['count' => $affected]);
+            $approved = 0;
+            $service = $this->socialTaskService;
+            foreach ($executions as $exec) {
+                $result = $service->advertiserApprove((int)$exec->advertiser_id, (int)$exec->id);
+                if (!empty($result['success'])) {
+                    $this->db->query("UPDATE social_task_executions SET auto_approved_at = COALESCE(auto_approved_at, NOW()) WHERE id = ?", [(int)$exec->id]);
+                    $approved++;
+                } else {
+                    $this->logger->warning('social_task.auto_approve_skipped', [
+                        'execution_id' => $exec->id,
+                        'reason' => $result['message'] ?? 'unknown',
+                    ]);
+                }
+            }
+
+            if ($approved > 0) {
+                $this->logger->info('social_task.auto_approved', ['count' => $approved]);
             }
         } catch (\Throwable $e) {
             $this->logger->error('social_task.auto_approve_failed', ['error' => $e->getMessage()]);

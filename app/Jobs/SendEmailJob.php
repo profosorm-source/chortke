@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\Services\EmailService;
-use App\Services\RedisEmailQueueService;
+use App\Services\EmailDeliveryStore;
 
 /**
  * SendEmailJob — ارسال غیرمسدودکننده و پس‌زمینه ایمیل‌های سیستم چرتکه به صورت آنی
@@ -13,24 +13,25 @@ use App\Services\RedisEmailQueueService;
 class SendEmailJob
 {
     private EmailService $emailService;
-    private RedisEmailQueueService $redisQueue;
+    private EmailDeliveryStore $emailStore;
 
-    public function __construct(EmailService $emailService, RedisEmailQueueService $redisQueue)
-    {
+    public function __construct(EmailService $emailService, EmailDeliveryStore $emailStore) {
         $this->emailService = $emailService;
-        $this->redisQueue = $redisQueue;
+        $this->emailStore = $emailStore;
     }
 
     /**
      * اجرای تسک ارسال ایمیل پس‌زمینه
      */
-    public function handle(array $data): void
+    /** @param array<string, mixed> $data */
+    /** @param array<string, mixed> $data */
+public function handle(array $data): void
     {
-        $emailId  = isset($data['email_id']) ? (string)$data['email_id'] : null;
-        $toEmail  = $data['to_email'] ?? '';
-        $toName   = $data['to_name'] ?? '';
-        $subject  = $data['subject'] ?? '';
-        $bodyHtml = $data['body_html'] ?? '';
+        $emailId  = isset($data['email_id']) ? str_value($data['email_id']) : null;
+        $toEmail  = str_value($data['to_email'] ?? '');
+        $toName   = str_value($data['to_name'] ?? '');
+        $subject  = str_value($data['subject'] ?? '');
+        $bodyHtml = str_value($data['body_html'] ?? '');
 
         if (!$toEmail || !$subject || !$bodyHtml) {
             return;
@@ -38,7 +39,7 @@ class SendEmailJob
 
         // 🚀 BUG-01 Fix: Claim the email ID before processing
         // این کار باعث می‌شود اگر processQueue همزمان در حال اجرا باشد، تداخلی پیش نیاید.
-        if ($emailId && !$this->redisQueue->claim($emailId)) {
+        if ($emailId && !$this->emailStore->findAndLock($emailId)) {
             return; // قبلاً توسط پردازشگر دیگری (مثلاً کرون) برداشته شده است
         }
 
@@ -47,9 +48,9 @@ class SendEmailJob
 
         if ($emailId) {
             if ($sent) {
-                $this->redisQueue->markAsSent($emailId);
+                $this->emailStore->markAsSent($emailId);
             } else {
-                $this->redisQueue->markAsFailed($emailId, 'SMTP send failed via SendEmailJob background queue');
+                $this->emailStore->markAsFailed($emailId, 'SMTP send failed via SendEmailJob background queue');
             }
         }
     }

@@ -26,7 +26,7 @@ use Core\Database;
  *   batch_size : اندازه‌ی هر chunk (پیش‌فرض 500)
  *   max_id     : سقف id برای ادامه (داخلی)
  */
-final class BackfillSearchProjectionJob
+class BackfillSearchProjectionJob
 {
     private const DEFAULT_BATCH = 500;
 
@@ -46,18 +46,22 @@ final class BackfillSearchProjectionJob
 
     }
 
-    public function handle(array $data = []): void
+    /** @param array<string, mixed> $data */
+    /** @param array<string, mixed> $data */
+public function handle(array $data = []): void
     {
-        $source = (string)($data['source'] ?? 'all');
-        $batch = max(50, min(2000, (int)($data['batch_size'] ?? self::DEFAULT_BATCH)));
+        $source = str_value($data['source'] ?? 'all');
+        $batch = max(50, min(2000, int_value($data['batch_size'] ?? self::DEFAULT_BATCH)));
 
         $sources = $source === 'all' ? array_keys($this->map()) : [$source];
         $totals = [];
+        $failed = [];
 
         foreach ($sources as $src) {
             try {
                 $totals[$src] = $this->backfillSource($src, $batch);
             } catch (\Throwable $e) {
+                $failed[] = $src;
                 $this->logger->error('search.backfill.source_failed', [
                     'source' => $src,
                     'error' => $e->getMessage(),
@@ -65,15 +69,25 @@ final class BackfillSearchProjectionJob
             }
         }
 
-        $this->logger->info('search.backfill.completed', ['totals' => $totals]);
+        // 🛡️ M-04 (بخش ۳۲): صداقت خروجی — قبلاً حتی با شکست «همهٔ» sourceها پیام
+        // «completed» چاپ می‌شد و CLI با کد 0 خارج می‌شد. اکنون شکست کامل →
+        // exception → BackfillSearchProjectionCommand با exit(1) و پیام خطا.
+        if ($failed !== [] && count($failed) === count($sources)) {
+            throw new \RuntimeException(
+                'search.backfill.all_sources_failed: ' . implode(', ', $failed)
+            );
+        }
+
+        $this->logger->info('search.backfill.completed', ['totals' => $totals, 'failed_sources' => $failed]);
     }
 
     private function backfillSource(string $source, int $batch): int
     {
         $map = $this->map();
         if (!isset($map[$source])) {
-            $this->logger->warning('search.backfill.unknown_source', ['source' => $source]);
-            return 0;
+            // 🛡️ M-04 (بخش ۳۲): source ناشناخته = شکست سخت (نه warning بی‌صدا) —
+            // در حالت تک-source باعث all_sources_failed و exit غیرصفر CLI می‌شود.
+            throw new \InvalidArgumentException("Unknown backfill source: {$source}");
         }
 
         $def = $map[$source];
@@ -98,10 +112,19 @@ final class BackfillSearchProjectionJob
             $projectionRows = [];
             foreach ($rows as $row) {
                 $lastId = (int)$row->id;
-                $projectionRows[] = ($def['build'])($row, $existingCols);
+                $built = ($def['build'])($row, $existingCols);
+                if (!is_array($built)) {
+                    continue;
+                }
+                // 🛡️ M-04: build می‌تواند یک ردیف (assoc) یا لیستی از ردیف‌ها برگرداند
+                // (پیام مستقیم = دو ردیف per-recipient مثل Listener).
+                $projectionRows = array_merge(
+                    $projectionRows,
+                    array_is_list($built) ? $built : [$built]
+                );
             }
 
-            $this->indexer->indexBatch(array_filter($projectionRows));
+            $this->indexer->indexBatch(array_values(array_filter($projectionRows)));
             $processed += count($rows);
 
             if (count($rows) < $batch) {
@@ -207,7 +230,8 @@ final class BackfillSearchProjectionJob
                     'entity_type' => 'vitrine',
                     'entity_id'   => (int)$r->id,
                     'owner_id'    => (int)($r->seller_id ?? 0) ?: null,
-                    'scope'       => 'module',
+                    // FIX-S32: scope=user هم‌تراز با خوانندهٔ UserSearchGateway (پوشش seller)
+                    'scope'       => 'user',
                     'module'      => 'vitrines',
                     'ref'         => (string)($r->username ?? ''),
                     'title'       => (string)($r->title ?? ''),
@@ -243,6 +267,11 @@ final class BackfillSearchProjectionJob
                     'title'       => (string)($r->title ?? ''),
                     'content'     => trim((string)($r->title ?? '') . ' ' . (string)($r->description ?? '') . ' ' . (string)($r->keyword ?? '')),
                     'metadata'    => ['title' => $r->title ?? null, 'type' => $r->type ?? null, 'status' => $r->status ?? null, 'created_at' => $r->created_at ?? null],
+                    // FIX (Task 4-a-1 / F-9a): آگهیِ soft-delete‌شده دیگر به‌صورت فعال
+                    // پروجکت نمی‌شود — قبلاً is_active غایب بود و deleted ads فعال
+                    // می‌ماند؛ گیت coverage برای مالکِ آگهی حذف‌شده mismatch می‌داد و
+                    // دائم live می‌رفت (آینهٔ سایر sourceها).
+                    'is_active'   => empty($r->deleted_at),
                 ],
             ],
             'prediction' => [
@@ -280,7 +309,12 @@ final class BackfillSearchProjectionJob
                     'entity_type' => 'investment',
                     'entity_id'   => (int)$r->id,
                     'owner_id'    => (int)($r->user_id ?? 0) ?: null,
-                    'scope'       => 'module',
+                    // 🛡️ M-04 (بخش ۳۲): سرمایه‌گذاری دادهٔ مالک‌دار است — مثلِ
+                    // Listener و مسیر خواننده (UserSearchGateway، scope=user)
+                    // scope='user' نوشته می‌شود (قبلاً 'module' بود و هیچ خواننده‌ای
+                    // نداشت؛ با UNIQUE(entity_type, entity_id) ردیف listener را
+                    // بازنویسی می‌کرد).
+                    'scope'       => 'user',
                     'module'      => 'investment',
                     'ref'         => (string)($r->id ?? ''),
                     'title'       => 'Investment ' . (string)($r->id ?? ''),
@@ -291,17 +325,51 @@ final class BackfillSearchProjectionJob
             ],
             'direct_messages' => [
                 'table' => 'direct_messages',
-                'build' => static fn($r, $cols) => [
-                    'entity_type' => 'direct_message',
-                    'entity_id'   => (int)$r->id,
-                    'owner_id'    => (int)($r->sender_id ?? 0) ?: null,
-                    'scope'       => 'module',
-                    'module'      => 'direct_messages',
-                    'ref'         => (string)($r->id ?? ''),
-                    'title'       => 'Direct Message ' . (string)($r->id ?? ''),
-                    'content'     => trim((string)($r->message ?? '')),
-                    'metadata'    => ['sender_id' => $r->sender_id ?? null, 'recipient_id' => $r->recipient_id ?? null, 'created_at' => $r->created_at ?? null],
-                ],
+                // 🛡️ M-04 (بخش ۳۲): پیام مستقیم دو مصرف‌کننده دارد — backfill قبلی یک
+                // ردیف scope='module' برای فرستنده می‌ساخت در حالی که خواننده
+                // (UserSearchGateway::direct_messages) scope='user' می‌خواند. اکنون
+                // مثل SearchProjectionListener::indexDirectMessage دو ردیف
+                // per-recipient با entity_id مصنوعی (id*10+1|2) نوشته می‌شود —
+                // idempotent با listener (همان UNIQUE key) و hydrate از
+                // metadata.message_id شناسهٔ واقعی را برمی‌گرداند.
+                'build' => static fn($r, $cols) => array_values(array_filter([
+                    (int)($r->sender_id ?? 0) > 0
+                        ? [
+                            'entity_type' => 'direct_message',
+                            'entity_id'   => (int)($r->id * 10 + 1),
+                            'owner_id'    => (int)($r->sender_id ?? 0),
+                            'scope'       => 'user',
+                            'module'      => 'direct_messages',
+                            'ref'         => null,
+                            'title'       => 'message',
+                            'content'     => trim((string)($r->message ?? '')),
+                            'metadata'    => [
+                                'message_id'   => (int)($r->id ?? 0),
+                                'sender_id'    => $r->sender_id ?? null,
+                                'recipient_id' => $r->recipient_id ?? null,
+                                'created_at'   => $r->created_at ?? null,
+                            ],
+                            'is_active'   => empty($r->deleted_at),
+                        ] : null,
+                    (int)($r->recipient_id ?? 0) > 0
+                        ? [
+                            'entity_type' => 'direct_message',
+                            'entity_id'   => (int)($r->id * 10 + 2),
+                            'owner_id'    => (int)($r->recipient_id ?? 0),
+                            'scope'       => 'user',
+                            'module'      => 'direct_messages',
+                            'ref'         => null,
+                            'title'       => 'message',
+                            'content'     => trim((string)($r->message ?? '')),
+                            'metadata'    => [
+                                'message_id'   => (int)($r->id ?? 0),
+                                'sender_id'    => $r->sender_id ?? null,
+                                'recipient_id' => $r->recipient_id ?? null,
+                                'created_at'   => $r->created_at ?? null,
+                            ],
+                            'is_active'   => empty($r->deleted_at),
+                        ] : null,
+                ])),
             ],
             'coupons' => [
                 'table' => 'coupons',
@@ -309,7 +377,12 @@ final class BackfillSearchProjectionJob
                     'entity_type' => 'coupon',
                     'entity_id'   => (int)$r->id,
                     'owner_id'    => null,
-                    'scope'       => 'module',
+                    // FIX (Task 4-a-1 / F-9b): scope به 'user' هم‌تراز شد با
+                    // SearchProjectionListener::indexCoupon (dualScope → scope='user').
+                    // قبلاً backfill 'module' می‌نوشت؛ با UNIQUE(entity_type, entity_id)
+                    // نوشته‌های backfill و listener روی یک رکورد با هم می‌جنگیدند
+                    // (نوسان scope بعد از هر backfill/رویداد).
+                    'scope'       => 'user',
                     'module'      => 'coupons',
                     'ref'         => (string)($r->code ?? ''),
                     'title'       => (string)($r->code ?? ''),
@@ -326,10 +399,12 @@ final class BackfillSearchProjectionJob
                     'owner_id'    => (int)($r->user_id ?? 0) ?: null,
                     'scope'       => 'user',
                     'module'      => 'bank_cards',
-                    'ref'         => (string)($r->sheba ?? ''),
+                    // 🛡️ FIX-R18-M17: PII ماسک می‌شود — فقط ۴ رقم/کاراکتر آخر؛ شماره کارت و
+                    // شبا به‌صورت متن‌لخت هرگز به projection (ref/content/metadata) نمی‌رود.
+                    'ref'         => self::maskTail($r->sheba ?? ''),
                     'title'       => (string)($r->bank_name ?? ''),
-                    'content'     => trim((string)($r->card_number ?? '') . ' ' . (string)($r->sheba ?? '') . ' ' . (string)($r->bank_name ?? '')),
-                    'metadata'    => ['card_number' => $r->card_number ?? null, 'sheba' => $r->sheba ?? null, 'bank_name' => $r->bank_name ?? null, 'status' => $r->status ?? null, 'created_at' => $r->created_at ?? null],
+                    'content'     => trim(self::maskTail($r->card_number ?? '') . ' ' . self::maskTail($r->sheba ?? '') . ' ' . (string)($r->bank_name ?? '')),
+                    'metadata'    => ['card_number' => self::maskTail($r->card_number ?? ''), 'sheba' => self::maskTail($r->sheba ?? ''), 'bank_name' => $r->bank_name ?? null, 'status' => $r->status ?? null, 'created_at' => $r->created_at ?? null],
                     'is_active'   => empty($r->deleted_at),
                 ],
             ],
@@ -341,10 +416,14 @@ final class BackfillSearchProjectionJob
                     'owner_id'    => (int)($r->user_id ?? 0) ?: null,
                     'scope'       => 'user',
                     'module'      => 'kyc',
-                    'ref'         => (string)($r->national_id ?? ''),
-                    'title'       => 'KYC ' . (string)($r->national_id ?? ''),
-                    'content'     => trim((string)($r->national_id ?? '') . ' ' . (string)($r->rejection_reason ?? '')),
-                    'metadata'    => ['national_id' => $r->national_id ?? null, 'status' => $r->status ?? null, 'created_at' => $r->created_at ?? null],
+                    // 🛡️ M-04 (بخش ۳۲): ستون واقعی جدول national_code است (رمز
+                    // با AES) — national_id موجود نیست و خواندنش همیشه null بود.
+                    // ماسک روی مقدار رمزشده معنای نمایشی ندارد ولی قرارداد PII حفظ
+                    // می‌شود؛ متن قابل‌جستجو همان rejection_reason است.
+                    'ref'         => self::maskHead($r->national_code ?? ''),
+                    'title'       => 'KYC ' . self::maskHead($r->national_code ?? ''),
+                    'content'     => trim(self::maskHead($r->national_code ?? '') . ' ' . (string)($r->rejection_reason ?? '')),
+                    'metadata'    => ['status' => $r->status ?? null, 'created_at' => $r->created_at ?? null],
                 ],
             ],
             'escrows' => [
@@ -362,5 +441,31 @@ final class BackfillSearchProjectionJob
                 ],
             ],
         ];
+    }
+
+    /**
+     * 🛡️ FIX-R18-M17: ماسک‌سازی PII برای search_projections.
+     * maskTail: فقط ۴ کاراکتر آخر حفظ (شماره کارت / شبا)؛ بقیه ستاره.
+     * بدون purge ردیف‌های موجود (طبق قرارداد فیکس — هیچ نوشتن DB اینجا انجام نمی‌شود).
+     */
+    private static function maskTail(mixed $value): string
+    {
+        $v = str_value(preg_replace('/\s+/', '', str_value($value)));
+        if ($v === '') return '';
+        $len = strlen($v);
+        if ($len <= 4) return str_repeat('*', $len);
+        return str_repeat('*', $len - 4) . substr($v, -4);
+    }
+
+    /**
+     * 🛡️ FIX-R18-M17: ماسک‌سازی PII — ۳ کاراکتر اول حفظ (کد ملی)؛ بقیه ستاره.
+     */
+    private static function maskHead(mixed $value): string
+    {
+        $v = str_value(preg_replace('/\s+/', '', str_value($value)));
+        if ($v === '') return '';
+        $len = strlen($v);
+        if ($len <= 3) return str_repeat('*', $len);
+        return substr($v, 0, 3) . str_repeat('*', $len - 3);
     }
 }
