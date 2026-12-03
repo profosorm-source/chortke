@@ -16,6 +16,7 @@ class TicketCategory extends Model
     /**
      * دریافت همه دسته‌ها
      */
+    /** @return list<\stdClass> */
     public function getAll(): array
     {
         return $this->db->table(static::$table)

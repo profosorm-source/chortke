@@ -10,6 +10,16 @@ class BulkOperation extends Model
 {
     protected static string $table = 'bulk_operations';
 
+    /**
+     * FIX-18O (P2): whitelist ستون‌های واقعی bulk_operations
+     * (2026_06_10_0017_escrow_bank_bulk.sql: admin_id, type, total_items,
+     * processed_items, status, log_file, created_at).
+     */
+    protected array $fillable = [
+        'admin_id', 'type', 'total_items', 'processed_items',
+        'status', 'log_file', 'created_at',
+    ];
+
     private const ALLOWED_TABLES = [
         'users', 'transactions', 'submissions', 'content_submissions',
         'custom_tasks', 'bug_reports', 'bulk_operations', 'content_revenues', 'banners'
@@ -32,34 +42,54 @@ class BulkOperation extends Model
             throw new \InvalidArgumentException("Invalid column name: " . $column);
         }
     }
-
+    /**
+     * FIX-18O (P2): payload ورودی با $fillable فیلتر می‌شود تا کلیدهای
+     * ناموجود (مثل processed/processed_at که فراخوان‌ها می‌فرستادند) باعث
+     * SQLSTATE 42S22 نشوند.
+     * @param array<string, mixed> $payload
+     */
     public function queueOperation(array $payload): int
     {
         return (int)$this->db->table(self::$table)
-            ->insert($payload);
+            ->insert($this->filterFillable($payload));
     }
+    /**
+     * @return list<object>
+     */
 
+    /**
+     * FIX-18O (P2): ستون شبح «processed» وجود ندارد — معادل واقعیِ
+     * «هنوز پردازش‌نشده» = status='pending'
+     * (bulk_operations.status ENUM('pending','processing','completed','failed')).
+     * @return list<object>
+     */
     public function getPendingOperations(int $limit = 100): array
     {
         return $this->db->table(self::$table)
             ->select('*')
-            ->where('processed', '=', 0)
+            ->where('status', '=', 'pending')
             ->orderBy('created_at', 'ASC')
             ->limit($limit)
-            ->get() ?? [];
+            ->get();
     }
 
+    /**
+     * FIX-18O (P2): ستون‌های شبح processed/processed_at → ستون واقعی status.
+     */
     public function markProcessed(int $operationId): bool
     {
         return (bool)$this->db->table(self::$table)
             ->where('id', '=', $operationId)
-            ->update(['processed' => 1, 'processed_at' => date('Y-m-d H:i:s')]);
+            ->update(['status' => 'completed']);
     }
 
     private const ALLOWED_UPDATE_COLUMNS = [
-        'status', 'kyc_status', 'tier_level', 'priority', 'processed', 'processed_at', 'updated_at', 'admin_note', 'resolved_at'
+        'status', 'kyc_status', 'level_slug', 'priority', 'processed', 'processed_at', 'updated_at', 'admin_note', 'resolved_at'
     ];
-
+    /**
+     * @param list<int|string> $ids
+     * @param array<string, mixed> $data
+     */
     public function applyBatchUpdate(string $table, array $ids, array $data, string $idColumn = 'id'): int
     {
         $this->validateTableName($table);
@@ -79,7 +109,7 @@ class BulkOperation extends Model
         $sets = [];
         $params = [];
 
-        foreach ($data as $column => $value) {
+        foreach ((array)$data as $column => $value) {
             if (!\in_array($column, self::ALLOWED_UPDATE_COLUMNS, true)) {
                 throw new \InvalidArgumentException("Invalid or restricted update column: " . $column);
             }
@@ -96,6 +126,9 @@ class BulkOperation extends Model
 
         return $stmt->rowCount();
     }
+    /**
+     * @param list<int|string> $ids
+     */
 
     public function applyBatchDelete(string $table, array $ids, string $idColumn = 'id'): int
     {

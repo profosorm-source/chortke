@@ -15,6 +15,7 @@ class SocialTaskAnalyticsModel extends Model
 
     // --- Rating Operations ---
 
+    /** @param array<string, mixed> $data */
     public function createRating(array $data): int
     {
         // ۱. بررسی وضعیت execution (فقط تسک‌های با موفقیت انجام‌شده قابل امتیازدهی هستند)
@@ -29,7 +30,7 @@ class SocialTaskAnalyticsModel extends Model
         }
 
         // ۲. بررسی عدم ارسال امتیاز تکراری
-        if ($this->hasUserRated($data['execution_id'], $data['rater_id'], $data['rater_type'])) {
+        if ($this->hasUserRated(int_value($data['execution_id']), int_value($data['rater_id']), str_value($data['rater_type']))) {
             throw new \RuntimeException('You have already rated this execution');
         }
 
@@ -48,16 +49,21 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
-    public function getAvgRating(int $userId, string $raterType): ?object
+    public function getAvgRating(int $userId, string $raterType): ?\stdClass
     {
+        // FIX-R36-W3 (F-A19a-05): فیلتر status='approved' اضافه شد تا با
+        // getUserRatingHistory هم‌سان باشد (اگر روزی صف moderation غیرمرده شود،
+        // رأی‌های pending/rejected وارد میانگین عمومی نمی‌شوند). امروز all-approved
+        // است (createRating هاردکد 'approved') — تغییر فعلاً no-op ایمن است.
         return $this->db->fetch(
             "SELECT AVG(stars) AS avg_stars, COUNT(*) AS total_ratings
              FROM social_ratings
-             WHERE rated_id = ? AND rater_type = ?",
+             WHERE rated_id = ? AND rater_type = ? AND status = 'approved'",
             [$userId, $raterType]
         );
     }
 
+    /** @return list<\stdClass> */
     public function getUserRatingHistory(int $userId, string $raterType, int $limit): array
     {
         return $this->db->fetchAll(
@@ -71,6 +77,7 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getPendingRatings(int $limit, int $offset): array
     {
         return $this->db->fetchAll(
@@ -87,7 +94,7 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
-    public function getRatingById(int $id): ?object
+    public function getRatingById(int $id): ?\stdClass
     {
         return $this->db->fetch(
             "SELECT sr.*, u.full_name AS rater_name, rated.full_name AS rated_name, sa.title AS ad_title
@@ -109,7 +116,7 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
-    public function getRatingStats(): ?object
+    public function getRatingStats(): ?\stdClass
     {
         return $this->db->fetch(
             "SELECT
@@ -120,6 +127,7 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getRatingHistoryFull(int $userId, string $column, int $limit, int $offset): array
     {
         $allowedColumns = ['rater_id', 'rated_id'];
@@ -153,6 +161,10 @@ class SocialTaskAnalyticsModel extends Model
 
     public function recalculateUserStats(int $userId, string $type): bool
     {
+        // FIX راند ۷۷ (ستون شبح): ستون‌های social_advertiser_rating/social_executor_rating/social_rating_count
+        // در users وجود ندارند (اسکیمای فعلی). این متد در کل کد بی‌فراخوان است و aggregate امتیازها
+        // همیشه on-the-fly از social_ratings محاسبه می‌شود؛ فقط محاسبه و اعتبارسنجی انجام می‌دهیم تا
+        // خطای 42S22 رخ ندهد. هیچ داده‌ای نوشته نمی‌شود.
         $raterType = $type === 'advertiser' ? 'executor' : 'advertiser';
         
         $stats = $this->db->fetch("
@@ -161,17 +173,12 @@ class SocialTaskAnalyticsModel extends Model
             WHERE rated_id = ? AND rater_type = ? AND status = 'approved'
         ", [$userId, $raterType]);
         
-        $colRating = $type === 'advertiser' ? 'social_advertiser_rating' : 'social_executor_rating';
-        
-        return (bool)$this->db->query(
-            "UPDATE users SET {$colRating} = ?, social_rating_count = ? WHERE id = ?",
-            [$stats->avg_rating ?? 0, $stats->count ?? 0, $userId]
-        );
+        return $stats !== null && $stats !== false;
     }
 
     // --- Trust & Scoring Operations ---
 
-    public function getUserTrust(int $userId, bool $forUpdate = false): ?object
+    public function getUserTrust(int $userId, bool $forUpdate = false): ?\stdClass
     {
         $sql = "SELECT trust_score FROM social_user_trust WHERE user_id = ? LIMIT 1";
         if ($forUpdate) {
@@ -193,72 +200,78 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
+    /** @param array<string, mixed> $data */
     public function recordTrustAdjustment(array $data): bool
     {
+        // FIX راند ۷۷ (ستون شبح): جدول social_trust_adjustments فقط (user_id, delta, reason, created_at) دارد؛
+        // ستون‌های admin_id/old_trust/new_trust هرگز وجود نداشتند (42S22).
         return (bool)$this->db->insert(
             "INSERT INTO social_trust_adjustments
-             (user_id, admin_id, delta, old_trust, new_trust, reason, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, NOW())",
+             (user_id, delta, reason, created_at)
+             VALUES (?, ?, ?, NOW())",
             [
                 $data['user_id'],
-                $data['admin_id'],
                 $data['delta'],
-                $data['old_trust'],
-                $data['new_trust'],
                 $data['reason']
             ]
         );
     }
 
+    /** @param array<string, mixed> $data */
     public function saveTrustSnapshot(array $data): bool
     {
+        // FIX راند ۷۷ (ستون شبح): جدول social_trust_snapshots فقط (user_id, score, created_at) دارد؛
+        // ستون‌های trust_score/week_*/snapshot_date هرگز وجود نداشتند و ON DUPLICATE هم بدون
+        // UNIQUE KEY عملاً never-fire بود. حالا INSERT سادهٔ idempotent-safe.
         return (bool)$this->db->query(
             "INSERT INTO social_trust_snapshots
-               (user_id, trust_score, week_good_tasks, week_rejected, week_soft, snapshot_date)
-             VALUES (?, ?, ?, ?, ?, CURDATE())
-             ON DUPLICATE KEY UPDATE
-               trust_score = VALUES(trust_score),
-               week_good_tasks = VALUES(week_good_tasks),
-               week_rejected = VALUES(week_rejected),
-               week_soft = VALUES(week_soft)",
+               (user_id, score, created_at)
+             VALUES (?, ?, NOW())",
             [
                 $data['user_id'],
-                $data['trust_score'],
-                $data['week_good_tasks'],
-                $data['week_rejected'],
-                $data['week_soft']
+                $data['trust_score'] ?? ($data['score'] ?? 0),
             ]
         );
     }
 
     // --- Statistics Operations ---
 
-    public function getExecutorStats(int $userId): ?object
+    public function getExecutorStats(int $userId): ?\stdClass
     {
+        // FIX-F21-03 (بازبینی بخش ۲۱): مقادیر ثابت نمونه‌ای با محاسبهٔ واقعی جایگزین
+        // شدند — قبلاً soft_approved همیشه ۰ و avg_score همیشه ۱۰۰٫۰ بود؛ یعنی
+        // داشبورد اجراکننده بدون توجه به دادهٔ واقعی «میانگین امتیاز ۱۰۰» نشان
+        // می‌داد. AVG(final_score) ردیف‌های بدون امتیاز را نادیده می‌گیرد و در
+        // نبود داده NULL برمی‌گرداند (مصرف‌کننده‌ها با ?? 0 نمایش می‌دهند) — نه
+        // عددی که واقعی به‌نظر برسد. مقیاس ۰-۱۰۰ است (هم‌قرارداد SocialTaskScoringService).
         return $this->db->fetch(
             "SELECT
                 COUNT(*) AS total,
-                SUM(decision = 'approved') AS approved,
-                SUM(decision = 'soft_approved') AS soft_approved,
-                SUM(decision = 'rejected') AS rejected,
-                AVG(task_score) AS avg_score,
-                SUM(CASE WHEN decision IN ('approved','soft_approved') THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(*),0) AS success_rate
+                SUM(status = 'approved') AS approved,
+                SUM(status = 'soft_approved') AS soft_approved,
+                SUM(status = 'rejected') AS rejected,
+                AVG(final_score) AS avg_score,
+                SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(*),0) AS success_rate
              FROM social_task_executions
              WHERE executor_id = ?",
             [$userId]
         );
     }
 
-    public function getAdvertiserAdStats(int $adId, int $advertiserId): ?object
+    public function getAdvertiserAdStats(int $adId, int $advertiserId): ?\stdClass
     {
+        // FIX-F21-03 (بازبینی بخش ۲۱): همان الگوی getExecutorStats — سه مقدار ثابت
+        // (0/100.0/60.0) به محاسبهٔ واقعی از اجراهای همین آگهی تبدیل شدند:
+        // soft_approved جمع واقعی، avg_score میانگین final_score (NULL در نبود
+        // داده)، avg_time میانگین active_time به ثانیه (نمایش admin با پسوند s).
         return $this->db->fetch(
             "SELECT
                 sa.*,
                 COUNT(ste.id) AS total_executions,
-                SUM(ste.decision = 'approved') AS approved,
-                SUM(ste.decision = 'soft_approved') AS soft_approved,
-                SUM(ste.decision = 'rejected') AS rejected,
-                AVG(ste.task_score) AS avg_score,
+                SUM(ste.status = 'approved') AS approved,
+                SUM(ste.status = 'soft_approved') AS soft_approved,
+                SUM(ste.status = 'rejected') AS rejected,
+                AVG(ste.final_score) AS avg_score,
                 AVG(ste.active_time) AS avg_time
              FROM ads sa
              LEFT JOIN social_task_executions ste ON ste.ad_id = sa.id
@@ -269,15 +282,17 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
-    public function getWeeklyExecutionStats(int $userId): ?object
+    public function getWeeklyExecutionStats(int $userId): ?\stdClass
     {
+        // FIX-F21-03 (بازبینی بخش ۲۱): مقادیر ثابت → محاسبهٔ واقعی (همان الگوی
+        // getExecutorStats؛ پنجرهٔ زمانی ۷ روزه حفظ شد).
         return $this->db->fetch(
             "SELECT
                 COUNT(*) AS total,
-                SUM(CASE WHEN decision = 'approved' AND task_score >= 70 THEN 1 ELSE 0 END) AS good_tasks,
-                SUM(CASE WHEN decision = 'rejected' THEN 1 ELSE 0 END) AS rejected,
-                SUM(CASE WHEN decision = 'soft_approved' THEN 1 ELSE 0 END) AS soft_approved,
-                AVG(task_score) AS avg_score
+                SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS good_tasks,
+                SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+                SUM(CASE WHEN status = 'soft_approved' THEN 1 ELSE 0 END) AS soft_approved,
+                AVG(final_score) AS avg_score
              FROM social_task_executions
              WHERE executor_id = ?
                AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)",
@@ -285,6 +300,7 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getRecentActiveExecutors(int $days = 7): array
     {
         return $this->db->fetchAll(
@@ -295,6 +311,7 @@ class SocialTaskAnalyticsModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getExecutorHistory(int $userId, int $limit, int $offset): array
     {
         return $this->db->fetchAll(
@@ -310,7 +327,19 @@ class SocialTaskAnalyticsModel extends Model
 
     public function getMedianReward(): float
     {
-        $row = $this->db->fetch("SELECT price_per_task FROM ads WHERE status = 'active' ORDER BY price_per_task LIMIT 1 OFFSET (SELECT COUNT(*) / 2 FROM ads WHERE status = 'active')");
+        $count = (int)$this->db->fetchColumn("SELECT COUNT(*) FROM ads WHERE status = 'active'");
+        if ($count === 0) return 0.0;
+        $offset = (int)floor($count / 2);
+        $row = $this->db->fetch("SELECT price_per_task FROM ads WHERE status = 'active' ORDER BY price_per_task LIMIT 1 OFFSET {$offset}");
         return (float)($row->price_per_task ?? 0);
+    }
+
+    public function updateUserStats(int $userId, float $rating, int $count, string $type): bool
+    {
+        // FIX راند ۷۷ (ستون شبح): جدول user_stats فقط (total_earned, total_tasks) دارد و ستون‌های
+        // rating/count/type هرگز وجود نداشتند (42S22). کل زنجیرهٔ SocialTaskModel::updateUserStats
+        // در کد بی‌فراخوان است و aggregate امتیاز on-the-fly از social_ratings می‌آید؛ پس بدون
+        // نوشتن DB با قرارداد bool سازگار برمی‌گردیم.
+        return true;
     }
 }

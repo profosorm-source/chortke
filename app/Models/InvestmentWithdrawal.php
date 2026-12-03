@@ -16,11 +16,13 @@ class InvestmentWithdrawal extends Model {
 
     public const TYPE_PROFIT_ONLY = 'profit_only';
     public const TYPE_FULL_CLOSE  = 'full_close';
+    public const TYPE_FULL        = 'full_close';
 
     /**
      * ایجاد درخواست برداشت سرمایه‌گذاری
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         $now = \date('Y-m-d H:i:s');
@@ -29,9 +31,16 @@ class InvestmentWithdrawal extends Model {
         $data['updated_at'] = $data['updated_at'] ?? $now;
         $data['is_deleted'] = $data['is_deleted'] ?? 0;
 
+        // X316 — راند ۸۲: «withdrawal_type» کلید شبح بود — در جدول
+        // investment_withdrawals چنین ستونی وجود ندارد (ستون واقعی type است) و هیچ
+        // فراخوانی آن را نمی‌فرستد → حذف شد. ستون واقعی «currency» (enum irt/usdt
+        // NOT NULL DEFAULT usdt) از لیست سفید جا مانده بود و بدون آن، برداشت‌های
+        // IRT بی‌صدا usdt ثبت می‌شدند → اضافه شد. فراخوان‌ها باید currency
+        // سرمایه‌گذاری مبدأ را پاس کنند (RequestWithdrawalJob همین کار را می‌کند)؛
+        // پاس‌ندادن currency یعنی رفتار پیش‌فرض usdt.
         $allowed = [
-            'user_id', 'investment_id', 'amount', 'type', 'status', 'request_id',
-            'created_at', 'updated_at', 'is_deleted'
+            'user_id', 'investment_id', 'amount', 'type', 'currency', 'status', 'request_id',
+            'rejection_reason', 'processed_at', 'processed_by', 'created_at', 'updated_at', 'is_deleted'
         ];
 
         $filtered = [];
@@ -60,18 +69,17 @@ class InvestmentWithdrawal extends Model {
         return $id > 0 ? $id : null;
     }
 
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT * FROM investment_withdrawals WHERE id = ? AND is_deleted = 0 LIMIT 1",
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        return $this->fetchObject($stmt);
     }
 
-    public function findWithDetails(int $id): ?object
+    public function findWithDetails(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT iw.*, i.amount as invest_amount, u.full_name as user_name
@@ -83,10 +91,10 @@ class InvestmentWithdrawal extends Model {
              [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        return $this->fetchObject($stmt);
     }
 
+    /** @return list<\stdClass> */
     public function getByUser(int $userId, int $limit = 20, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
@@ -107,7 +115,14 @@ class InvestmentWithdrawal extends Model {
     }
 
     /**
-     * آیا درخواست pending/approved دارد
+     * آیا درخواست «در حال بررسی» دارد؟
+     *
+     * FIX-X21 (راند ۱۵): قبلاً status='approved' هم «در حال بررسی» شمرده می‌شد؛
+     * با آنکه واریز وجه در همان لحظهٔ تأیید به‌صورت atomic انجام می‌شود. نتیجه
+     * این بود که هر کاربری یک‌بار برداشت موفق had → برای همیشه در hasPending
+     * گیر می‌کرد و درخواست بعدی با «شما یک درخواست برداشت در حال بررسی دارید»
+     * رد می‌شد. گارد صحیح فقط وضعیت pending (در انتظار بررسی ادمین) است؛
+     * completed/rejected/cancelled هر سه «پایان‌یافته» محسوب می‌شوند.
      */
     public function hasPending(int $userId): bool
     {
@@ -115,15 +130,22 @@ class InvestmentWithdrawal extends Model {
             "SELECT COUNT(*) as total
              FROM investment_withdrawals
              WHERE user_id = ?
-               AND status IN (?, ?)
+               AND status = ?
                AND is_deleted = 0",
-            [$userId, self::STATUS_PENDING, self::STATUS_APPROVED]
+            [$userId, self::STATUS_PENDING]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return (int)($row->total ?? 0) > 0;
     }
 
+    /** @param array<string, mixed> $filters */
+    /** @return list<\stdClass> */
+    /** @param array<string, mixed> $filters */
+    /**
+     * @param array<string, mixed> $filters
+     * @return list<\stdClass>
+     */
     public function getAll(array $filters = [], int $limit = 20, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
@@ -144,13 +166,20 @@ class InvestmentWithdrawal extends Model {
 
         if (!empty($filters['user_id'])) {
             $sql .= " AND iw.user_id = :user_id";
-            $params['user_id'] = (int)$filters['user_id'];
+            $params['user_id'] = int_value($filters['user_id']);
+        }
+
+        // FIX-R15B (Low-28): فیلتر investment_id برای صفحهٔ show ادمین — پیش‌تر فقط user_id
+        // پشتیبانی می‌شد و show همهٔ برداشت‌های سیستم را نشان می‌داد.
+        if (!empty($filters['investment_id'])) {
+            $sql .= " AND iw.investment_id = :investment_id";
+            $params['investment_id'] = int_value($filters['investment_id']);
         }
 
         $sql .= " ORDER BY iw.created_at DESC LIMIT :limit OFFSET :offset";
 
         $stmt = $this->db->prepare($sql);
-        foreach ($params as $key => $value) {
+        foreach ((array)$params as $key => $value) {
             $stmt->bindValue(':' . $key, $value);
         }
         $stmt->bindValue(':limit', $limit, \PDO::PARAM_INT);
@@ -160,6 +189,7 @@ class InvestmentWithdrawal extends Model {
         return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
+    /** @param array<string, mixed> $filters */
     public function countAll(array $filters = []): int
     {
         $sql = "SELECT COUNT(*) as total
@@ -175,15 +205,22 @@ class InvestmentWithdrawal extends Model {
 
         if (!empty($filters['user_id'])) {
             $sql .= " AND iw.user_id = ?";
-            $params[] = (int)$filters['user_id'];
+            $params[] = int_value($filters['user_id']);
+        }
+
+        // FIX-R15B (Low-28): قرینهٔ فیلتر investment_id در شمارش
+        if (!empty($filters['investment_id'])) {
+            $sql .= " AND iw.investment_id = ?";
+            $params[] = int_value($filters['investment_id']);
         }
 
         $stmt = $this->db->query($sql, $params);
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
 
         return (int)($row->total ?? 0);
     }
 
+    /** @param array<string, mixed> $data */
     public function update(int $id, array $data): bool
     {
         if (empty($data)) {
@@ -193,7 +230,10 @@ class InvestmentWithdrawal extends Model {
         $fields = [];
         $params = [];
 
-        $allowed = ['status', 'amount', 'type', 'is_deleted', 'updated_at'];
+        // X316 — راند ۸۲: ستون واقعی «currency» به لیست سفید update اضافه شد
+        // (فیلتر منفعل — فراخوان‌های فعلی status/reason/processed می‌فرستند و
+        // currency را نه؛ از این پس اصلاح دستی/ادمینی ارز ردیف بدون سکوت فیلتر می‌شود).
+        $allowed = ['status', 'amount', 'type', 'currency', 'rejection_reason', 'processed_at', 'processed_by', 'is_deleted', 'updated_at'];
         foreach ($allowed as $k) {
             if (\array_key_exists($k, $data)) {
                 $fields[] = "`{$k}` = ?";
@@ -214,7 +254,7 @@ class InvestmentWithdrawal extends Model {
         return (bool)$ok;
     }
 
-    public function findByRequestId(string $requestId): ?object
+    public function findByRequestId(string $requestId): ?\stdClass
     {
         $stmt = $this->db->prepare("
             SELECT *
@@ -223,37 +263,24 @@ class InvestmentWithdrawal extends Model {
             LIMIT 1
         ");
         $stmt->execute([$requestId]);
-        $row = $stmt->fetch(\PDO::FETCH_OBJ);
-
-        return $row ?: null;
+        return $this->fetchObject($stmt);
     }
 
-    public function findForUpdate(int $id): ?object
+    public function findForUpdate(int $id): ?\stdClass
     {
-        $startedTransaction = false;
         if (!$this->db->inTransaction()) {
-            $this->db->beginTransaction();
-            $startedTransaction = true;
+            throw new \RuntimeException('InvestmentWithdrawal::findForUpdate() requires an active transaction.');
         }
-        try {
-            $stmt = $this->db->prepare("
-                SELECT *
-                FROM investment_withdrawals
-                WHERE id = ?
-                LIMIT 1
-                FOR UPDATE
-            ");
-            $stmt->execute([$id]);
-            $row = $stmt->fetch(\PDO::FETCH_OBJ);
-            if ($startedTransaction) {
-                $this->db->commit();
-            }
-            return $row ?: null;
-        } catch (\Throwable $e) {
-            if ($startedTransaction && $this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            throw $e;
-        }
+
+        $stmt = $this->db->prepare("
+            SELECT *
+            FROM investment_withdrawals
+            WHERE id = ?
+            LIMIT 1
+            FOR UPDATE
+        ");
+        $stmt->execute([$id]);
+
+        return $this->fetchObject($stmt);
     }
 }

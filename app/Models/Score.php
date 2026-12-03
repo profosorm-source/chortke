@@ -17,11 +17,20 @@ use App\Enums\ScoreDomain;
  * - اعمال تنظیمات امتیاز (adjustments)
  * - محاسبه امتیازات موثر (effective scores)
  * 
+ * 🛡️ H-3 Fix: addEvent() همیشه به DB می‌نویسد (مسیر اصلی و قابل اطمینان)
+ *              Single write path → فقط DB (Redis buffer حذف شد)
+ * 
  * جداول: score_events, user_score_adjustments (legacy), user_score_events (legacy)
  */
 class Score extends Model
 {
     protected static string $table = 'score_events';
+
+    // F-A2-06: جدول زندهٔ score_events «metadata/reason» دارد نه «meta/source»
+    // (تنها نویسندهٔ زنده Score::addEvent درج دستیِ ستون‌های واقعی است) →
+    // کلیدهای شبح از fillable حذف شدند تا مسیر آیندهٔ mass-assignment با
+    // 42S22 نترکد.
+    protected array $fillable = ['entity_type', 'entity_id', 'domain', 'delta', 'reason', 'metadata', 'created_at'];
 
     public const DOMAIN_FRAUD = 'fraud';
     public const DOMAIN_TASK = 'task';
@@ -39,6 +48,8 @@ class Score extends Model
         return $normalized;
     }
 
+    /** @return list<string> */
+
     public static function allowedDomains(): array
     {
         return ScoreDomain::values();
@@ -48,46 +59,20 @@ class Score extends Model
     // Event Management (from UserScoreEvent)
     // ==========================================
 
-    public function createEvent(int $userId, string $domain, string $source, float $delta, array $meta = []): bool
-    {
-        $domain = self::normalizeDomain($domain);
-        
-        $redis = class_exists('\Core\Cache') ? \Core\Cache::getInstance()->redis() : null;
-        if ($redis) {
-            $payload = json_encode([
-                'entity_type' => 'user',
-                'entity_id'   => $userId,
-                'domain'      => $domain,
-                'delta'       => $delta,
-                'source'      => $source,
-                'meta_json'   => !empty($meta) ? json_encode($meta, JSON_UNESCAPED_UNICODE) : null,
-                'created_at'  => date('Y-m-d H:i:s')
-            ]);
-            $redis->rPush('chortke:score_events_buffer', $payload);
-            return true;
-        }
+    // FIX-DEAD-METHOD (راند ۹۱): createEvent حذف شد — مسیرِ نوشتنِ لجر فقط
+    // ScoreCommandService::applyDelta/applySystemDelta است (تک‌مسیرِ
+    // addEvent + outbox) و این متد از همیشه بی‌فراخوان بود (grep-proof در
+    // app/، tests/، routes/، config/)؛ نوشتنِ لجرِ بدون outbox، پروجکشن را
+    // همیشه عقب می‌انداخت.
 
-        $stmt = $this->db->prepare("
-            INSERT INTO score_events (entity_type, entity_id, domain, delta, source, meta_json, created_at)
-            VALUES ('user', ?, ?, ?, ?, ?, NOW())
-        ");
-
-        return $stmt->execute([
-            $userId,
-            $domain,
-            $delta,
-            $source,
-            !empty($meta) ? json_encode($meta, JSON_UNESCAPED_UNICODE) : null,
-        ]);
-    }
-
+    /** @return list<\stdClass> */
     public function getEventsByUser(int $userId, ?string $domain = null, int $limit = 200): array
     {
         $limit = \max(1, (int)$limit);
         $domain = $domain !== null ? self::normalizeDomain($domain) : null;
         if ($domain === null) {
             $stmt = $this->db->prepare("
-                SELECT id, domain, source, delta, meta_json, created_at FROM score_events
+                SELECT id, domain, reason, delta, metadata, created_at FROM score_events
                 WHERE entity_type = 'user' AND entity_id = ?
                 ORDER BY created_at DESC 
                 LIMIT ?
@@ -95,7 +80,7 @@ class Score extends Model
             $stmt->execute([$userId, $limit]);
         } else {
             $stmt = $this->db->prepare("
-                SELECT id, domain, source, delta, meta_json, created_at FROM score_events
+                SELECT id, domain, reason, delta, metadata, created_at FROM score_events
                 WHERE entity_type = 'user' AND entity_id = ? AND domain = ?
                 ORDER BY created_at DESC 
                 LIMIT ?
@@ -103,7 +88,7 @@ class Score extends Model
             $stmt->execute([$userId, $domain, $limit]);
         }
 
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchObjectList($stmt);
     }
 
     // ==========================================
@@ -113,46 +98,29 @@ class Score extends Model
     /**
      * دریافت تنظیمات فعال امتیازدهی
      */
+    /** @return list<\stdClass> */
     public function getActiveAdjustments(int $userId, string $domain): array
     {
         $domain = self::normalizeDomain($domain);
         $stmt = $this->db->prepare("
             SELECT * FROM user_score_adjustments
-            WHERE user_id = ? AND domain = ? AND is_active = 1
+            WHERE user_id = ? AND domain = ? AND status = 'active'
             AND (expires_at IS NULL OR expires_at > NOW())
             ORDER BY created_at DESC
         ");
         $stmt->execute([$userId, $domain]);
 
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchObjectList($stmt);
     }
 
-    /**
-     * ایجاد تنظیم امتیاز جدید
-     */
-    public function createAdjustment(array $data): bool
-    {
-        $data['domain'] = self::normalizeDomain((string)($data['domain'] ?? ''));
-        $stmt = $this->db->prepare("
-            INSERT INTO user_score_adjustments 
-            (user_id, domain, operation, value, reason, expires_at, created_by, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-        ");
-
-        return $stmt->execute([
-            $data['user_id'],
-            $data['domain'],
-            $data['operation'],
-            $data['value'],
-            $data['reason'],
-            $data['expires_at'] ?? null,
-            $data['created_by'],
-        ]);
-    }
+    // FIX-DEAD-METHOD (راند ۹۱): createAdjustment مدل حذف شد — صفر فراخوان
+    // (grep-proof)؛ مسیر زندهٔ اصلاح ادمین ScoreService::createAdjustment است
+    // که با INSERT مستقیم خودش کار می‌کند (جدول user_score_adjustments).
 
     /**
      * دریافت تنظیمات امتیاز کاربر
      */
+    /** @return list<\stdClass> */
     public function getAdjustmentsByUser(int $userId): array
     {
         $stmt = $this->db->prepare("
@@ -163,7 +131,7 @@ class Score extends Model
         ");
         $stmt->execute([$userId]);
 
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchObjectList($stmt);
     }
 
     // ==========================================
@@ -172,39 +140,91 @@ class Score extends Model
 
     /**
      * ثبت رویداد امتیازدهی unified
+     * 
+     * 🛡️ H-3 Fix: همیشه مستقیم به DB می‌نویسد (منبع حقیقت = DB)
+     *              Redis buffer فقط یک کپی ثانویه غیرضروری است.
      */
-    public function addEvent(array $data): bool
+    /** @param array<string, mixed> $data اضافه‌کردن رویداد امتیازدهی unified — خروجی: id ردیف لجر (X380) */
+    public function addEvent(array $data): int
     {
-        $data['domain'] = self::normalizeDomain((string)($data['domain'] ?? ''));
-        
-        $redis = class_exists('\Core\Cache') ? \Core\Cache::getInstance()->redis() : null;
-        if ($redis) {
-            $payload = json_encode([
-                'entity_type' => $data['entity_type'],
-                'entity_id'   => $data['entity_id'],
-                'domain'      => $data['domain'],
-                'delta'       => $data['delta'],
-                'source'      => $data['source'],
-                'meta_json'   => json_encode($data['meta'] ?? []),
-                'created_at'  => date('Y-m-d H:i:s')
-            ]);
-            $redis->rPush('chortke:score_events_buffer', $payload);
-            return true;
-        }
+        $data['domain'] = self::normalizeDomain(str_value($data['domain'] ?? ''));
 
+        // کلید ایدمپوتنسی همان شکلی که در لجر ذخیره می‌شود (کلیدهای بلند هش می‌شوند)
+        $ledgerKey = isset($data['idempotency_key'])
+            ? (strlen(str_value($data['idempotency_key'])) > 191 ? 'h:' . hash('sha256', str_value($data['idempotency_key'])) : str_value($data['idempotency_key']))
+            : null;
+
+        // 🛡️ H-3 Fix: DB مسیر اصلی و همیشگی (single source of truth)
         $stmt = $this->db->prepare("
-            INSERT INTO score_events (entity_type, entity_id, domain, delta, source, meta_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, NOW())
+            INSERT " . ($ledgerKey !== null ? 'IGNORE ' : '') . "INTO score_events (entity_type, entity_id, domain, delta, reason, metadata, idempotency_key, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
         ");
 
-        return $stmt->execute([
-            $data['entity_type'], // user, profile, etc
+        $ok = $stmt->execute([
+            $data['entity_type'],
             $data['entity_id'],
-            $data['domain'],     // fraud, loyalty, influencer, social_trust
+            $data['domain'],
             $data['delta'],
             $data['source'],
-            json_encode($data['meta'] ?? [])
+            json_encode($data['meta'] ?? []),
+            $ledgerKey,
         ]);
+
+        // T27-03: کلید ماندگار تکراری (UNIQUE) → ردیف درج نشد؛ -1 = «قبلاً اعمال شده»
+        // 🛡️ FIX-R50-N15 (راند ۵۰ — یافتهٔ N15): INSERT IGNORE هر rowCount=0 را «تکرارِ
+        // همین کلید» می‌گرفت؛ اما هر قید UNIQUE دیگری (آینده) یا تریگر ردشونده هم
+        // بی‌صدا «موفق/ایدمپوتنت» می‌شد و ردیف گم می‌شد. اکنون علت واقعی وارسی
+        // می‌شود: ردیفی با همین کلید در لجر هست → -1 (ایدمپوتنت واقعی)؛ وگرنه شکستِ
+        // صریح با جزئیات SQL پرتاب می‌شود (هم‌ساختار شاخهٔ X379).
+        if ($ok && $ledgerKey !== null && $stmt->rowCount() === 0) {
+            $verify = $this->db->prepare("SELECT id FROM score_events WHERE idempotency_key = ? LIMIT 1");
+            $verify->execute([$ledgerKey]);
+            if ($verify->fetchColumn() !== false) {
+                return -1;
+            }
+            $err = $stmt->errorInfo();
+            throw new \RuntimeException(
+                'score.add_event_ignored_not_by_idempotency: sqlstate=' . ($err[0] ?? '?')
+                . ' driver_code=' . ($err[1] ?? '?')
+                . ' driver_msg=' . mb_substr((string)($err[2] ?? 'unknown'), 0, 200)
+            );
+        }
+
+        // 🛡️ X379 (راند ۹۹): با ERRMODE_EXCEPTION این شاخه عملاً مرده است؛ اما
+        // رخداد میدانی 2026-09-12 12:45 (سنت‌ری issue 318 — دو بار «false نظری»
+        // در applyDeltaBatch/xp_global) نشان داد اگر روزی اجرا شود، تنها اثرش
+        // RuntimeException عمومیِ «batch_add_event_failed» است بدون هیچ سرنخ
+        // SQL. اکنون شکست با errorInfo واقعی پرتاب می‌شود (semantics شکستِ
+        // تراکنشی همان قبلی است — فقط تشخیص‌پذیر).
+        if (!$ok) {
+            $err = $stmt->errorInfo();
+            throw new \RuntimeException(
+                'score.add_event_failed: sqlstate=' . ($err[0] ?? '?')
+                . ' driver_code=' . ($err[1] ?? '?')
+                . ' driver_msg=' . mb_substr((string)($err[2] ?? 'unknown'), 0, 200)
+            );
+        }
+        // 🛡️ X380 (راند ۹۹): شناسهٔ ردیف لجر برگردانده می‌شود تا رویداد outbox آن را
+        // حمل کند و listener پروجکشن بتواند موجودیِ ردیف را وارسی کند (ناوردای
+        // «پروجکشن هرگز از لجر جلو نمی‌زند»). تماس‌گیرنده‌ها boolean-مانند چک می‌کردند؛
+        // id>0 همیشه truthy است — سازگار کامل.
+        return (int)$this->db->lastInsertId();
+    }
+
+    /**
+     * 🛡️ FIX-R48-N2 (راند ۴۸ — نقص حیاتی بچ T27): آیا ردیف لجری با این کلید
+     * ایدمپوتنسی ثبت شده است؟ مرز حقیقتِ skip ایدمپوتنت، لجر است نه Redis؛ اگر
+     * فرایند بین claim و COMMIT بمیرد، کلیدِ ۷روزهٔ Redis باقی می‌ماند ولی ردیف
+     * لجر هرگز نوشته نشده بود — چنین ادعایی باید «یتیم» تشخیص داده و بازپس‌گیری
+     * شود، نه اینکه retryهای بعدی را بی‌صدا «موفق» جلوه دهد (گم‌شدگی خاموش XP).
+     * نرمال‌سازی کلید همان addEvent است: بلندتر از ۱۹۱ کاراکتر → 'h:'+sha256.
+     */
+    public function idempotencyKeyExists(string $key): bool
+    {
+        $stored = strlen($key) > 191 ? 'h:' . hash('sha256', $key) : $key;
+        $stmt = $this->db->prepare("SELECT COUNT(*) FROM score_events WHERE idempotency_key = ?");
+        $stmt->execute([$stored]);
+        return (int)$stmt->fetchColumn() > 0;
     }
 
     /**
@@ -224,9 +244,6 @@ class Score extends Model
     public function getDomainScore(int $userId, string $domain): float
     {
         $domain = self::normalizeDomain($domain);
-        // FOR UPDATE lock on score_events removed to prevent Database Contention.
-        // We now rely on Redis buffer and async flushing for score updates, 
-        // so row-level locking for reading sum is both unnecessary and harmful to performance.
 
         // جدول یکپارچه score_events
         $stmt = $this->db->prepare("
@@ -242,7 +259,7 @@ class Score extends Model
     /**
      * دریافت آمار هفتگی اجرا برای trust score
      */
-    public function getWeeklyExecutionStats(int $userId): ?object
+    public function getWeeklyExecutionStats(int $userId): ?\stdClass
     {
         $stmt = $this->db->prepare("
             SELECT 
@@ -251,31 +268,31 @@ class Score extends Model
                 SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected,
                 SUM(CASE WHEN status = 'soft_approved' THEN 1 ELSE 0 END) as soft_approved,
                 AVG(final_score) as avg_score
-            FROM task_executions
+            FROM social_task_executions
             WHERE executor_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
         ");
         $stmt->execute([$userId]);
 
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
      * ذخیره snapshot trust score
      */
+    /** @param array<string, mixed> $data */
     public function saveTrustSnapshot(array $data): bool
     {
+        // FIX راند ۷۷ (ستون شبح): جدول social/user_trust_snapshots فقط (user_id, score, created_at) دارد؛
+        // ستون‌های trust_score/week_* هرگز وجود نداشتند. آمار هفتگی در همان لحظه از social_task_executions قابل محاسبه است.
         $stmt = $this->db->prepare("
             INSERT INTO user_trust_snapshots 
-            (user_id, trust_score, week_good_tasks, week_rejected, week_soft, created_at)
-            VALUES (?, ?, ?, ?, ?, NOW())
+            (user_id, score, created_at)
+            VALUES (?, ?, NOW())
         ");
 
         return $stmt->execute([
             $data['user_id'],
-            $data['trust_score'],
-            $data['week_good_tasks'],
-            $data['week_rejected'],
-            $data['week_soft']
+            $data['trust_score'] ?? ($data['score'] ?? 0),
         ]);
     }
 
@@ -285,9 +302,11 @@ class Score extends Model
 
     public function getTaskRawRisk(int $userId): float
     {
+        // FIX راند ۷۷ (ستون شبح): task_executions ستون fraud_score ندارد؛ امتیاز واقعی ضدتقلب
+        // در social_task_executions.anti_fraud_score است (فراخوان: صفحهٔ ادمین ScoreManagement).
         $stmt = $this->db->prepare("
-            SELECT COALESCE(AVG(fraud_score), 0) AS avg_score
-            FROM task_executions
+            SELECT COALESCE(AVG(anti_fraud_score), 0) AS avg_score
+            FROM social_task_executions
             WHERE executor_id = ?
         ");
         $stmt->execute([$userId]);
@@ -295,133 +314,35 @@ class Score extends Model
         return (float)$stmt->fetchColumn();
     }
 
+    /** @return list<\stdClass> */
     public function getRecentEvents(int $userId, int $limit = 50): array
     {
         $limit = \max(1, (int)$limit);
+        // FIX-X360 (راند ۹۱): خوانندهٔ unionِ لجرِ اصلی (score_events) + دفترِ legacy
+        // اصلاحات ادمین (user_score_events) — قبلاً از همیشه بی‌فراخوان بود و پنل
+        // ادمین فقط user_score_events را می‌دید (کور به لجر اصلی).
+        // نام ستون‌ها از SELECT اول می‌آید؛ با alias به قرارداد ویو
+        // (views/admin/fraud/user-scores.php: source/meta_json) هم‌سان شد و ستون
+        // origin برای تفکیک منبع هر ردیف اضافه شد.
         $stmt = $this->db->prepare("
-            SELECT id, domain, source, delta, meta_json, created_at FROM score_events
+            SELECT id, domain, reason AS source, delta, metadata AS meta_json, 'ledger' AS origin, created_at
+            FROM score_events
             WHERE entity_type = 'user' AND entity_id = ?
             UNION ALL
-            SELECT id, domain, source, delta, meta_json, created_at FROM user_score_events
+            SELECT id, domain, source, delta, meta_json, 'admin_adjustment' AS origin, created_at
+            FROM user_score_events
             WHERE user_id = ?
             ORDER BY created_at DESC
             LIMIT ?
         ");
         $stmt->execute([$userId, $userId, $limit]);
 
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchObjectList($stmt);
     }
 
-    public function revokeAdjustment(int $adjustmentId, int $adminId, string $reason): bool
-    {
-        // First get the adjustment details
-        $find = $this->db->prepare("
-            SELECT id, user_id, domain, operation, value
-            FROM user_score_adjustments
-            WHERE id = ?
-            LIMIT 1
-        ");
-        $find->execute([$adjustmentId]);
-        $adj = $find->fetch(\PDO::FETCH_ASSOC);
+    // FIX-DEAD-METHOD (راند ۹۱): revokeAdjustment مدل حذف شد — صفر فراخوان
+    // (grep-proof)؛ مسیر زندهٔ ابطال ScoreService::revokeScoreAdjustment است.
+    // X365 (راند ۹۲): متد «فلاش بافر امتیازات» (لینک انتهایی زنجیرهٔ no-op کرون
+    // راند ۹۱) نیز پران شد؛ همهٔ نوشتارهای امتیاز مستقیم به DB می‌روند.
 
-        if (!$adj) {
-            return false;
-        }
-
-        // Deactivate the adjustment
-        $stmt = $this->db->prepare("
-            UPDATE user_score_adjustments
-            SET is_active = 0
-            WHERE id = ?
-            LIMIT 1
-        ");
-        $ok = $stmt->execute([$adjustmentId]);
-
-        if ($ok) {
-            $redis = class_exists('\Core\Cache') ? \Core\Cache::getInstance()->redis() : null;
-            if ($redis) {
-                $payload = json_encode([
-                    'entity_type' => 'user',
-                    'entity_id'   => (int)$adj['user_id'],
-                    'domain'      => (string)$adj['domain'],
-                    'delta'       => 0,
-                    'source'      => 'admin_adjustment_revoke',
-                    'meta_json'   => json_encode([
-                        'adjustment_id' => $adjustmentId,
-                        'reason' => $reason,
-                        'admin_id' => $adminId,
-                    ], JSON_UNESCAPED_UNICODE),
-                    'created_at'  => date('Y-m-d H:i:s')
-                ]);
-                $redis->rPush('chortke:score_events_buffer', $payload);
-            } else {
-                // Log the event (Unified)
-                $ev = $this->db->prepare("
-                    INSERT INTO score_events (entity_type, entity_id, domain, delta, source, meta_json, created_at)
-                    VALUES ('user', ?, ?, ?, ?, ?, NOW())
-                ");
-                $ev->execute([
-                    (int)$adj['user_id'],
-                    (string)$adj['domain'],
-                    0,
-                    'admin_adjustment_revoke',
-                    json_encode([
-                        'adjustment_id' => $adjustmentId,
-                        'reason' => $reason,
-                        'admin_id' => $adminId,
-                    ], JSON_UNESCAPED_UNICODE),
-                ]);
-            }
-        }
-
-        return $ok;
-    }
-
-    /**
-     * Flush buffered events from Redis into DB using Bulk Insert.
-     * Called via CronJob.
-     */
-    public function flushBuffer(int $batchSize = 1000): int
-    {
-        $redis = class_exists('\Core\Cache') ? \Core\Cache::getInstance()->redis() : null;
-        if (!$redis) {
-            return 0;
-        }
-
-        $items = $redis->lRange('chortke:score_events_buffer', 0, $batchSize - 1);
-        if (empty($items)) {
-            return 0;
-        }
-
-        // Truncate the buffer
-        $redis->lTrim('chortke:score_events_buffer', count($items), -1);
-
-        $values = [];
-        $params = [];
-        foreach ($items as $itemStr) {
-            $item = json_decode($itemStr, true);
-            if (!$item) continue;
-
-            $values[] = '(?, ?, ?, ?, ?, ?, ?)';
-            array_push($params,
-                $item['entity_type'],
-                $item['entity_id'],
-                $item['domain'],
-                $item['delta'],
-                $item['source'],
-                $item['meta_json'],
-                $item['created_at']
-            );
-        }
-
-        if (empty($values)) {
-            return 0;
-        }
-
-        $sql = "INSERT INTO score_events (entity_type, entity_id, domain, delta, source, meta_json, created_at) VALUES " . implode(', ', $values);
-        $stmt = $this->db->prepare($sql);
-        $stmt->execute($params);
-
-        return count($items);
-    }
 }

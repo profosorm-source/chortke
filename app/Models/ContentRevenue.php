@@ -6,6 +6,16 @@ use Core\Model;
 use Core\Database;
 
 class ContentRevenue extends Model {
+    private function objectOrNull(mixed $value): ?\stdClass { return $value instanceof \stdClass ? $value : null; }
+
+    private function countFromRow(mixed $row): int {
+        if (is_object($row)) { $vars = get_object_vars($row); return is_numeric($vars['total'] ?? null) ? (int)$vars['total'] : 0; }
+        if (is_array($row)) { return is_numeric($row['total'] ?? null) ? (int)$row['total'] : 0; }
+        return 0;
+    }
+
+    protected static string $table = 'content_revenues';
+
     public const STATUS_PENDING   = 'pending';
     public const STATUS_APPROVED  = 'approved';
     public const STATUS_PAID      = 'paid';
@@ -16,16 +26,28 @@ class ContentRevenue extends Model {
      * M25: Use column whitelist to prevent unexpected fields from being inserted
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         $now = \date('Y-m-d H:i:s');
 
         // M25: Whitelist of allowed columns for this table
         $allowedColumns = [
-            'user_id', 'submission_id', 'period', 'status',
-            'gross_amount', 'platform_fee', 'net_user_amount',
-            'metadata', 'is_deleted', 'created_at', 'updated_at'
+            'user_id', 'content_id', 'submission_id', 'period', 'views', 'status',
+            'amount', 'total_revenue', 'gross_amount', 'site_share_percent', 'site_share_amount',
+            'platform_fee', 'user_share_percent', 'user_share_amount', 'tax_percent', 'tax_amount',
+            'net_user_amount', 'currency', 'metadata', 'created_by', 'is_deleted', 'created_at', 'updated_at'
         ];
+
+        if (isset($data['submission_id']) && !isset($data['content_id'])) {
+            $data['content_id'] = $data['submission_id'];
+        }
+        if (isset($data['total_revenue']) && !isset($data['gross_amount'])) {
+            $data['gross_amount'] = $data['total_revenue'];
+        }
+        if (isset($data['net_user_amount']) && !isset($data['amount'])) {
+            $data['amount'] = $data['net_user_amount'];
+        }
 
         // Only keep allowed columns
         $sanitizedData = [];
@@ -57,18 +79,20 @@ class ContentRevenue extends Model {
         return $id > 0 ? $id : null;
     }
 
-    public function find(int $id): ?object
+    /** @return ?\stdClass */
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT * FROM content_revenues WHERE id = ? AND is_deleted = 0 LIMIT 1",
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
+        return $this->objectOrNull($row);
     }
 
-    public function findWithDetails(int $id): ?object
+    /** @return ?\stdClass */
+    public function findWithDetails(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT cr.*, cs.title as video_title, cs.video_url, cs.platform,
@@ -81,10 +105,11 @@ class ContentRevenue extends Model {
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
+        return $this->objectOrNull($row);
     }
 
+    /** @return list<object> */
     public function getBySubmission(int $submissionId): array
     {
         $stmt = $this->db->query(
@@ -94,9 +119,10 @@ class ContentRevenue extends Model {
             [$submissionId]
         );
 
-        return $stmt ? $stmt->fetchAll(\PDO::FETCH_OBJ) : [];
+        return $stmt->fetchAll(\PDO::FETCH_OBJ);
     }
 
+    /** @return list<object> */
     public function getByUser(int $userId, int $limit = 20, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
@@ -127,8 +153,8 @@ class ContentRevenue extends Model {
             [$userId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
-        return (int)($row->total ?? 0);
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
+        return $this->countFromRow($row);
     }
 
     public function getTotalUserRevenue(int $userId, ?string $status = null): float
@@ -144,17 +170,22 @@ class ContentRevenue extends Model {
         }
 
         $stmt = $this->db->query($sql, $params);
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
 
-        return (float)($row->total ?? 0);
+        $total = $this->countFromRow($row);
+        return (float)$total;
     }
 
+    /**
+     * @param array<string, mixed> $filters
+     * @return list<object>
+     */
     public function getAll(array $filters = [], int $limit = 20, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
         $offset = \max(0, (int)$offset);
 
-        $sql = "SELECT cr.*, cs.title as video_title, cs.platform,
+        $sql = "SELECT cr.*, cs.title as title, cs.title as video_title, cs.platform,
                        u.full_name as user_name
                 FROM content_revenues cr
                 JOIN content_submissions cs ON cr.submission_id = cs.id
@@ -169,7 +200,7 @@ class ContentRevenue extends Model {
         }
         if (!empty($filters['user_id'])) {
             $sql .= " AND cr.user_id = :user_id";
-            $params['user_id'] = (int)$filters['user_id'];
+            $params['user_id'] = is_numeric($filters['user_id']) ? (int)$filters['user_id'] : 0;
         }
         if (!empty($filters['period'])) {
             $sql .= " AND cr.period = :period";
@@ -179,7 +210,7 @@ class ContentRevenue extends Model {
         $sql .= " ORDER BY cr.created_at DESC LIMIT :limit OFFSET :offset";
 
         $stmt = $this->db->prepare($sql);
-        foreach ($params as $key => $value) {
+        foreach ((array)$params as $key => $value) {
             $stmt->bindValue(':' . $key, $value);
         }
         $stmt->bindValue(':limit', $limit, \PDO::PARAM_INT);
@@ -189,6 +220,7 @@ class ContentRevenue extends Model {
         return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
+    /** @param array<string, mixed> $filters */
     public function countAll(array $filters = []): int
     {
         $sql = "SELECT COUNT(*) as total
@@ -203,13 +235,17 @@ class ContentRevenue extends Model {
         }
         if (!empty($filters['user_id'])) {
             $sql .= " AND cr.user_id = ?";
-            $params[] = (int)$filters['user_id'];
+            $params[] = is_numeric($filters['user_id']) ? (int)$filters['user_id'] : 0;
+        }
+        if (!empty($filters['period'])) {
+            $sql .= " AND cr.period = ?";
+            $params[] = $filters['period'];
         }
 
         $stmt = $this->db->query($sql, $params);
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
 
-        return (int)($row->total ?? 0);
+        return $this->countFromRow($row);
     }
 
     public function existsForPeriod(int $submissionId, string $period): bool
@@ -221,25 +257,27 @@ class ContentRevenue extends Model {
             [$submissionId, $period]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
-        return (int)($row->total ?? 0) > 0;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
+        return $this->countFromRow($row) > 0;
     }
 
+    /** @param array<string, mixed> $data */
     public function update(int $id, array $data): bool
     {
         if (empty($data)) return false;
 
         // Whitelist allowed fields
         $allowedFields = [
-            'status', 'total_revenue', 'site_share_amount',
-            'net_user_amount', 'tax_amount', 'admin_notes',
-            'reviewed_by', 'reviewed_at', 'paid_at', 'is_deleted'
+            'status', 'total_revenue', 'gross_amount', 'site_share_percent', 'site_share_amount',
+            'platform_fee', 'user_share_percent', 'user_share_amount', 'tax_percent', 'tax_amount',
+            'net_user_amount', 'currency', 'metadata', 'admin_notes',
+            'reviewed_by', 'reviewed_at', 'paid_at', 'paid_by_admin', 'transaction_id', 'is_deleted'
         ];
 
         $fields = [];
         $values = [];
 
-        foreach ($data as $k => $v) {
+        foreach ((array)$data as $k => $v) {
             if (\in_array($k, $allowedFields, true)) {
                 $fields[] = "`{$k}` = ?";
                 $values[] = $v;
@@ -259,27 +297,110 @@ class ContentRevenue extends Model {
 
         $stmt = $this->db->query($sql, $values);
 
-        if ($stmt instanceof \PDOStatement) {
-            return $stmt->rowCount() >= 0;
-        }
-
-        return (bool)$stmt;
+        return $stmt->rowCount() > 0;
     }
 
+    /** @return object */
     public function getFinancialStats(): object
     {
+        // 🛡️ FIX-Q4-MOD24-09: آمار per-currency صادقانه.
+        // قبل: همهٔ ردیف‌ها بدون GROUP BY currency جمع می‌شدند (اختلاط
+        // تومان/تتر در کارت‌های پنل) و total_user_paid مبنای اشتباه (جمع net
+        // در همهٔ وضعیت‌ها حتی cancelled) داشت.
+        // قرارداد جدید (هم‌الگوی CY3):
+        //   • کلیدهای سطح‌بالا = جمع صادقانهٔ IRT (بدون ردیف IRT ⇒ صفرِ واقعی).
+        //   • per_currency = نقشهٔ کامل irt/usdt (stdClass ها).
+        //   • paid_amount فقط ردیف‌های status=paid؛ pending فقط pending.
+        //   • total_user_paid حذف شد (کلید گمراه‌کننده).
         $stmt = $this->db->query(
             "SELECT
                 COUNT(*) as total_records,
                 COALESCE(SUM(total_revenue), 0) as total_revenue,
                 COALESCE(SUM(site_share_amount), 0) as total_site_share,
-                COALESCE(SUM(net_user_amount), 0) as total_user_paid,
                 COALESCE(SUM(tax_amount), 0) as total_tax,
                 SUM(CASE WHEN status = 'pending' THEN net_user_amount ELSE 0 END) as pending_amount,
                 SUM(CASE WHEN status = 'paid' THEN net_user_amount ELSE 0 END) as paid_amount
-             FROM content_revenues WHERE is_deleted = 0"
+             FROM content_revenues
+             WHERE is_deleted = 0 AND currency = 'irt'"
+        );
+        $top = $this->objectOrNull($stmt->fetch(\PDO::FETCH_OBJ)) ?? (object)[];
+        $top->total_records = (int)($top->total_records ?? 0);
+
+        $grouped = $this->db->query(
+            "SELECT
+                currency,
+                COUNT(*) as total_records,
+                COALESCE(SUM(total_revenue), 0) as total_revenue,
+                COALESCE(SUM(site_share_amount), 0) as total_site_share,
+                COALESCE(SUM(tax_amount), 0) as total_tax,
+                SUM(CASE WHEN status = 'pending' THEN net_user_amount ELSE 0 END) as pending_amount,
+                SUM(CASE WHEN status = 'paid' THEN net_user_amount ELSE 0 END) as paid_amount
+             FROM content_revenues
+             WHERE is_deleted = 0
+             GROUP BY currency"
+        );
+        $per = [];
+        foreach ($grouped->fetchAll(\PDO::FETCH_OBJ) as $row) {
+            $currency = str_value($row->currency ?? '');
+            if ($currency === '') {
+                continue; // ردیف‌های بدون ارز در هیچ سطبی جمع نمی‌شوند
+            }
+            $per[$currency] = (object)[
+                'total_records'   => (int)$row->total_records,
+                'total_revenue'   => $row->total_revenue,
+                'total_site_share' => $row->total_site_share,
+                'total_tax'       => $row->total_tax,
+                'pending_amount'  => $row->pending_amount,
+                'paid_amount'     => $row->paid_amount,
+            ];
+        }
+        $top->per_currency = $per;
+
+        return $top;
+    }
+
+    /**
+     * دریافت رکورد درآمد با قفل FOR UPDATE
+     */
+    /** @return ?\stdClass */
+    public function findForUpdate(int $id): ?\stdClass
+    {
+        $row = $this->db->query("SELECT * FROM content_revenues WHERE id = ? FOR UPDATE", [$id])->fetch(\PDO::FETCH_OBJ);
+        return $this->objectOrNull($row);
+    }
+
+    /**
+     * 🛡️ FIX-MOD24-02/13: لغو رکوردهای درآمدِ باز (pending/approved) یک محتوا.
+     * فقط وضعیت‌های باز را لمس می‌کند — رکوردهای paid (تاریخچهٔ مالی واقعی)
+     * دست‌نخورده می‌مانند. دلیل لغو در admin_notes ثبت می‌شود (ممیزی) و
+     * reviewed_by/reviewed_at آخرین تصمیم‌گیرنده را نگه می‌دارد.
+     * این تنها مسیر نوشتنِ STATUS_CANCELLED است (قبلاً ثابتِ مرده بود).
+     *
+     * @return int تعداد رکوردهای لغوشده
+     */
+    public function cancelOpenBySubmission(int $submissionId, int $adminId, string $reason): int
+    {
+        $stmt = $this->db->query(
+            "UPDATE content_revenues
+             SET status = ?,
+                 reviewed_by = ?,
+                 reviewed_at = NOW(),
+                 admin_notes = ?,
+                 updated_at = NOW()
+             WHERE (submission_id = ? OR content_id = ?)
+               AND is_deleted = 0
+               AND status IN (?, ?)",
+            [
+                self::STATUS_CANCELLED,
+                $adminId,
+                \mb_substr($reason, 0, 500),
+                $submissionId,
+                $submissionId,
+                self::STATUS_PENDING,
+                self::STATUS_APPROVED,
+            ]
         );
 
-        return $stmt ? ($stmt->fetch(\PDO::FETCH_OBJ) ?: (object)[]) : (object)[];
+        return $stmt->rowCount();
     }
 }

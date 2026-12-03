@@ -8,37 +8,41 @@ class Permission extends Model
 {
     protected static string $table = 'permissions';
     
+    /** @var array<int, list<string>> */
     private array $userPermissionsCache = [];
+    /** @var array<int, bool> */
     private array $isSuperAdminCache = [];
 
     /**
      * یافتن دسترسی با ID
      */
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM permissions WHERE id = ?");
         $stmt->execute([$id]);
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
 
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
      * یافتن دسترسی با slug
      */
-    public function findBySlug(string $slug): ?object
+    public function findBySlug(string $slug): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM permissions WHERE slug = ?");
         $stmt->execute([$slug]);
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
 
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
      * دریافت تمام دسترسی‌ها
      */
-    public function all(int $limit = 100, int $offset = 0): array
+    /** @param array<string, mixed> $filters */
+    /** @return list<\stdClass> */
+    public function all(array $filters = [], int $limit = 100, int $offset = 0): array
     {
         $stmt = $this->db->prepare("SELECT * FROM permissions ORDER BY group_name ASC, name ASC");
         $stmt->execute();
@@ -49,6 +53,7 @@ class Permission extends Model
     /**
      * دریافت دسترسی‌ها گروه‌بندی شده
      */
+    /** @return array<string, list<\stdClass>> */
     public function allGrouped(): array
     {
         $permissions = $this->all();
@@ -68,6 +73,7 @@ class Permission extends Model
     /**
      * نام فارسی گروه‌ها
      */
+    /** @return array<string, string> */
     public function groupLabels(): array
     {
         return [
@@ -111,6 +117,14 @@ class Permission extends Model
 
     /**
      * بررسی آیا کاربر super_admin است با ککش درون‌حافظه‌ای
+     *
+     * 🛡️ FIX-M9-01/M9-06 (گزارش ماژول ۹): مرجعِ واحدِ super_admin.
+     * قبلاً نقشِ super_admin در user_roles pivot «بدونِ شرطِ is_active/deleted_at»
+     * شناسایی می‌شد؛ یعنی نقشِ غیرفعال‌شده/حذف‌نرم‌شده هنوز bypass کامل می‌داد
+     * و تعریفِ super_admin بین این متد و PolicyService::isSuperAdminById
+     * (که فقط users.role را می‌خواند) واگرا بود. اکنون: هر دو مسیر (users.role مستقیم
+     * + pivot) فقط از نقشِ «فعال و حذف‌نشده» عبور می‌کنند و PolicyService::isSuperAdminById
+     * به همین متد delegate شده است — تک‌منبع-حقیقت برای گارد سرور و UI helper.
      */
     public function isSuperAdmin(int $userId): bool
     {
@@ -119,10 +133,16 @@ class Permission extends Model
         }
 
         $stmt = $this->db->prepare("
-            SELECT COUNT(*) 
+            SELECT COUNT(*)
             FROM users u
-            INNER JOIN roles r ON r.id = u.role_id
-            WHERE u.id = ? AND r.slug = 'super_admin' AND u.deleted_at IS NULL
+            LEFT JOIN user_roles ur ON ur.user_id = u.id
+            LEFT JOIN roles r ON r.id = ur.role_id
+            WHERE u.id = ?
+              AND u.deleted_at IS NULL
+              AND (
+                    u.role = 'super_admin'
+                 OR (r.slug = 'super_admin' AND r.is_active = 1 AND r.deleted_at IS NULL)
+              )
         ");
 
         $stmt->execute([$userId]);
@@ -134,19 +154,44 @@ class Permission extends Model
 
     /**
      * دریافت تمام دسترسی‌های کاربر (slug ها)
+     *
+     * 🛡️ FIX-M9-01 (گزارش ماژول ۹): هر دو کوئری (multi-role و fallback تک‌نقشی)
+     * اکنون roles را join می‌کنند و نقشِ غیرفعال/حذف‌نرم‌شده هیچ مجوزِ مؤثری
+     * نمی‌دهد. قبلاً فقط user_roles→role_permissions→permissions وصل بود و
+     * RoleController::toggle/delete عملاً دسترسیِ دارندگان نقش را لغو نمی‌کرد.
      */
+    /** @return list<string> */
     public function getUserPermissions(int $userId): array
     {
         $stmt = $this->db->prepare("
-            SELECT p.slug 
+            SELECT DISTINCT p.slug
             FROM users u
-            INNER JOIN role_permissions rp ON rp.role_id = u.role_id
+            INNER JOIN user_roles ur ON ur.user_id = u.id
+            INNER JOIN roles r ON r.id = ur.role_id
+            INNER JOIN role_permissions rp ON rp.role_id = ur.role_id
             INNER JOIN permissions p ON p.id = rp.permission_id
             WHERE u.id = ? AND u.deleted_at IS NULL
+              AND r.is_active = 1 AND r.deleted_at IS NULL
         ");
 
         $stmt->execute([$userId]);
+        $permissions = $stmt->fetchAll(\PDO::FETCH_COLUMN) ?: [];
 
-        return $stmt->fetchAll(\PDO::FETCH_COLUMN);
+        // Backward compatibility for deployments that still store a single role in users.role.
+        if (empty($permissions)) {
+            $fallback = $this->db->prepare("
+                SELECT DISTINCT p.slug
+                FROM users u
+                INNER JOIN roles r ON r.slug = u.role
+                INNER JOIN role_permissions rp ON rp.role_id = r.id
+                INNER JOIN permissions p ON p.id = rp.permission_id
+                WHERE u.id = ? AND u.deleted_at IS NULL
+                  AND r.is_active = 1 AND r.deleted_at IS NULL
+            ");
+            $fallback->execute([$userId]);
+            $permissions = $fallback->fetchAll(\PDO::FETCH_COLUMN) ?: [];
+        }
+
+        return $permissions;
     }
 }

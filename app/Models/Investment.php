@@ -10,8 +10,28 @@ class Investment extends Model {
     use Filterable;
 
     protected static string $table = 'investments';
+
+    /**
+     * Relations برای eager loading با allWith/loadRelations
+     *
+     * استفاده:
+     *   // لیست سرمایه‌گذاری‌ها با کاربر و سودهای هر کدام
+     *   $investments = $investmentModel->allWith(['user', 'profits'], 50);
+     *   echo $investments[0]->user->full_name;
+     *   echo count($investments[0]->profits);
+     *
+     *   // یک سرمایه‌گذاری با همه جزئیات
+     *   $inv = $investmentModel->findWith($id, ['user', 'profits', 'withdrawals']);
+     */
+    protected array $relations = [
+        // FIX-18O (P1): belongsTo — investments.user_id → users.id
+        'user'        => ['belongsTo', \App\Models\User::class,                 'user_id'],
+        'profits'     => [\App\Models\InvestmentProfit::class,    'investment_id', 'many'],
+        'withdrawals' => [\App\Models\InvestmentWithdrawal::class, 'investment_id', 'many'],
+    ];
     protected static array $searchable = ['u.full_name', 'u.email', 'i.status'];
 
+    /** @var array<string, array{string, string}> */
     protected static array $filterable = [
         'status' => ['i.status', '='],
         'user_id' => ['i.user_id', '='],
@@ -28,6 +48,7 @@ class Investment extends Model {
      * ایجاد سرمایه‌گذاری جدید
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         $now = \date('Y-m-d H:i:s');
@@ -40,11 +61,25 @@ class Investment extends Model {
         if (!isset($data['status'])) {
             $data['status'] = self::STATUS_ACTIVE;
         }
+        if (!isset($data['current_balance']) && isset($data['amount'])) {
+            $data['current_balance'] = $data['amount'];
+        }
+        if (!isset($data['start_date'])) {
+            $data['start_date'] = $now;
+        }
+        // FIX-R7: currency رکورد جدید همیشه باید مقدار معتبر irt|usdt بگیرد؛
+        // پیش‌فرض ارز فعال (نه ثابت usdt) — ستون از migration 2026_08_09_0001
+        // با ENUM('irt','usdt') DEFAULT 'usdt' موجود است (ردیف‌های legacy = usdt).
+        if (!isset($data['currency'])) {
+            $data['currency'] = \function_exists('currency_active') ? currency_active() : 'usdt';
+        } else {
+            $data['currency'] = \strtolower(\trim(str_value($data['currency']))) === 'irt' ? 'irt' : 'usdt';
+        }
 
         // ساخت INSERT داینامیک با لیست سفید مجاز
         $allowed = [
-            'user_id', 'amount', 'current_balance', 'total_profit', 'total_loss',
-            'status', 'last_withdrawal_date', 'deposit_lock_until', 'start_date',
+            'user_id', 'amount', 'currency', 'current_balance', 'total_profit', 'total_loss',
+            'status', 'transaction_id', 'last_withdrawal_date', 'deposit_lock_until', 'start_date',
             'created_at', 'updated_at', 'deleted_at'
         ];
 
@@ -74,20 +109,39 @@ class Investment extends Model {
         return $id > 0 ? $id : null;
     }
 
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
-        $stmt = $this->db->query(
+        return $this->db->fetch(
             "SELECT * FROM investments WHERE id = ? AND (deleted_at IS NULL OR deleted_at = 0) LIMIT 1",
             [$id]
         );
-
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
     }
 
-    public function findWithUser(int $id): ?object
+    /**
+     * 🛡️ FIX-S12-4 (بچ S12 — لنز mass-assignment/SQL/concurrency): نام و قرارداد
+     * متد قفل ردیف می‌دهد اما پیاده‌سازی قبلی فقط find() ساده بود (SELECT بدون
+     * FOR UPDATE). تنها فراخواننده (InvestmentCommandService::withdrawProfit)
+     * داخل تراکنش برای برداشت سود به آن تکیه دارد؛ بدون قفل، دو درخواست همزمان
+     * می‌توانستند یک profit_earned واحد را بخوانند (اثر مالی با کلید idempotency
+     * صریح deposit مهار می‌شد، اما TOCTOU واقعی بود). اکنون قفل واقعی با گارد
+     * «داخل تراکنش» — الگوی Ads::findByIdForUpdate.
+     */
+    public function findForUpdate(int $id): ?\stdClass
     {
-        $stmt = $this->db->query(
+        if (!$this->db->inTransaction()) {
+            // FIX-S16-1 — fail-closed: قفل بدبینانه بدون تراکنشِ فعال معنا ندارد
+            throw new \RuntimeException("Investment::findForUpdate requires an active transaction (row lock via SELECT ... FOR UPDATE).");
+        }
+        $row = $this->db->fetch(
+            "SELECT * FROM investments WHERE id = ? AND (deleted_at IS NULL OR deleted_at = 0) FOR UPDATE",
+            [$id]
+        );
+        return $row instanceof \stdClass ? $row : null;
+    }
+
+    public function findWithUser(int $id): ?\stdClass
+    {
+        return $this->db->fetch(
             "SELECT i.*, u.full_name as user_name, u.email as user_email
               FROM investments i
               JOIN users u ON i.user_id = u.id
@@ -95,25 +149,19 @@ class Investment extends Model {
               LIMIT 1",
             [$id]
         );
-
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
     }
 
     /**
      * سرمایه‌گذاری فعال کاربر (فقط یک پلن)
      */
-    public function getActiveByUser(int $userId): ?object
+    public function getActiveByUser(int $userId): ?\stdClass
     {
-        $stmt = $this->db->query(
+        return $this->db->fetch(
             "SELECT * FROM investments
               WHERE user_id = ? AND status = ? AND (deleted_at IS NULL OR deleted_at = 0)
               ORDER BY created_at DESC LIMIT 1",
             [$userId, self::STATUS_ACTIVE]
         );
-
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
     }
 
     public function hasActiveInvestment(int $userId): bool
@@ -124,6 +172,7 @@ class Investment extends Model {
     /**
      * تمام سرمایه‌گذاری‌های کاربر
      */
+    /** @return list<\stdClass> */
     public function getByUser(int $userId, int $limit = 20, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
@@ -145,17 +194,16 @@ class Investment extends Model {
 
     public function countByUser(int $userId): int
     {
-        $stmt = $this->db->query(
-            "SELECT COUNT(*) as total FROM investments WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at = 0)",
+        return (int)$this->db->fetchColumn(
+            "SELECT COUNT(*) FROM investments WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at = 0)",
             [$userId]
         );
-
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
-        return (int)($row->total ?? 0);
     }
 
     /**
      * تمام سرمایه‌گذاری‌ها (ادمین)
+     * @param array<string, mixed> $filters
+     * @return list<\stdClass>
      */
     public function getAll(array $filters = [], int $limit = 20, int $offset = 0): array
     {
@@ -176,7 +224,7 @@ class Investment extends Model {
 
         if (!empty($filters['user_id'])) {
             $sql .= " AND i.user_id = :user_id";
-            $params['user_id'] = (int)$filters['user_id'];
+            $params['user_id'] = int_value($filters['user_id']);
         }
 
         if (!empty($filters['search'])) {
@@ -187,7 +235,7 @@ class Investment extends Model {
         $sql .= " ORDER BY i.created_at DESC LIMIT :limit OFFSET :offset";
 
         $stmt = $this->db->prepare($sql);
-        foreach ($params as $key => $value) {
+        foreach ((array)$params as $key => $value) {
             $stmt->bindValue(':' . $key, $value);
         }
         $stmt->bindValue(':limit', $limit, \PDO::PARAM_INT);
@@ -197,6 +245,7 @@ class Investment extends Model {
         return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
+    /** @param array<string, mixed> $filters */
     public function countAll(array $filters = []): int
     {
         $sql = "SELECT COUNT(*) as total
@@ -213,7 +262,7 @@ class Investment extends Model {
 
         if (!empty($filters['user_id'])) {
             $sql .= " AND i.user_id = ?";
-            $params[] = (int)$filters['user_id'];
+            $params[] = int_value($filters['user_id']);
         }
 
         if (!empty($filters['search'])) {
@@ -223,10 +272,7 @@ class Investment extends Model {
             $params[] = $s;
         }
 
-        $stmt = $this->db->query($sql, $params);
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
-
-        return (int)($row->total ?? 0);
+        return (int)$this->db->fetchColumn($sql, $params);
     }
 
     /**
@@ -244,8 +290,8 @@ class Investment extends Model {
         $values = [];
 
         $allowed = [
-            'status', 'amount', 'current_balance', 'total_profit', 'total_loss',
-            'last_withdrawal_date', 'deposit_lock_until', 'start_date', 'updated_at', 'deleted_at'
+            'status', 'amount', 'current_balance', 'profit_earned', 'total_profit', 'total_loss',
+            'transaction_id', 'last_profit_date', 'last_withdrawal_date', 'deposit_lock_until', 'start_date', 'updated_at', 'deleted_at'
         ];
 
         foreach ($allowed as $k) {
@@ -265,11 +311,7 @@ class Investment extends Model {
 
         $stmt = $this->db->query($sql, $values);
 
-        if ($stmt instanceof \PDOStatement) {
-            return $stmt->rowCount() >= 0;
-        }
-
-        return (bool)$stmt;
+        return $stmt->rowCount() > 0;
     }
 
     /**
@@ -288,6 +330,7 @@ class Investment extends Model {
     /**
      * بررسی اجازه برداشت (هر ۷ روز یکبار)
      */
+    /** @return array<string, mixed> */
     public function canWithdraw(int $userId): array
     {
         $inv = $this->getActiveByUser($userId);
@@ -336,7 +379,7 @@ class Investment extends Model {
      */
     public function getStats(): object
     {
-        $stmt = $this->db->query(
+        return $this->db->fetch(
             "SELECT
                 COUNT(*) as total,
                 SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_count,
@@ -344,15 +387,22 @@ class Investment extends Model {
                 SUM(CASE WHEN status = 'frozen' THEN 1 ELSE 0 END) as frozen_count,
                 COALESCE(SUM(CASE WHEN status = 'active' THEN amount ELSE 0 END), 0) as total_invested,
                 COALESCE(SUM(CASE WHEN status = 'active' THEN current_balance ELSE 0 END), 0) as total_balance,
+                -- FIX-R7: جمع‌های per-currency (سبد تومان و تتر مستقل) — جمع تخت legacy
+                -- بالا برای سازگاری مصرف‌کنندگان فعلی حفظ شد ولی با سبد مخلوط بی‌معناست.
+                COALESCE(SUM(CASE WHEN status = 'active' AND currency = 'usdt' THEN amount ELSE 0 END), 0) as total_invested_usdt,
+                COALESCE(SUM(CASE WHEN status = 'active' AND currency = 'irt' THEN amount ELSE 0 END), 0) as total_invested_irt,
+                COALESCE(SUM(CASE WHEN status = 'active' AND currency = 'usdt' THEN current_balance ELSE 0 END), 0) as total_balance_usdt,
+                COALESCE(SUM(CASE WHEN status = 'active' AND currency = 'irt' THEN current_balance ELSE 0 END), 0) as total_balance_irt,
                 COALESCE(SUM(total_profit), 0) as total_profit_all,
                 COALESCE(SUM(total_loss), 0) as total_loss_all
             FROM investments WHERE (deleted_at IS NULL OR deleted_at = 0)"
-        );
-
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
-        return $row ?: (object)[];
+        ) ?? (object)[];
     }
 
+    /**
+     * @param list<int> $ids
+     * @return list<\stdClass>
+     */
     public function findInIdsForUpdate(array $ids): array
     {
         if (empty($ids)) {
@@ -365,11 +415,15 @@ class Investment extends Model {
             $ids
         );
 
-        return $stmt ? $stmt->fetchAll(\PDO::FETCH_OBJ) : [];
+        return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
     /**
      * Native Modern Query Builder utilizing central Filterable architecture.
+     */
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int}
      */
     public function searchNative(string $q, array $filters, int $limit, int $offset, string $sortDir = 'DESC'): array
     {
@@ -386,11 +440,80 @@ class Investment extends Model {
 
         $query = $this->applyFilters($query, $filters);
 
-        $dir = strtoupper($sortDir) === 'ASC' ? 'ASC' : 'DESC';
+        $dir = strtoupper((string)$sortDir) === 'ASC' ? 'ASC' : 'DESC';
 
         return [
             'total' => $query->count(),
-            'items' => (clone $query)->orderBy("i.created_at", $dir)->limit($limit)->offset($offset)->get() ?? []
+            'items' => (clone $query)->orderBy("i.created_at", $dir)->limit($limit)->offset($offset)->get()
         ];
+    }
+
+    /**
+     * مجموع موجودی فعال سرمایه‌گذاران (Total Liabilities)
+     */
+    public function getTotalActiveBalance(?string $currency = null): string
+    {
+        // FIX-R7: جمع‌ها per-currency شدند — جمع تختِ ارزهای ناهم‌واحد (تومان+تتر)
+        // بی‌معناست؛ currency=null یعنی کل ردیف‌ها (رفتار legacy برای نمایش‌های تجمیعی).
+        $sql = "SELECT COALESCE(SUM(current_balance), '0') FROM investments WHERE status = 'active' AND deleted_at IS NULL";
+        $params = [];
+        if ($currency !== null) {
+            $sql .= " AND currency = ?";
+            $params[] = \strtolower(\trim($currency));
+        }
+        return (string)($this->db->query($sql, $params)->fetchColumn() ?? '0');
+    }
+
+    /**
+     * مجموع سرمایه اولیه سرمایه‌گذاران فعال
+     */
+    public function getTotalInitialInvested(?string $currency = null): string
+    {
+        $sql = "SELECT COALESCE(SUM(amount), '0') FROM investments WHERE status = 'active' AND deleted_at IS NULL";
+        $params = [];
+        if ($currency !== null) {
+            $sql .= " AND currency = ?";
+            $params[] = \strtolower(\trim($currency));
+        }
+        return (string)($this->db->query($sql, $params)->fetchColumn() ?? '0');
+    }
+
+    /**
+     * مجموع سود/ضرر تجمیعی معاملات
+     */
+    public function getTotalTradingProfitLoss(?string $currency = null): string
+    {
+        // trading_records ارز ندارد (درصدی است)؛ فیلتر ارز اینجا بی‌اثر است و فقط
+        // برای یکنواختی امضا پذیرفته می‌شود — تسویه per-record در جاب انجام می‌شود.
+        return (string)($this->db->query(
+            "SELECT COALESCE(SUM(profit_loss_amount), '0') FROM trading_records WHERE is_deleted = 0"
+        )->fetchColumn() ?? '0');
+    }
+
+    /**
+     * FIX-R7: جمع توانگری به تفکیک ارز — {irt: [...], usdt: [...]}
+     *
+     * نسبت توانگری باید در هر ارز مستقل محاسبه شود؛ سود/ضرر تریدها (درصدی و
+     * بی‌ارز) سهم هر ارز به نسبت موجودی فعال همان ارز تقسیم می‌شود تا دارایی
+     * واقعی هر سبد قابل مقایسه با بدهی همان سبد باشد.
+     *
+     * @return array<string, array{active_balance: string, initial_invested: string}>
+     */
+    public function getSolvencyBuckets(): array
+    {
+        $rows = $this->db->query(
+            "SELECT currency, COALESCE(SUM(current_balance), '0') AS active_balance, COALESCE(SUM(amount), '0') AS initial_invested
+             FROM investments WHERE status = 'active' AND deleted_at IS NULL GROUP BY currency"
+        )->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $buckets = [];
+        foreach ($rows as $row) {
+            $cur = \strtolower(\trim((string)($row['currency'] ?? 'usdt')));
+            $cur = \in_array($cur, ['irt', 'usdt'], true) ? $cur : 'usdt';
+            $buckets[$cur] = [
+                'active_balance'   => (string)$row['active_balance'],
+                'initial_invested' => (string)$row['initial_invested'],
+            ];
+        }
+        return $buckets;
     }
 }

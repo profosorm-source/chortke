@@ -15,31 +15,51 @@ use Core\Model;
 class SystemLog extends Model
 {
     protected static string $table = 'system_logs';
+    private ?\App\Contracts\LoggerInterface $logger = null;
+
+    /**
+     * 🛡️ FIX-S31R3 (بدهی DI — CHANGES-S31 §8.4): لاگر ارجاع‌شده در catchها
+     * هرگز تزریق نمی‌شد (همیشه null ⇒ شکست‌ها ساکت). حل تنبل + تزریق صریح —
+     * هم‌الگوی SecurityLog؛ جزئیات در آنجا مستند است.
+     */
+    public function setLogger(?\App\Contracts\LoggerInterface $logger): void
+    {
+        $this->logger = $logger;
+    }
+
+    private function auditLogger(): \App\Contracts\LoggerInterface
+    {
+        return $this->logger ??= logger();
+    }
+
+    protected array $fillable = ['level', 'channel', 'message', 'context', 'created_at'];
 
     /**
      * درج رکورد جدید
      */
+    /** @param array<string, mixed> $data */
     public function insert(array $data): bool
     {
         try {
             $stmt = $this->db->prepare(
-                "INSERT INTO system_logs 
-                (request_id, level, type, message, context, user_id, ip_address, user_agent, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())"
+                // FIX-X210: شِمای واقعی جدول (id, level, channel, message, context, created_at) —
+                // INSERT قبلی ستون‌های ناموجود (request_id/type/user_id/ip_address/user_agent)
+                // داشت و همیشه ساکت شکست می‌خورد.
+                "INSERT INTO system_logs
+                (level, channel, message, context, created_at)
+                VALUES (?, ?, ?, ?, NOW())"
             );
 
             return $stmt->execute([
-                $data['request_id'] ?? null,
                 $data['level'] ?? 'INFO',
-                $data['type'] ?? 'system',
-                $data['message'] ?? '',
-                $data['context'] ?? null,
-                $data['user_id'] ?? null,
-                $data['ip_address'] ?? null,
-                $data['user_agent'] ?? null,
+                $data['channel'] ?? 'system',
+                mb_substr(str_value($data['message'] ?? ''), 0, 1000),
+                isset($data['context']) && !is_string($data['context'])
+                    ? json_encode($data['context'], JSON_UNESCAPED_UNICODE)
+                    : ($data['context'] ?? null),
             ]);
         } catch (\Throwable $e) {
-            $this->logger->error('model.system_log.insert.failed', [
+            $this->auditLogger()->error('model.system_log.insert.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -49,12 +69,19 @@ class SystemLog extends Model
 
     /**
      * دریافت لاگ‌های سیستمی با فیلتر
+     *
+     * FIX-18O (P2): پارامتر/user_id filter حذف شد — جدول system_logs ستون
+     * user_id ندارد (2026_06_10_0046_final_missing_tables.sql: id, level,
+     * channel, message, context, created_at) و شرط `user_id = ?` همیشه
+     * SQLSTATE 42S22 می‌داد. فراخوان‌زنده‌ای وجود نداشت (فقط
+     * MaintenanceService::deleteOlderThanChunked از این مدل استفاده می‌کند).
+     *
+     * @return array{rows: list<array<string, mixed>>, total: int, page: int, perPage: int, totalPages: int}
      */
     public function getPaginated(
         int $page = 1,
         int $perPage = 20,
         ?string $level = null,
-        ?int $userId = null,
         ?string $search = null,
         ?string $dateFrom = null,
         ?string $dateTo = null
@@ -72,13 +99,8 @@ class SystemLog extends Model
             $params[] = $level;
         }
 
-        if ($userId !== null) {
-            $where[] = 'user_id = ?';
-            $params[] = $userId;
-        }
-
         if ($search !== null) {
-            $like = "%{$search}%";
+            $like = '%' . addcslashes($search, '%_\\') . '%'; // FIX-R36-W3 (F-A19a-08)
             $where[] = '(message LIKE ? OR context LIKE ?)';
             $params[] = $like;
             $params[] = $like;
@@ -123,16 +145,18 @@ class SystemLog extends Model
     /**
      * دریافت یک رکورد با ID
      */
+    /** @return array<string, mixed>|null */
     public function findById(int $id): ?array
     {
         $stmt = $this->db->prepare("SELECT * FROM system_logs WHERE id = ?");
         $stmt->execute([$id]);
-        return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+        return $this->fetchAssoc($stmt) ?: null;
     }
 
     /**
      * دریافت لاگ‌های اخیر
      */
+    /** @return list<array<string, mixed>> */
     public function getRecent(int $limit = 50, ?string $level = null): array
     {
         $limit = max(1, min(500, $limit));
@@ -154,7 +178,7 @@ class SystemLog extends Model
         );
 
         $stmt->execute([...$params, $limit]);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 
     /**
@@ -184,10 +208,12 @@ class SystemLog extends Model
     public function softDelete(int $id): bool
     {
         try {
-            $stmt = $this->db->prepare("UPDATE system_logs SET updated_at = NOW() WHERE id = ?");
+            // FIX راند ۷۷ (ستون شبح): system_logs هیچ ستون نشان‌گر حذف (updated_at/deleted_at) ندارد؛
+            // «حذف نرم» در این جدول قابل نمایش نیست — حذف قطعی انجام می‌شود (متد بی‌فراخوان).
+            $stmt = $this->db->prepare("DELETE FROM system_logs WHERE id = ?");
             return $stmt->execute([$id]);
         } catch (\Throwable $e) {
-            $this->logger->error('model.system_log.soft_delete.failed', [
+            $this->auditLogger()->error('model.system_log.soft_delete.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -208,7 +234,7 @@ class SystemLog extends Model
             $stmt->execute([$days]);
             return $stmt->rowCount();
         } catch (\Throwable $e) {
-            $this->logger->error('model.system_log.delete_older_than.failed', [
+            $this->auditLogger()->error('model.system_log.delete_older_than.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -241,7 +267,7 @@ class SystemLog extends Model
                 }
             }
         } catch (\Throwable $e) {
-            $this->logger->error('model.system_log.delete_older_than_chunked.failed', [
+            $this->auditLogger()->error('model.system_log.delete_older_than_chunked.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -253,6 +279,7 @@ class SystemLog extends Model
     /**
      * دریافت آمارهای سطح
      */
+    /** @return list<array<string, mixed>> */
     public function getLevelStats(?string $dateFrom = null, ?string $dateTo = null): array
     {
         $where = [];
@@ -278,6 +305,6 @@ class SystemLog extends Model
         );
 
         $stmt->execute($params);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 }

@@ -18,6 +18,7 @@ class UserSetting extends Model
     /**
      * دریافت تنظیمات کاربر
      */
+    /** @return list<\stdClass> */
     public function getUserSettings(int $userId): array
     {
         return $this->db->table(static::$table)

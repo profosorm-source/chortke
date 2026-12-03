@@ -10,16 +10,26 @@ class BankCard extends Model
 {
     protected static string $table = 'bank_cards';
 
+    // X316 — راند ۸۲: کلیدهای شبح «bank_code» و «is_verified» حذف شدند — در جدول
+    // bank_cards (۱۶ ستون واقعی) چنین ستون‌هایی وجود ندارند؛ وضعیت تأیید واقعی
+    // کارت با status (pending/verified/rejected) و verified_at مدیریت می‌شود.
+    protected array $fillable = [
+        'user_id', 'card_number', 'card_hash', 'owner_name', 'bank_name',
+        'sheba', 'iban', 'status', 'is_default',
+    ];
+
     /**
      * ایجاد کارت بانکی جدید
      * ایجاد رکورد جدید
      * در صورت کارت تکراری (Unique) => null برمی‌گرداند.
      */
-    public function create(array $data): ?object
+    /** @param array<string, mixed> $data */
+    public function createBankCard(array $data): ?\stdClass
     {
         // حذف فاصله‌ها از شماره کارت
         if (isset($data['card_number'])) {
-            $data['card_number'] = \preg_replace('/\s+/', '', (string)$data['card_number']);
+            $rawCardNumber = $data['card_number'];
+            $data['card_number'] = is_scalar($rawCardNumber) ? (string)(preg_replace('/\s+/', '', (string)$rawCardNumber) ?? '') : '';
         }
 
         // timestamps
@@ -46,9 +56,10 @@ class BankCard extends Model
     /**
      * دریافت کارت‌های کاربر (فقط کارت‌های حذف‌نشده)
      */
+    /** @return list<object> */
     public function getUserCards(int $userId, ?string $status = null): array
     {
-        $sql = "SELECT * FROM " . static::$table . "
+        $sql = "SELECT * FROM `" . static::$table . "`
                 WHERE user_id = :user_id AND deleted_at IS NULL";
 
         $params = ['user_id' => $userId];
@@ -71,7 +82,7 @@ class BankCard extends Model
      */
     public function countUserCards(int $userId, ?string $status = null): int
     {
-        $sql = "SELECT COUNT(*) as count FROM " . static::$table . "
+        $sql = "SELECT COUNT(*) as count FROM `" . static::$table . "`
                 WHERE user_id = :user_id AND deleted_at IS NULL";
 
         $params = ['user_id' => $userId];
@@ -85,7 +96,7 @@ class BankCard extends Model
         $stmt->execute($params);
 
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return (int)($result->count ?? 0);
+        return self::countFromRow($result);
     }
 
     /**
@@ -100,7 +111,7 @@ class BankCard extends Model
         try {
             // ابتدا همه کارت‌های کاربر را غیرپیش‌فرض کن (فقط حذف‌نشده‌ها)
             $stmt = $this->db->prepare(
-                "UPDATE " . static::$table . "
+                "UPDATE `" . static::$table . "`
                  SET is_default = 0, updated_at = NOW()
                  WHERE user_id = :user_id AND deleted_at IS NULL"
             );
@@ -108,13 +119,17 @@ class BankCard extends Model
 
             // کارت انتخابی را پیش‌فرض کن (فقط حذف‌نشده)
             $stmt = $this->db->prepare(
-                "UPDATE " . static::$table . "
+                "UPDATE `" . static::$table . "`
                  SET is_default = 1, updated_at = NOW()
                  WHERE id = :id AND user_id = :user_id AND deleted_at IS NULL"
             );
 
             $ok = $stmt->execute(['id' => $id, 'user_id' => $userId]);
-            if ($ok) {
+            // FIX-S34-B14-F10 (گزارش بخش ۱۴): execute=true حتی با صفر ردیفِ تغییرکرده
+            // برمی‌گردد — اگر کارت مقصد بین precheck و UPDATE حذف نرم شده باشد، reset
+            // قبلی commit و پاسخ «کارت اصلی تنظیم شد» صادر می‌شد بدون هیچ کارت پیش‌فرض.
+            // اکنون اثر واقعی UPDATE (rowCount) ملاک است؛ صفر ردیف = rollback + false.
+            if ($ok && $stmt->rowCount() > 0) {
                 if ($startedTransaction) {
                     $this->db->commit();
                 }
@@ -122,12 +137,12 @@ class BankCard extends Model
             }
 
             if ($startedTransaction && $this->db->inTransaction()) {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             return false;
         } catch (\Throwable $e) {
             if ($startedTransaction && $this->db->inTransaction()) {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             throw $e;
         }
@@ -136,9 +151,9 @@ class BankCard extends Model
     /**
      * دریافت کارت پیش‌فرض کاربر
      */
-    public function getDefaultCard(int $userId): ?object
+    public function getDefaultCard(int $userId): ?\stdClass
     {
-        $sql = "SELECT * FROM " . static::$table . "
+        $sql = "SELECT * FROM `" . static::$table . "`
                 WHERE user_id = :user_id
                   AND is_default = 1
                   AND status = 'verified'
@@ -149,7 +164,7 @@ class BankCard extends Model
         $stmt->execute(['user_id' => $userId]);
 
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
@@ -157,7 +172,7 @@ class BankCard extends Model
      */
     public function updateStatus(int $id, string $status, ?string $rejectionReason = null, ?int $reviewedBy = null): bool
     {
-        $sql = "UPDATE " . static::$table . " SET status = :status, updated_at = NOW()";
+        $sql = "UPDATE `" . static::$table . "` SET status = :status, updated_at = NOW()";
         $params = ['id' => $id, 'status' => $status];
 
         if ($status === 'verified') {
@@ -183,13 +198,14 @@ class BankCard extends Model
     /**
      * دریافت کارت‌های در انتظار بررسی (برای ادمین)
      */
+    /** @return list<object> */
     public function getPendingCards(int $limit = 50, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
         $offset = \max(0, (int)$offset);
 
         $sql = "SELECT c.*, u.full_name, u.email
-                FROM " . static::$table . " c
+                FROM `" . static::$table . "` c
                 LEFT JOIN users u ON c.user_id = u.id
                 WHERE c.status = 'pending'
                   AND c.deleted_at IS NULL
@@ -209,14 +225,14 @@ class BankCard extends Model
      */
     public function countPendingCards(): int
     {
-        $sql = "SELECT COUNT(*) as count FROM " . static::$table . "
+        $sql = "SELECT COUNT(*) as count FROM `" . static::$table . "`
                 WHERE status = 'pending' AND deleted_at IS NULL";
 
         $stmt = $this->db->prepare($sql);
         $stmt->execute();
 
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return (int)($result->count ?? 0);
+        return self::countFromRow($result);
     }
 
     /**
@@ -231,10 +247,10 @@ class BankCard extends Model
         }
         try {
             // Lock the card row itself FOR UPDATE to ensure exclusive deletion process
-            $card = $this->db->query("SELECT id FROM " . static::$table . " WHERE id = ? AND user_id = ? FOR UPDATE", [$id, $userId])->fetch(\PDO::FETCH_OBJ);
+            $card = $this->db->query("SELECT id FROM `" . static::$table . "` WHERE id = ? AND user_id = ? FOR UPDATE", [$id, $userId])->fetch(\PDO::FETCH_OBJ);
             if (!$card) {
                 if ($startedTransaction && $this->db->inTransaction()) {
-                    $this->db->rollBack();
+                    $this->db->rollback();
                 }
                 return false;
             }
@@ -248,9 +264,9 @@ class BankCard extends Model
             $stmt->execute(['card_id' => $id]);
             $result = $stmt->fetch(\PDO::FETCH_OBJ);
 
-            if (((int)($result->count ?? 0)) > 0) {
+            if ((self::countFromRow($result)) > 0) {
                 if ($startedTransaction && $this->db->inTransaction()) {
-                    $this->db->rollBack();
+                    $this->db->rollback();
                 }
                 return false;
             }
@@ -264,16 +280,16 @@ class BankCard extends Model
             $stmt->execute(['card_id' => $id]);
             $result2 = $stmt->fetch(\PDO::FETCH_OBJ);
 
-            if (((int)($result2->count ?? 0)) > 0) {
+            if ((self::countFromRow($result2)) > 0) {
                 if ($startedTransaction && $this->db->inTransaction()) {
-                    $this->db->rollBack();
+                    $this->db->rollback();
                 }
                 return false;
             }
 
             // Soft Delete
             $stmt = $this->db->prepare("
-                UPDATE " . static::$table . "
+                UPDATE `" . static::$table . "`
                 SET deleted_at = NOW(), updated_at = NOW(), is_default = 0
                 WHERE id = :id AND user_id = :user_id AND deleted_at IS NULL
             ");
@@ -287,26 +303,39 @@ class BankCard extends Model
             }
 
             if ($startedTransaction && $this->db->inTransaction()) {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             return false;
         } catch (\Throwable $e) {
             if ($startedTransaction && $this->db->inTransaction()) {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             throw $e;
         }
     }
 
+    private static function countFromRow(mixed $row): int
+    {
+        if (is_object($row)) {
+            $vars = get_object_vars($row);
+            return is_numeric($vars['count'] ?? null) ? (int)$vars['count'] : 0;
+        }
+        if (is_array($row)) {
+            return is_numeric($row['count'] ?? null) ? (int)$row['count'] : 0;
+        }
+        return 0;
+    }
+
     /**
      * دریافت کارت بر اساس شناسه و کاربر
      */
-    public function findByIdAndUser(int $id, int $userId): ?object
+    public function findByIdAndUser(int $id, int $userId): ?\stdClass
     {
-        $sql = "SELECT * FROM " . static::$table . "
+        $sql = "SELECT * FROM `" . static::$table . "`
                 WHERE id = :id AND user_id = :user_id AND deleted_at IS NULL LIMIT 1";
         $stmt = $this->db->prepare($sql);
         $stmt->execute(['id' => $id, 'user_id' => $userId]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ);
+        return $row instanceof \stdClass ? $row : null;
     }
 }

@@ -15,62 +15,76 @@ use Core\Model;
 class PerformanceLog extends Model
 {
     protected static string $table = 'performance_logs';
-    private static ?bool $hasExtendedSchema = null;
 
-    private function checkExtendedSchema(): bool
+    private ?\App\Contracts\LoggerInterface $logger = null;
+
+    /**
+     * 🛡️ FIX-S31R3 (بدهی DI — CHANGES-S31 §8.4): لاگر ارجاع‌شده در catchها
+     * هرگز تزریق نمی‌شد (همیشه null ⇒ شکست‌ها ساکت). حل تنبل + تزریق صریح —
+     * هم‌الگوی SecurityLog؛ جزئیات در آنجا مستند است.
+     */
+    public function setLogger(?\App\Contracts\LoggerInterface $logger): void
     {
-        if (self::$hasExtendedSchema === null) {
-            try {
-                $stmt = $this->db->query("SHOW COLUMNS FROM performance_logs LIKE 'user_id'");
-                self::$hasExtendedSchema = ($stmt && $stmt->rowCount() > 0);
-            } catch (\Throwable $e) {
-                self::$hasExtendedSchema = false;
-            }
-        }
-        return self::$hasExtendedSchema;
+        $this->logger = $logger;
+    }
+
+    private function auditLogger(): \App\Contracts\LoggerInterface
+    {
+        return $this->logger ??= logger();
     }
 
     /**
      * درج رکورد جدید
+     *
+     * FIX-X291 (راند ۷۱): اسکیمای واقعی performance_logs از روز اول EAV است
+     * (request_id, metric, value, context, duration_ms) — شاخهٔ «extended schema»
+     * با ستون‌های user_id/endpoint/method/status_code/... هرگز قابل‌رسیدن نبود
+     * (SHOW COLUMNS همیشه rowCount=0 می‌داد) و فقط نویز اسکنر ستون‌شبح می‌ساخت.
+     * حالا فقط شکل EAV نوشته می‌شود؛ فیلدهای جانبی در context (JSON) ادغام می‌شوند.
+     *
+     * @param array<string, mixed> $data
      */
     public function insert(array $data): bool
     {
         try {
-            if ($this->checkExtendedSchema()) {
-                $stmt = $this->db->prepare(
-                    "INSERT INTO performance_logs 
-                    (request_id, metric, value, context, created_at, user_id, endpoint, method, status_code, db_queries, cache_hits, cache_misses, memory_peak)
-                    VALUES (?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?)"
-                );
-                return $stmt->execute([
-                    $data['request_id'] ?? null,
-                    $data['metric'] ?? 'unknown',
-                    $data['value'] ?? 0,
-                    $data['context'] ?? null,
-                    $data['user_id'] ?? null,
-                    $data['endpoint'] ?? null,
-                    $data['method'] ?? null,
-                    $data['status_code'] ?? null,
-                    $data['db_queries'] ?? 0,
-                    $data['cache_hits'] ?? 0,
-                    $data['cache_misses'] ?? 0,
-                    $data['memory_peak'] ?? null,
-                ]);
-            } else {
-                $stmt = $this->db->prepare(
-                    "INSERT INTO performance_logs 
-                    (request_id, metric, value, context, created_at)
-                    VALUES (?, ?, ?, ?, NOW())"
-                );
-                return $stmt->execute([
-                    $data['request_id'] ?? null,
-                    $data['metric'] ?? 'unknown',
-                    $data['value'] ?? 0,
-                    $data['context'] ?? null,
-                ]);
+            $context = $data['context'] ?? null;
+            $contextArr = [];
+            if (is_string($context) && $context !== '') {
+                $decoded = json_decode($context, true);
+                $contextArr = is_array($decoded) ? $decoded : [];
+            } elseif (is_array($context)) {
+                $contextArr = $context;
             }
+            // فیلدهای wide‌ی بدون ستون → داخل context (JSON) حفظ می‌شوند
+            foreach (
+                [
+                    'user_id', 'endpoint', 'method', 'status_code',
+                    'db_queries', 'cache_hits', 'cache_misses', 'memory_peak',
+                ] as $extraKey
+            ) {
+                if (array_key_exists($extraKey, $data) && $data[$extraKey] !== null) {
+                    $contextArr[$extraKey] = $data[$extraKey];
+                }
+            }
+
+            $stmt = $this->db->prepare(
+                "INSERT INTO performance_logs
+                (request_id, metric, value, context, created_at)
+                VALUES (?, ?, ?, ?, NOW())"
+            );
+            return $stmt->execute([
+                $data['request_id'] ?? null,
+                $data['metric'] ?? 'unknown',
+                // 🛡️ FIX-R31R2 (NEW-6 ادامه): «بدون مقدار» = NULL نه 0 — پس از
+                // DECIMAL(14,4) شدن ستون (مایگریشن T31)، مقدار پیش‌فرضِ ساختگیِ 0
+                // همان سیاست «صفر جعلی» بود که LogPerformanceJob حذفش کرده بود؛
+                // این نویسندهٔ دوم همان سیاست را می‌گیرد (COALESCE در مصرف‌کننده‌ها
+                // است؛ 0ِ ساختگی آمار را آلوده می‌کند).
+                isset($data['value']) && $data['value'] !== '' ? $data['value'] : null,
+                $contextArr === [] ? null : json_encode($contextArr, JSON_UNESCAPED_UNICODE),
+            ]);
         } catch (\Throwable $e) {
-            $this->logger->error('model.performance_log.insert.failed', [
+            $this->auditLogger()->error('model.performance_log.insert.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -81,6 +95,7 @@ class PerformanceLog extends Model
     /**
      * دریافت لاگ‌های عملکردی با فیلتر
      */
+    /** @return array{rows: list<array<string, mixed>>, total: int, page: int, perPage: int, totalPages: int} */
     public function getPaginated(
         int $page = 1,
         int $perPage = 20,
@@ -140,16 +155,18 @@ class PerformanceLog extends Model
     /**
      * دریافت یک رکورد با ID
      */
+    /** @return array<string, mixed>|null */
     public function findById(int $id): ?array
     {
         $stmt = $this->db->prepare("SELECT * FROM performance_logs WHERE id = ?");
         $stmt->execute([$id]);
-        return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+        return $this->fetchAssoc($stmt) ?: null;
     }
 
     /**
      * دریافت لاگ‌های اخیر برای یک متریک
      */
+    /** @return list<array<string, mixed>> */
     public function getRecentByMetric(string $metric, int $limit = 50): array
     {
         $limit = max(1, min(500, $limit));
@@ -162,12 +179,13 @@ class PerformanceLog extends Model
         );
 
         $stmt->execute([$metric, $limit]);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 
     /**
      * دریافت متریکس منحصرِ فرد
      */
+    /** @return list<array<string, mixed>> */
     public function getUniqueMetrics(): array
     {
         $stmt = $this->db->prepare(
@@ -203,6 +221,7 @@ class PerformanceLog extends Model
     /**
      * محاسبه آمارهای یک متریک
      */
+    /** @return array<string, mixed> */
     public function getMetricStats(string $metric, ?string $dateFrom = null, ?string $dateTo = null): ?array
     {
         $where = ['metric = ?'];
@@ -231,7 +250,7 @@ class PerformanceLog extends Model
         );
 
         $stmt->execute($params);
-        $result = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $result = $this->fetchAssoc($stmt);
 
         if (!$result) {
             return null;
@@ -239,17 +258,18 @@ class PerformanceLog extends Model
 
         return [
             'metric' => $metric,
-            'count' => (int) $result['count'],
-            'avg' => (float) ($result['avg'] ?? 0),
-            'min' => (float) ($result['min'] ?? 0),
-            'max' => (float) ($result['max'] ?? 0),
-            'stddev' => (float) ($result['stddev'] ?? 0),
+            'count' => int_value($result['count'] ?? 0),
+            'avg' => float_value($result['avg'] ?? 0),
+            'min' => float_value($result['min'] ?? 0),
+            'max' => float_value($result['max'] ?? 0),
+            'stddev' => float_value($result['stddev'] ?? 0),
         ];
     }
 
     /**
      * دریافت متریکس بدترین عملکرد
      */
+    /** @return list<array<string, mixed>> */
     public function getWorstPerformers(int $limit = 10, ?int $days = null): array
     {
         $where = [];
@@ -270,7 +290,7 @@ class PerformanceLog extends Model
         );
 
         $stmt->execute([...$params, $limit]);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 
     /**
@@ -286,7 +306,7 @@ class PerformanceLog extends Model
             $stmt->execute([$days]);
             return $stmt->rowCount();
         } catch (\Throwable $e) {
-            $this->logger->error('model.performance_log.delete_older_than.failed', [
+            $this->auditLogger()->error('model.performance_log.delete_older_than.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -319,7 +339,7 @@ class PerformanceLog extends Model
                 }
             }
         } catch (\Throwable $e) {
-            $this->logger->error('model.performance_log.delete_older_than_chunked.failed', [
+            $this->auditLogger()->error('model.performance_log.delete_older_than_chunked.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);

@@ -8,30 +8,40 @@ class EmailQueue extends Model
 {
     protected static string $table = 'email_queue';
 
-    /**
-     * دریافت ایمیل‌های آماده ارسال (با اولویت‌بندی)
+    /*
+     * F-A2-04: پایپ‌لاین زندهٔ ایمیل «EmailDeliveryStore» است (claim اتمیک با
+     * status/attempts/last_error/updated_at — همهٔ ستون‌های واقعی جدول).
+     * متدهای مردهٔ این مدل که به ستون‌های شبح جدول ارجاع می‌دادند
+     * (sent_at / error_message / is_archived / archived_at — هیچ‌کدام در
+     * email_queue وجود ندارد) حذف شدند: markAsSent، markAsFailed،
+     * cleanOldSent، archiveOldSent، retryAllFailed. اثبات مرده‌بودن (grep
+     * روی app/ routes/ tests/: صفر فراخوانی؛ مسیرهای زنده فقط
+     * EmailDeliveryStore::markAsSent/markAsFailed/retryAllFailed را صدا
+     * می‌زنند). هر فراخوانی آیندهٔ این متدها یک 42S22 نهفته بود.
      */
-    public function getPendingEmails(int $limit = 10): array
-    {
-        $now = date('Y-m-d H:i:s');
 
-        return $this->db->fetchAll(
-            "SELECT * FROM " . static::$table . "
-             WHERE status = 'pending'
-               AND attempts < 3
-               AND (scheduled_at IS NULL OR scheduled_at <= :now)
-             ORDER BY
-               CASE priority
-                 WHEN 'urgent' THEN 1
-                 WHEN 'high'   THEN 2
-                 WHEN 'normal' THEN 3
-                 ELSE 4
-               END ASC,
-               created_at ASC
-             LIMIT :limit",
-            ['now' => $now, 'limit' => $limit]
-        );
+    /**
+     * FIX-RAW-SQL: شمارش ایمیل‌های «در انتظار / در حال ارسال» برای کارت وضعیت
+     * صف ایمیل (/status). مالکیت SQL با مدل است — کنترلر فقط متد را صدا می‌زند.
+     * خطای DB به‌صورت کنترل‌شده null برمی‌گردد (حالت «unknown» در ویو).
+     */
+    public function countPendingOrSending(): ?int
+    {
+        try {
+            $row = $this->db->fetch(
+                "SELECT COUNT(*) AS c FROM `" . static::$table . "` WHERE status IN ('pending','sending')"
+            );
+            return (int)($row->c ?? 0);
+        } catch (\Throwable) {
+            return null;
+        }
     }
+
+    // 🧹 FIX-T29-17h (دور ۱۳ — تأییدنشدهٔ سند): getPendingEmails حذف شد — صفر
+    // فراخوان در کل مخزن (مسیر زندهٔ پردازش صف: EmailService::processQueue ←
+    // EmailDeliveryStore با claim اتمیک findAndLock) و CASE آن ستونِ عددیِ
+    // priority را با رشته‌های 'urgent'/'high'/... مقایسه می‌کرد (هرگز match
+    // نمی‌شد → ORDER BY عملاً created_at بود) — «کد مردهٔ شکسته» طبق حدس سند.
 
     /**
      * علامت‌گذاری به عنوان در حال ارسال
@@ -39,7 +49,7 @@ class EmailQueue extends Model
     public function markAsSending(int $emailId): bool
     {
         return $this->db->execute(
-            "UPDATE " . static::$table . "
+            "UPDATE `" . static::$table . "`
              SET status = 'sending', updated_at = NOW()
              WHERE id = ? AND status = 'pending'",
             [$emailId]
@@ -47,73 +57,13 @@ class EmailQueue extends Model
     }
 
     /**
-     * علامت‌گذاری به عنوان ارسال شده
-     */
-    public function markAsSent(int $emailId): bool
-    {
-        return $this->db->execute(
-            "UPDATE " . static::$table . "
-             SET status = 'sent', sent_at = NOW(), updated_at = NOW()
-             WHERE id = ?",
-            [$emailId]
-        ) !== false;
-    }
-
-    /**
-     * علامت‌گذاری به عنوان ناموفق (با retry logic)
-     */
-    public function markAsFailed(int $emailId, string $error): bool
-    {
-        // اگر attempts >= 2 بشه 3، دیگه retry نمی‌شه → status = failed
-        return $this->db->execute(
-            "UPDATE " . static::$table . "
-             SET
-               attempts      = attempts + 1,
-               status        = IF(attempts + 1 >= 3, 'failed', 'pending'),
-               error_message = ?,
-               updated_at    = NOW()
-             WHERE id = ?",
-            [$error, $emailId]
-        ) !== false;
-    }
-
-    /**
-     * حذف ایمیل‌های ارسال‌شده قدیمی
-     */
-    public function cleanOldSent(int $days = 30): int
-    {
-        $result = $this->db->execute(
-            "DELETE FROM " . static::$table . "
-             WHERE status = 'sent'
-               AND sent_at < DATE_SUB(NOW(), INTERVAL ? DAY)",
-            [$days]
-        );
-        return $result !== false ? (int)$result : 0;
-    }
-
-    /**
-     * آرشیو ایمیل‌های قدیمی به جای حذف
-     */
-    public function archiveOldSent(int $days = 30): int
-    {
-        $result = $this->db->execute(
-            "UPDATE " . static::$table . "
-             SET is_archived = 1, archived_at = NOW()
-             WHERE status = 'sent'
-               AND sent_at < DATE_SUB(NOW(), INTERVAL ? DAY)
-               AND (is_archived IS NULL OR is_archived = 0)",
-            [$days]
-        );
-        return $result !== false ? (int)$result : 0;
-    }
-
-    /**
      * آمار صف
      */
+    /** @return array<string, int> */
     public function getStats(): array
     {
         $rows = $this->db->fetchAll(
-            "SELECT status, COUNT(*) as cnt FROM " . static::$table . "
+            "SELECT status, COUNT(*) as cnt FROM `" . static::$table . "`
              GROUP BY status"
         );
         $stats = ['pending' => 0, 'sending' => 0, 'sent' => 0, 'failed' => 0];
@@ -124,6 +74,7 @@ class EmailQueue extends Model
         return $stats;
     }
 
+    /** @return list<object> */
     public function findAllPaginated(
         int $limit,
         int $offset,
@@ -145,7 +96,7 @@ class EmailQueue extends Model
         }
 
         return $this->db->fetchAll(
-            "SELECT * FROM " . static::$table . " WHERE {$where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            "SELECT * FROM `" . static::$table . "` WHERE {$where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
             array_merge($params, [$limit, $offset])
         ) ?: [];
     }
@@ -166,22 +117,14 @@ class EmailQueue extends Model
             $params[] = "%{$search}%";
         }
 
-        $count = $this->db->fetchColumn("SELECT COUNT(*) FROM " . static::$table . " WHERE {$where}", $params);
+        $count = $this->db->fetchColumn("SELECT COUNT(*) FROM `" . static::$table . "` WHERE {$where}", $params);
         return (int)$count;
-    }
-
-    public function retryAllFailed(): int
-    {
-        $result = $this->db->execute(
-            "UPDATE " . static::$table . " SET status = 'pending', attempts = 0, error_message = NULL WHERE status = 'failed'"
-        );
-        return $result !== false ? (int)$result : 0;
     }
 
     public function retryById(int $id): bool
     {
         $result = $this->db->execute(
-            "UPDATE " . static::$table . " SET status = 'pending', attempts = 0 WHERE id = ? AND status IN ('failed','pending')",
+            "UPDATE `" . static::$table . "` SET status = 'pending', attempts = 0 WHERE id = ? AND status IN ('failed','pending')",
             [$id]
         );
 
@@ -191,11 +134,12 @@ class EmailQueue extends Model
     /**
      * ایمیل‌های ناموفق برای بررسی ادمین
      */
+    /** @return list<object> */
     public function getFailedEmails(int $limit = 50): array
     {
         return $this->db->fetchAll(
             "SELECT eq.*, u.full_name, u.email as user_email
-             FROM " . static::$table . " eq
+             FROM `" . static::$table . "` eq
              LEFT JOIN users u ON u.id = eq.user_id
              WHERE eq.status = 'failed'
              ORDER BY eq.updated_at DESC

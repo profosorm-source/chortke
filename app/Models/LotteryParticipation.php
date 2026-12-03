@@ -12,10 +12,22 @@ class LotteryParticipation extends Model {
     public const BASE_REWARD = 2.5;
     public const BASE_PENALTY = 1.8;
     public const DECAY_FACTOR = 0.995;
+
+    /**
+     * 🛡️ FIX-S16-8 (بچ S16): سفیدلیست ستون‌های واقعی lottery_participations.
+     * create/update قبلاً هر کلیدی را درون‌یابی می‌کردند؛ فراخوان‌های زنده
+     * (LotteryCommandService / UpdateLotteryChanceScoresJob) کلیدهای ثابت دارند —
+     * سفیدلیست = همین اجتماع، صفر تغییر رفتار.
+     */
+    private const ALLOWED_COLUMNS = [
+        'user_id', 'round_id', 'ticket_number', 'chance_score', 'status',
+        'created_at', 'updated_at', 'is_deleted',
+    ];
 /**
      * ایجاد مشارکت
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         $now = \date('Y-m-d H:i:s');
@@ -26,8 +38,15 @@ class LotteryParticipation extends Model {
         $data['status'] = $data['status'] ?? 'active';
         $data['chance_score'] = $data['chance_score'] ?? self::DEFAULT_CHANCE;
 
-        $columns = \array_keys($data);
-        $values  = \array_values($data);
+        $filtered = [];
+        foreach (self::ALLOWED_COLUMNS as $col) {
+            if (\array_key_exists($col, $data)) {
+                $filtered[$col] = $data[$col];
+            }
+        }
+
+        $columns = \array_keys($filtered);
+        $values  = \array_values($filtered);
 
         $placeholders = \array_fill(0, \count($columns), '?');
         $colsSql = '`' . \implode('`,`', $columns) . '`';
@@ -45,18 +64,19 @@ class LotteryParticipation extends Model {
         return $id > 0 ? $id : null;
     }
 
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT * FROM lottery_participations WHERE id = ? AND is_deleted = 0 LIMIT 1",
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
+        /** @var \stdClass|false $row */
+        $row = $stmt->fetch(\PDO::FETCH_OBJ) ?: false;
         return $row ?: null;
     }
 
-    public function findByUserAndRound(int $userId, int $roundId): ?object
+    public function findByUserAndRound(int $userId, int $roundId): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT * FROM lottery_participations
@@ -65,7 +85,8 @@ class LotteryParticipation extends Model {
             [$userId, $roundId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
+        /** @var \stdClass|false $row */
+        $row = $stmt->fetch(\PDO::FETCH_OBJ) ?: false;
         return $row ?: null;
     }
 
@@ -74,6 +95,7 @@ class LotteryParticipation extends Model {
         return $this->findByUserAndRound($userId, $roundId) !== null;
     }
 
+    /** @return list<\stdClass> */
     public function getByRound(int $roundId, int $limit = 100, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
@@ -103,12 +125,14 @@ class LotteryParticipation extends Model {
             [$roundId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return (int)($row->total ?? 0);
     }
 
     /**
      * دریافت آمار مشارکت چندین دوره به صورت یکجا (جلوگیری از N+1)
+     * @param list<int> $roundIds
+     * @return array<int, int>
      */
     public function getCountsByRounds(array $roundIds): array
     {
@@ -125,7 +149,7 @@ class LotteryParticipation extends Model {
             $roundIds
         );
 
-        $results = $stmt ? $stmt->fetchAll(\PDO::FETCH_OBJ) : [];
+        $results = $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
         $counts = [];
         foreach ($results as $row) {
             $counts[(int)$row->round_id] = (int)$row->total;
@@ -133,16 +157,27 @@ class LotteryParticipation extends Model {
         return $counts;
     }
 
-    public function getAllActiveByRound(int $roundId): array
+    /**
+     * @param string|null $asOfDate FIX-S17-01: اگر بدهید، فقط شرکت‌کنندگانی
+     *   برمی‌گردند که در «پایان همان روز» وجود داشتند (created_at <= 'Y-m-d 23:59:59').
+     *   برای بک‌فیلِ روزهای گذشته لازم است — وگرنه عضوِ دیرهنگام برای روزهایِ
+     *   پیش از عضویتش، جریمهٔ no_vote خیالی می‌گرفت.
+     * @return list<\stdClass>
+     */
+    public function getAllActiveByRound(int $roundId, ?string $asOfDate = null): array
     {
-        $stmt = $this->db->query(
-            "SELECT * FROM lottery_participations
-             WHERE round_id = ? AND status = 'active' AND is_deleted = 0
-             ORDER BY chance_score DESC",
-            [$roundId]
-        );
+        $sql = "SELECT * FROM lottery_participations
+             WHERE round_id = ? AND status = 'active' AND is_deleted = 0";
+        $params = [$roundId];
+        if ($asOfDate !== null) {
+            $sql .= " AND created_at <= ?";
+            $params[] = $asOfDate . ' 23:59:59';
+        }
+        $sql .= " ORDER BY chance_score DESC";
 
-        return $stmt ? $stmt->fetchAll(\PDO::FETCH_OBJ) : [];
+        $stmt = $this->db->query($sql, $params);
+
+        return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
     public function getTotalChanceScore(int $roundId): float
@@ -154,13 +189,14 @@ class LotteryParticipation extends Model {
             [$roundId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return (float)($row->total ?? 0);
     }
 
     /**
      * آمار توزیع شانس (برای نمایش عمومی)
      */
+    /** @return array<string, mixed> */
     public function getChanceDistribution(int $roundId): array
     {
         $all = $this->getAllActiveByRound($roundId);
@@ -184,6 +220,7 @@ class LotteryParticipation extends Model {
         ];
     }
 
+    /** @param array<string, mixed> $data */
     public function update(int $id, array $data): bool
     {
         if (empty($data)) {
@@ -195,7 +232,10 @@ class LotteryParticipation extends Model {
         $fields = [];
         $values = [];
 
-        foreach ($data as $k => $v) {
+        foreach ((array)$data as $k => $v) {
+            if (!\is_string($k) || !\in_array($k, self::ALLOWED_COLUMNS, true)) {
+                throw new \InvalidArgumentException("Invalid lottery participation column: " . (string)$k);
+            }
             $fields[] = "`{$k}` = ?";
             $values[] = $v;
         }
@@ -208,13 +248,10 @@ class LotteryParticipation extends Model {
 
         $stmt = $this->db->query($sql, $values);
 
-        if ($stmt instanceof \PDOStatement) {
-            return $stmt->rowCount() >= 0;
-        }
-
-        return (bool)$stmt;
+        return $stmt->rowCount() > 0;
     }
 
+    /** @return list<\stdClass> */
     public function getByUser(int $userId, int $limit = 20): array
     {
         $limit = \max(1, (int)$limit);
@@ -232,5 +269,35 @@ class LotteryParticipation extends Model {
         $stmt->execute();
 
         return $stmt->fetchAll(\PDO::FETCH_OBJ);
+    }
+
+    /**
+     * یافتن مشارکت کاربر در یک دوره خاص
+     */
+    public function findParticipationByUserAndRound(int $userId, int $roundId): ?\stdClass
+    {
+        return $this->findByUserAndRound($userId, $roundId);
+    }
+
+    /**
+     * دریافت لاگ‌های شانس برای یک مشارکت
+     * FIX-X319 (تسک ۸۳): قبلاً به جدول موازیِ chance_logs (بدون ستون
+     * participation_id) کوئری می‌زد → SQL error همیشگی. جدول واقعیِ
+     * نوشته‌شده توسط UpdateLotteryChanceScoresJob همان lottery_chance_logs
+     * است (ستون‌های participation_id/date با مایگریشن 2026_09_11_0001).
+     */
+    /** @return list<\stdClass> */
+    public function getChanceLogsByParticipation(int $participationId, int $limit = 50): array
+    {
+        $limit = max(1, min(200, $limit));
+        $stmt = $this->db->prepare(
+            "SELECT * FROM lottery_chance_logs
+             WHERE participation_id = ?
+             ORDER BY date DESC, id DESC
+             LIMIT {$limit}"
+        );
+        $stmt->execute([$participationId]);
+
+        return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 }

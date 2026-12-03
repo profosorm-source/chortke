@@ -8,17 +8,30 @@ class LedgerEntry extends Model
 {
     protected static string $table = 'ledger_entries';
 
-    public function create(array $data): ?object
+    /**
+     * FIX-R20-C3 (fillable narrowing): whitelist = دقیقاً ستون‌هایی که
+     * createEntry() می‌سازد — تنها مسیر نوشتنِ این جدول از طریق مدل
+     * (LedgerService::recordDoubleEntry هم همین کلیدها را می‌فرستد:
+     * transaction_id/account/debit/credit/currency/description/metadata).
+     * created_at/updated_at خود createEntry() مقداردهی می‌کند.
+     */
+    protected array $fillable = [
+        'transaction_id', 'account', 'debit', 'credit', 'currency',
+        'description', 'metadata', 'created_at', 'updated_at',
+    ];
+
+    /** @param array<string, mixed> $data */
+    public function createEntry(array $data): ?\stdClass
     {
-        $transactionId = trim((string)($data['transaction_id'] ?? ''));
+        $transactionId = trim(str_value($data['transaction_id'] ?? ''));
         if ($transactionId === '') {
             throw new \InvalidArgumentException('LedgerEntry requires a valid transaction_id');
         }
         $data['transaction_id'] = $transactionId;
 
         $data['account'] = $data['account'] ?? 'unknown';
-        $debitVal = (string)($data['debit'] ?? '0');
-        $creditVal = (string)($data['credit'] ?? '0');
+        $debitVal = str_value($data['debit'] ?? '0');
+        $creditVal = str_value($data['credit'] ?? '0');
 
         if (\Core\ValueObjects\Money::fromString((string)('0'))->isGreaterThan(\Core\ValueObjects\Money::fromString((string)($debitVal))) || \Core\ValueObjects\Money::fromString((string)('0'))->isGreaterThan(\Core\ValueObjects\Money::fromString((string)($creditVal)))) {
             throw new \InvalidArgumentException('debit and credit must be non-negative values');
@@ -31,15 +44,21 @@ class LedgerEntry extends Model
             throw new \InvalidArgumentException('LedgerEntry must have either debit or credit, but not both or neither');
         }
 
-        // Unique constraint check to prevent duplicate posting of the same leg
+        // A transaction lifecycle can legitimately touch the same account in
+        // opposite directions (for example wallet -> locked_reserve on hold,
+        // then locked_reserve -> payout on completion). Reject only an exact
+        // duplicate leg, not a valid later reversal/settlement leg.
         $stmt = $this->db->prepare(
-            "SELECT id FROM ledger_entries 
-             WHERE transaction_id = ? AND account = ? AND currency = ? LIMIT 1 FOR UPDATE"
+            "SELECT id FROM ledger_entries
+             WHERE transaction_id = ? AND account = ? AND currency = ?
+               AND debit = ? AND credit = ? LIMIT 1 FOR UPDATE"
         );
         $stmt->execute([
             $data['transaction_id'],
             $data['account'],
-            $data['currency'] ?? 'irt'
+            $data['currency'] ?? 'irt',
+            $debitVal,
+            $creditVal,
         ]);
         if ($stmt->fetch()) {
             throw new \RuntimeException('Duplicate ledger entry leg detected for transaction ' . $data['transaction_id']);
@@ -55,8 +74,12 @@ class LedgerEntry extends Model
 
         try {
             $id = parent::create($data);
-        } catch (\PDOException $e) {
-            if ($e->getCode() === '23000' || strpos($e->getMessage(), '1062') !== false) {
+        } catch (\Throwable $e) {
+            if (!$e instanceof \PDOException) {
+                throw $e;
+            }
+            $errCode = (string)($e->errorInfo[1] ?? '');
+            if ($errCode === '1062' || $errCode === '1586' || str_contains($e->getMessage(), 'Duplicate entry') || str_contains($e->getMessage(), '1062')) {
                 throw new \RuntimeException('Duplicate ledger entry leg detected for transaction ' . $data['transaction_id'], 0, $e);
             }
             throw $e;
@@ -64,9 +87,10 @@ class LedgerEntry extends Model
         return is_int($id) ? $this->find($id) : null;
     }
 
+    /** @return list<\stdClass> */
     public function getByTransactionId(string $transactionId): array
     {
-        $sql = "SELECT * FROM " . static::$table . " WHERE transaction_id = :transaction_id ORDER BY created_at ASC";
+        $sql = "SELECT * FROM `" . static::$table . "` WHERE transaction_id = :transaction_id ORDER BY created_at ASC";
         $stmt = $this->db->prepare($sql);
         $stmt->execute(['transaction_id' => $transactionId]);
         return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];

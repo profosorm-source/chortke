@@ -8,10 +8,21 @@ use Core\Database;
 class InvestmentProfit extends Model {
     protected static string $table = 'investment_profits';
 
+    /** 🛡️ FIX-S16-13 (بچ S16): سفیدلیست ستون‌های investment_profits — کلیدهای مجاز =
+     * دقیقاً آرایهٔ ثابت فراخوان زندهٔ ApplyProfitLossToBatchJob + پیش‌فرض‌های create. */
+    private const ALLOWED_COLUMNS = [
+        'investment_id', 'user_id', 'amount', 'gross_amount', 'site_fee_amount',
+        'tax_amount', 'net_amount', 'balance_before', 'balance_after',
+        'trading_record_id', 'currency', 'profit_type', 'status',
+        'transaction_id', 'period_date', 'period',
+        'created_at', 'updated_at', 'is_deleted',
+    ];
+
     /**
      * ایجاد رکورد سود/ضرر
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         $now = \date('Y-m-d H:i:s');
@@ -19,9 +30,19 @@ class InvestmentProfit extends Model {
         $data['created_at'] = $data['created_at'] ?? $now;
         $data['updated_at'] = $data['updated_at'] ?? $now;
         $data['is_deleted'] = $data['is_deleted'] ?? 0;
+        if (!isset($data['net_amount']) && isset($data['amount'])) {
+            $data['net_amount'] = $data['amount'];
+        }
 
-        $columns = \array_keys($data);
-        $values  = \array_values($data);
+        $filtered = [];
+        foreach (self::ALLOWED_COLUMNS as $col) {
+            if (\array_key_exists($col, $data)) {
+                $filtered[$col] = $data[$col];
+            }
+        }
+
+        $columns = \array_keys($filtered);
+        $values  = \array_values($filtered);
 
         $placeholders = \array_fill(0, \count($columns), '?');
         $colsSql = '`' . \implode('`,`', $columns) . '`';
@@ -39,17 +60,18 @@ class InvestmentProfit extends Model {
         return $id > 0 ? $id : null;
     }
 
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT * FROM investment_profits WHERE id = ? AND is_deleted = 0 LIMIT 1",
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ) ?: false;
+        return $row instanceof \stdClass ? $row : null;
     }
 
+    /** @return list<\stdClass> */
     public function getByInvestment(int $investmentId, int $limit = 50): array
     {
         $limit = \max(1, (int)$limit);
@@ -69,16 +91,23 @@ class InvestmentProfit extends Model {
         return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
+    /** @return list<\stdClass> */
     public function getByUser(int $userId, int $limit = 20, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
         $offset = \max(0, (int)$offset);
 
+        // BUGFIX-INVPROFIT-USERID-2026-06:
+        // جدول investment_profits ستون user_id ندارد؛ user_id فقط در جدول والد
+        // investments وجود دارد. کوئری قبلی روی ip.user_id باعث 500 می‌شد.
+        // اصلاح: فیلتر بر اساس i.user_id (پس از JOIN) و الزام جدا نبودن investment.
         $stmt = $this->db->prepare(
             "SELECT ip.*, i.amount as investment_amount
              FROM investment_profits ip
              JOIN investments i ON ip.investment_id = i.id
-             WHERE ip.user_id = :user_id AND ip.is_deleted = 0
+             WHERE i.user_id = :user_id
+               AND ip.is_deleted = 0
+               AND i.deleted_at IS NULL
              ORDER BY ip.created_at DESC
              LIMIT :limit OFFSET :offset"
         );
@@ -92,12 +121,18 @@ class InvestmentProfit extends Model {
 
     public function countByUser(int $userId): int
     {
+        // BUGFIX-INVPROFIT-USERID-2026-06: same root cause as getByUser().
         $stmt = $this->db->query(
-            "SELECT COUNT(*) as total FROM investment_profits WHERE user_id = ? AND is_deleted = 0",
+            "SELECT COUNT(*) as total
+             FROM investment_profits ip
+             JOIN investments i ON ip.investment_id = i.id
+             WHERE i.user_id = ?
+               AND ip.is_deleted = 0
+               AND i.deleted_at IS NULL",
             [$userId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return (int)($row->total ?? 0);
     }
 
@@ -116,7 +151,7 @@ class InvestmentProfit extends Model {
             [$investmentId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
 
         return $row ?: (object)[
             'total_profit' => 0,

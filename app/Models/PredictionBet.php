@@ -17,17 +17,36 @@ class PredictionBet extends Model
     public const STATUS_REFUNDED = 'refunded';
 
     // ─── ثبت شرط جدید ─────────────────────────────────────────────────
-    public function create(array $d): ?object
+    /**
+     * FIX-18O (P2): شرط‌بندی فقط با واحد USDT پشتیبانی می‌شود (کل جریان
+     * stake/hold/settlement این مدل بر مبنای amount_usdt است). ارزهای دیگر
+     * به‌جای bind نادرستِ بی‌صدا، با خطای روشن رد می‌شوند؛ رفتارِ bind برای
+     * USDT دست‌نخورده ماند (amount و amount_usdt هر دو مبلغ USDT).
+     *
+     * @param array<string, mixed> $d
+     */
+    public function createBet(array $d): ?\stdClass
     {
+        $currency = strtolower(str_value($d['currency'] ?? 'usdt'));
+        if ($currency !== 'usdt') {
+            throw new \InvalidArgumentException(
+                "Prediction bets accept USDT stakes only; '{$currency}' is not supported."
+            );
+        }
+
+        $amountUsdt = str_value($d['amount_usdt'] ?? 0);
+
         $id = $this->db->insert(
             "INSERT INTO prediction_bets
-                (user_id, game_id, prediction, amount_usdt, status, created_at)
-             VALUES (?, ?, ?, ?, 'pending', NOW())",
+                (user_id, game_id, prediction, amount, amount_usdt, currency, payment_transaction_id, status, created_at)
+             VALUES (?, ?, ?, ?, ?, 'usdt', ?, 'pending', NOW())",
             [
-                (int)$d['user_id'],
-                (int)$d['game_id'],
-                (string)$d['prediction'],
-                (float)$d['amount_usdt'],
+                int_value($d['user_id'] ?? 0),
+                int_value($d['game_id'] ?? 0),
+                str_value($d['prediction'] ?? ''),
+                $amountUsdt,
+                $amountUsdt,
+                $d['payment_transaction_id'] ?? $d['transaction_id'] ?? null,
             ]
         );
 
@@ -44,34 +63,63 @@ class PredictionBet extends Model
     /**
      * ثبت شرط جدید تحت تراکنش برای حل همزمانی و جلوگیری از شرط تکراری
      */
-    public function createWithTransaction(array $d): ?object
+    /** @param array<string, mixed> $d */
+    public function createWithTransaction(array $d): ?\stdClass
     {
         try {
             $this->db->beginTransaction();
 
-            $hasBet = $this->userHasBetForUpdate((int)$d['user_id'], (int)$d['game_id']);
+            $hasBet = $this->userHasBetForUpdate(int_value($d['user_id'] ?? 0), int_value($d['game_id'] ?? 0));
             if ($hasBet) {
-                $this->db->rollBack();
+                $this->db->rollback();
                 return null;
             }
 
-            $bet = $this->create($d);
+            $bet = $this->createBet($d);
             if ($bet) {
                 $this->db->commit();
                 return $bet;
             }
 
-            $this->db->rollBack();
+            $this->db->rollback();
             return null;
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             return null;
         }
     }
 
     // ─── شرط‌های یک کاربر با اطلاعات بازی ───────────────────────────
+    /**
+     * FIX-SEC18-F03: پیش‌بینیِ کاربر در «همین» بازی (user_id + game_id).
+     * جایگزین الگوی معیوبِ «فقط آخرین رکورد getByUser» که اگر آخرین شرط
+     * کاربر در بازی دیگری بود، myBet تهی می‌ماند و فرم ثبتِ تکراری نمایش
+     * داده می‌شد (سرور آن را رد می‌کرد).
+     * @return \stdClass|null
+     */
+    public function getByUserAndGame(int $userId, int $gameId): ?\stdClass
+    {
+        return $this->db->fetch(
+            "SELECT pb.*,
+                    pg.title        AS game_title,
+                    pg.team_home,
+                    pg.team_away,
+                    pg.match_date,
+                    pg.result       AS game_result,
+                    pg.status       AS game_status,
+                    pg.sport_type
+             FROM prediction_bets pb
+             LEFT JOIN prediction_games pg ON pg.id = pb.game_id
+             WHERE pb.user_id = ? AND pb.game_id = ?
+             ORDER BY pb.created_at DESC
+             LIMIT 1",
+            [$userId, $gameId]
+        );
+    }
+
+    /** @return list<\stdClass> */
     public function getByUser(int $userId, int $limit = 30, int $offset = 0): array
     {
         return $this->db->fetchAll(
@@ -101,7 +149,41 @@ class PredictionBet extends Model
         return (int)($row->cnt ?? 0);
     }
 
+    /**
+     * خلاصه دقیق پیش‌بینی‌های کاربر برای کارت‌های آماری Hub.
+     * PRIMARY_READ_MODEL: فقط read-only است و هیچ مسیر مالی را تغییر نمی‌دهد.
+     */
+    public function getUserSummary(int $userId): object
+    {
+        $row = $this->db->fetch(
+            "SELECT
+                COUNT(*) AS total_bets,
+                SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_bets,
+                SUM(CASE WHEN status = 'won' THEN 1 ELSE 0 END) AS won_bets,
+                SUM(CASE WHEN status = 'lost' THEN 1 ELSE 0 END) AS lost_bets,
+                SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) AS refunded_bets,
+                COALESCE(SUM(amount_usdt), 0) AS total_stake_usdt,
+                COALESCE(SUM(CASE WHEN status = 'won' THEN payout_usdt ELSE 0 END), 0) AS total_payout_usdt,
+                COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount_usdt ELSE 0 END), 0) AS total_refunded_usdt
+             FROM prediction_bets
+             WHERE user_id = ?",
+            [$userId]
+        );
+
+        return $row ?? (object)[
+            'total_bets' => 0,
+            'pending_bets' => 0,
+            'won_bets' => 0,
+            'lost_bets' => 0,
+            'refunded_bets' => 0,
+            'total_stake_usdt' => '0',
+            'total_payout_usdt' => '0',
+            'total_refunded_usdt' => '0',
+        ];
+    }
+
     // ─── همه شرط‌های یک بازی با اطلاعات کاربر ──────────────────────
+    /** @return list<\stdClass> */
     public function getByGame(int $gameId): array
     {
         return $this->db->fetchAll(
@@ -118,6 +200,7 @@ class PredictionBet extends Model
     }
 
     // ─── شرط‌های برنده یک بازی ────────────────────────────────────────
+    /** @return list<\stdClass> */
     public function getWinnersByGame(int $gameId, string $winningPrediction): array
     {
         return $this->db->fetchAll(
@@ -127,7 +210,19 @@ class PredictionBet extends Model
         );
     }
 
-    // ─── همه شرط‌های فعال یک بازی (برای refund) ─────────────────────
+    /** @return list<\stdClass> */
+    public function getLosersByGame(int $gameId, string $winningPrediction): array
+    {
+        return $this->db->fetchAll(
+            "SELECT * FROM prediction_bets
+             WHERE game_id = ? AND prediction <> ? AND status = 'pending'",
+            [$gameId, $winningPrediction]
+        );
+    }
+
+    // ─── همه شرط‌های فعال یک بازی (برای refund/settlement) ─────────────────────
+    /** @return list<\stdClass> */
+    /** @return list<\stdClass> */
     public function getPendingByGame(int $gameId): array
     {
         return $this->db->fetchAll(
@@ -163,13 +258,13 @@ class PredictionBet extends Model
     }
 
     // ─── بروزرسانی وضعیت با پرداخت ──────────────────────────────────
-    public function markWon(int $betId, float $payoutUsdt): bool
+    public function markWon(int $betId, float|string $payoutUsdt, ?string $payoutTransactionId = null): bool
     {
         $affected = $this->db->execute(
             "UPDATE prediction_bets
-             SET status = 'won', payout_usdt = ?, settled_at = NOW()
+             SET status = 'won', payout_usdt = ?, payout_transaction_id = ?, settled_at = NOW(), updated_at = NOW()
              WHERE id = ? AND status = 'pending'",
-            [$payoutUsdt, $betId]
+            [(string)$payoutUsdt, $payoutTransactionId, $betId]
         );
 
         return $affected > 0;
@@ -179,7 +274,7 @@ class PredictionBet extends Model
     {
         $affected = $this->db->execute(
             "UPDATE prediction_bets
-             SET status = 'lost', payout_usdt = 0, settled_at = NOW()
+             SET status = 'lost', payout_usdt = 0, settled_at = NOW(), updated_at = NOW()
              WHERE id = ? AND status = 'pending'",
             [$betId]
         );
@@ -187,13 +282,13 @@ class PredictionBet extends Model
         return $affected > 0;
     }
 
-    public function markRefunded(int $betId): bool
+    public function markRefunded(int $betId, ?string $refundTransactionId = null): bool
     {
         $affected = $this->db->execute(
             "UPDATE prediction_bets
-             SET status = 'refunded', settled_at = NOW()
+             SET status = 'refunded', refund_transaction_id = ?, settled_at = NOW(), updated_at = NOW()
              WHERE id = ? AND status = 'pending'",
-            [$betId]
+            [$refundTransactionId, $betId]
         );
 
         return $affected > 0;

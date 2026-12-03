@@ -13,23 +13,30 @@ class AdvancedAnalytics extends Model
 {
     protected static string $table = 'analytics';
 
+    /** @var list<string> */
     private array $allowedTables = [
-        'users', 'transactions', 'withdrawals', 'deposits', 
-        'activity_logs', 'social_ads', 'payments', 'tickets', 
-        'manual_deposits', 'crypto_deposits', 'advertisements', 'task_executions',
-        'social_ratings', 'custom_tasks', 'custom_task_submissions', 'rate_limits'
+        // L-01c (گزارش بخش ۳۲): 'deposits' و 'payments' حذف شدند — این دو جدول
+        // در دیتابیس وجود ندارند (راستی‌آزمایی با information_schema؛ تراکنش‌های
+        // واریز/پرداخت همگی در جدول transactions با ستون type هستند) و هیچ
+        // فراخوانی مجازی از آن‌ها ممکن نبود.
+        'users', 'transactions', 'withdrawals',
+        'activity_logs', 'social_ads', 'tickets',
+        'manual_deposits', 'crypto_deposits', 'ads', 'task_executions',
+        'social_ratings', 'custom_tasks', 'custom_task_submissions', 'rate_limits',
+        'seo_executions', 'adtube_views', 'banner_clicks', 'social_task_executions'
     ];
 
+    /** @var list<string> */
     private array $allowedColumns = [
         'id', 'created_at', 'updated_at', 'completed_at', 'verified_at',
         'status', 'type', 'platform', 'currency', 'user_id', 'amount',
-        'executor_id', 'adS_id', 'reward_amount', 'rating', 'value', 'price_usdt',
+        'executor_id', 'advertisement_id', 'reward_amount', 'rating', 'value', 'price_usdt',
         'level_id', 'stars', 'rated_id', 'decision', 'task_score'
     ];
 
     private function validateTableName(string $table): void
     {
-        $table = \strtolower(\trim($table));
+        $table = \strtolower(\trim((string)$table));
         if (!\in_array($table, $this->allowedTables, true)) {
             throw new \InvalidArgumentException("Invalid table name: {$table}");
         }
@@ -37,11 +44,16 @@ class AdvancedAnalytics extends Model
 
     private function validateColumnName(string $column): void
     {
-        $column = \strtolower(\trim($column));
+        $column = \strtolower(\trim((string)$column));
         if (!\in_array($column, $this->allowedColumns, true)) {
             throw new \InvalidArgumentException("Invalid column name: {$column}");
         }
     }
+    /**
+     * @return array<string, mixed>
+     * @param array<string, mixed> $conditions
+     * @param list<string> $groupByColumns
+     */
 
     public function getTrendData(
         string $table,
@@ -56,7 +68,7 @@ class AdvancedAnalytics extends Model
         $where = ["`{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? DAY)"];
         $params = [$days];
 
-        foreach ($conditions as $column => $value) {
+        foreach ((array)$conditions as $column => $value) {
             $this->validateColumnName($column);
             if ($value === null) {
                 $where[] = "`{$column}` IS NULL";
@@ -89,6 +101,10 @@ class AdvancedAnalytics extends Model
         $stmt->execute($params);
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
+    /**
+     * @return array<string, mixed>
+     * @param array<string, mixed> $conditions
+     */
 
     public function getDistributionData(string $table, string $column, array $conditions = [], int $limit = 10): array
     {
@@ -98,7 +114,7 @@ class AdvancedAnalytics extends Model
         $where = ['1=1'];
         $params = [];
 
-        foreach ($conditions as $col => $value) {
+        foreach ((array)$conditions as $col => $value) {
             $this->validateColumnName($col);
             if ($value === null) {
                 $where[] = "`{$col}` IS NULL";
@@ -124,9 +140,9 @@ class AdvancedAnalytics extends Model
         $stmt = $this->db->prepare($sql);
         
         // Bind limit strictly
-        foreach ($allParams as $index => $val) {
+        foreach ((array)$allParams as $index => $val) {
             if ($index === \count($allParams) - 1) {
-                $stmt->bindValue($index + 1, (int)$val, \PDO::PARAM_INT);
+                $stmt->bindValue($index + 1, $limit, \PDO::PARAM_INT);
             } else {
                 $stmt->bindValue($index + 1, $val);
             }
@@ -135,6 +151,10 @@ class AdvancedAnalytics extends Model
         $stmt->execute();
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
+    /**
+     * @return array<string, mixed>
+     * @param array<string, mixed> $conditions
+     */
 
     public function getRankingData(
         string $table,
@@ -150,7 +170,7 @@ class AdvancedAnalytics extends Model
         $where = ['1=1'];
         $params = [];
 
-        foreach ($conditions as $column => $value) {
+        foreach ((array)$conditions as $column => $value) {
             $this->validateColumnName($column);
             $where[] = "`{$column}` = ?";
             $params[] = $value;
@@ -166,9 +186,9 @@ class AdvancedAnalytics extends Model
         $params[] = $limit;
 
         $stmt = $this->db->prepare($sql);
-        foreach ($params as $index => $val) {
+        foreach ((array)$params as $index => $val) {
             if ($index === \count($params) - 1) {
-                $stmt->bindValue($index + 1, (int)$val, \PDO::PARAM_INT);
+                $stmt->bindValue($index + 1, $limit, \PDO::PARAM_INT);
             } else {
                 $stmt->bindValue($index + 1, $val);
             }
@@ -176,6 +196,10 @@ class AdvancedAnalytics extends Model
         $stmt->execute();
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
+    /**
+     * @return array<string, mixed>
+     * @param array<string, mixed> $conditions
+     */
 
     public function getDescriptiveStatsData(string $table, string $column, array $conditions = []): array
     {
@@ -185,7 +209,7 @@ class AdvancedAnalytics extends Model
         $where = ['1=1'];
         $params = [];
 
-        foreach ($conditions as $col => $value) {
+        foreach ((array)$conditions as $col => $value) {
             $this->validateColumnName($col);
             $where[] = "`{$col}` = ?";
             $params[] = $value;
@@ -203,8 +227,9 @@ class AdvancedAnalytics extends Model
         $stmt = $this->db->prepare($sql);
         $stmt->execute($params);
         $result = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $resultData = is_array($result) ? $result : [];
 
-        if (!$result) {
+        if ($resultData === []) {
             return [
                 'count' => 0,
                 'mean' => 0,
@@ -215,13 +240,14 @@ class AdvancedAnalytics extends Model
         }
 
         return [
-            'count' => (int)$result['count'],
-            'mean' => round((float)$result['mean'], 2),
-            'min' => (float)$result['min'],
-            'max' => (float)$result['max'],
-            'stddev' => round((float)($result['stddev'] ?? 0), 2),
+            'count' => (int)$resultData['count'],
+            'mean' => round((float)$resultData['mean'], 2),
+            'min' => (float)$resultData['min'],
+            'max' => (float)$resultData['max'],
+            'stddev' => round((float)($resultData['stddev'] ?? 0), 2),
         ];
     }
+    /** @return list<object> */
 
     public function getCohortAnalysisData(
         string $table,
@@ -239,34 +265,45 @@ class AdvancedAnalytics extends Model
             ->whereRaw("`{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? MONTH)", [$months])
             ->groupBy('cohort_month')
             ->orderBy('cohort_month', 'ASC')
-            ->get() ?? [];
+            ->get();
     }
 
+    /**
+     * L-01b (گزارش بخش ۳۲): «retention» حالا پنجرهٔ زمانی صریح دارد — قبلاً کل
+     * تاریخ بدون بازه بود و به‌عنوان «نرخ ماندگاری» نمایش داده می‌شد. تعریف:
+     * سهم کاربرانی که در پنجرهٔ $windowDays روز اخیر بیش از یک فعالیت ثبت
+     * کرده‌اند از همهٔ کاربران فعالِ همان پنجره.
+     */
     public function getRetentionRateData(
         string $table,
         string $userIdColumn = 'user_id',
-        string $dateColumn = 'created_at'
+        string $dateColumn = 'created_at',
+        int $windowDays = 30
     ): float {
         $this->validateTableName($table);
         $this->validateColumnName($userIdColumn);
         $this->validateColumnName($dateColumn);
+        $windowDays = max(1, $windowDays);
 
         $result = $this->db->fetch(
             "SELECT
                 COUNT(DISTINCT CASE
                     WHEN activity_count > 1 THEN `{$userIdColumn}`
-                END) * 100.0 / COUNT(DISTINCT `{$userIdColumn}`) as retention_rate
+                END) * 100.0 / NULLIF(COUNT(DISTINCT `{$userIdColumn}`), 0) as retention_rate
             FROM (
                 SELECT
                     `{$userIdColumn}`,
                     COUNT(*) as activity_count
                 FROM `{$table}`
+                WHERE `{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? DAY)
                 GROUP BY `{$userIdColumn}`
-            ) as user_activities"
+            ) as user_activities",
+            [$windowDays]
         );
 
         return round((float)($result->retention_rate ?? 0), 2);
     }
+    /** @return list<object> */
 
     public function getPeakHoursData(
         string $table,
@@ -276,18 +313,31 @@ class AdvancedAnalytics extends Model
         $this->validateTableName($table);
         $this->validateColumnName($dateColumn);
 
+        // FIX-MODULE1-M10: شمارش کل پنجرهٔ زمانی — معادل scalar subquery قبلی
+        // (همان WHERE). مقدار به‌عنوان عدد صحیح به مخرج تزریق می‌شود.
+        $windowTotal = (int) $this->db->table($table)
+            ->whereRaw("`{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? DAY)", [$days])
+            ->count();
+
         return $this->db->table($table)
             ->selectRaw("HOUR(`{$dateColumn}`) as hour")
             ->selectRaw('COUNT(*) as count')
-            ->selectRaw("ROUND(COUNT(*) * 100.0 / (
-                SELECT COUNT(*) FROM `{$table}`
-                WHERE `{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? DAY)
-            ), 2) as percentage", [$days])
+            // FIX-MODULE1-M10: مخرج درصد قبلاً scalar subquery بود
+            // ((SELECT COUNT(*) FROM ...)) که گرامر SafeExpression عمداً
+            // پشتیبانی نمی‌کند (نه subquery، نه دنبالهٔ SELECT داخلی) و پیش از
+            // اجرا SqlExpressionException می‌داد. معادل ساختاریافته و رفتارِ
+            // برابر: شمارش جمع با یک کوئری COUNT جداگانه (همان WHERE) و تزریق
+            // عدد صحیح به‌صورت literal — باز هم عددی سمت سرور، بدون ورودی کاربر.
+            ->selectRaw("ROUND(COUNT(*) * 100.0 / {$windowTotal}, 2) as percentage")
             ->whereRaw("`{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? DAY)", [$days])
             ->groupByRaw("HOUR(`{$dateColumn}`)")
             ->orderBy('count', 'DESC')
-            ->get() ?? [];
+            ->get();
     }
+    /**
+     * @return array<string, mixed>
+     * @param array<string, mixed> $conditions
+     */
 
     public function getPeriodStatsData(
         string $table,
@@ -304,7 +354,7 @@ class AdvancedAnalytics extends Model
             ->whereRaw("`{$dateColumn}` >= DATE_SUB(NOW(), INTERVAL ? DAY)", [$offsetDays + $periodDays])
             ->whereRaw("`{$dateColumn}` < DATE_SUB(NOW(), INTERVAL ? DAY)", [$offsetDays]);
 
-        foreach ($conditions as $column => $value) {
+        foreach ((array)$conditions as $column => $value) {
             $this->validateColumnName($column);
             $query->where($column, '=', $value);
         }

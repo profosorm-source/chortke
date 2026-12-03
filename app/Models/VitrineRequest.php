@@ -19,7 +19,7 @@ class VitrineRequest extends Model
     public const STATUS_ACCEPTED = 'accepted';
     public const STATUS_REJECTED = 'rejected';
 
-    public function findById(int $id): ?object
+    public function findById(int $id): ?\stdClass
     {
         $stmt = $this->db->prepare(
             "SELECT vr.*,
@@ -32,34 +32,54 @@ class VitrineRequest extends Model
              WHERE vr.id = ? LIMIT 1"
         );
         $stmt->execute([$id]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
-    public function create(array $d): ?object
+    /** @param array<string, mixed> $d */
+    public function createRequest(array $d): ?\stdClass
     {
+        // L-گاپ Fix (TOCTOU): درج اتمیک با شرط عدم وجود درخواست pending تکراری؛
+        // MySQL از unique جزئی روی status='pending' پشتیبانی نمی‌کند، پس شرط داخل خودِ INSERT اعمال می‌شود.
         $stmt = $this->db->prepare(
             "INSERT INTO vitrine_requests
-                (listing_id, requester_id, offer_price, message, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'pending', NOW(), NOW())"
+                (listing_id, requester_id, user_id, offer_price, message, status, created_at, updated_at)
+             SELECT ?, ?, ?, ?, ?, 'pending', NOW(), NOW()
+             FROM DUAL
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM vitrine_requests
+                 WHERE listing_id = ? AND requester_id = ? AND status = 'pending'
+             )"
         );
         $ok = $stmt->execute([
             $d['listing_id'],
             $d['requester_id'],
+            $d['requester_id'],
             $d['offer_price'] ?? null,
             $d['message']     ?? null,
+            $d['listing_id'],
+            $d['requester_id'],
         ]);
-        return $ok ? $this->findById((int) $this->db->lastInsertId()) : null;
+        if (!$ok || $stmt->rowCount() < 1) {
+            // درج نشد یا درخواست pending تکراری (شرط رقابتی) وجود دارد.
+            return null;
+        }
+        return $this->findById((int) $this->db->lastInsertId());
     }
 
-    public function updateStatus(int $id, string $status): bool
+    public function updateStatus(int $id, string $status, ?string $expectedStatus = null): bool
     {
-        $stmt = $this->db->prepare(
-            "UPDATE vitrine_requests SET status = ?, responded_at = NOW(), updated_at = NOW() WHERE id = ?"
-        );
-        return $stmt->execute([$status, $id]);
+        $sql = "UPDATE vitrine_requests SET status = ?, responded_at = NOW(), updated_at = NOW() WHERE id = ?";
+        $params = [$status, $id];
+        if ($expectedStatus !== null) {
+            $sql .= " AND status = ?";
+            $params[] = $expectedStatus;
+        }
+        $stmt = $this->db->prepare($sql);
+        return $stmt->execute($params) && ($expectedStatus === null || $stmt->rowCount() > 0);
     }
 
     /** درخواست‌های pending یک آگهی */
+    /** @return list<\stdClass> */
     public function getPendingByListing(int $listingId): array
     {
         $stmt = $this->db->prepare(
@@ -74,6 +94,7 @@ class VitrineRequest extends Model
     }
 
     /** همه درخواست‌های یک آگهی */
+    /** @return list<\stdClass> */
     public function getAllByListing(int $listingId): array
     {
         $stmt = $this->db->prepare(
@@ -88,6 +109,7 @@ class VitrineRequest extends Model
     }
 
     /** درخواست‌های یک کاربر */
+    /** @return list<\stdClass> */
     public function getByRequester(int $userId, int $limit = 30, int $offset = 0): array
     {
         $stmt = $this->db->prepare(
@@ -110,5 +132,18 @@ class VitrineRequest extends Model
         );
         $stmt->execute([$listingId, $requesterId]);
         return (bool) $stmt->fetchColumn();
+    }
+
+    /**
+     * رد تمام درخواست‌های pending دیگر برای یک آگهی
+     * وقتی فروشنده یک درخواست را می‌پذیرد، بقیه رد می‌شوند.
+     */
+    public function rejectOtherPending(int $acceptedRequestId, int $listingId): void
+    {
+        $this->db->execute(
+            "UPDATE vitrine_requests SET status = ?, updated_at = NOW()
+             WHERE listing_id = ? AND id != ? AND status = 'pending'",
+            [self::STATUS_REJECTED, $listingId, $acceptedRequestId]
+        );
     }
 }

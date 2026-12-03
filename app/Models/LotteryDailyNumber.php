@@ -13,7 +13,7 @@ class LotteryDailyNumber extends Model
 {
     protected static string $table = 'lottery_daily_numbers';
 
-    public function getByRoundAndDate(int $roundId, string $date): ?object
+    public function getByRoundAndDate(int $roundId, string $date): ?\stdClass
     {
         $result = $this->db->table(static::$table)
             ->where('round_id', '=', $roundId)
@@ -24,11 +24,12 @@ class LotteryDailyNumber extends Model
         return $result ?: null;
     }
 
-    public function getToday(int $roundId): ?object
+    public function getToday(int $roundId): ?\stdClass
     {
         return $this->getByRoundAndDate($roundId, date('Y-m-d'));
     }
 
+    /** @return list<\stdClass> */
     public function getByRound(int $roundId): array
     {
         return $this->db->table(static::$table)

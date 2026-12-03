@@ -13,7 +13,7 @@ class RiskPolicy extends Model
 {
     protected static string $table = 'risk_policies';
 
-    public function get(string $domain, string $keyName): ?object
+    public function get(string $domain, string $keyName): ?\stdClass
     {
         return $this->db->table(static::$table)
             ->where('domain', '=', $domain)
@@ -21,6 +21,7 @@ class RiskPolicy extends Model
             ->first();
     }
 
+    /** @return list<\stdClass> */
     public function allByDomain(string $domain): array
     {
         return $this->db->table(static::$table)

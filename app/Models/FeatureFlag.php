@@ -5,6 +5,52 @@ namespace App\Models;
 use Core\Model;
 use Core\Database;
 
+/**
+ * @property int $id
+ * @property string $name
+ * @property string $key
+ * @property string $description
+ * @property bool|int $enabled
+ * @property string $type
+ * @property mixed $value
+ * @property float|null $enabled_percentage
+ * @property string|null $enabled_for_roles
+ * @property string|null $enabled_for_users
+ * @property string|null $depends_on
+ * @property string|null $environments
+ * @property string|null $tags
+ * @property string|null $metadata
+ * @property int|null $owner_user_id
+ * @property int|null $min_age
+ * @property int|null $max_age
+ * @property string|null $priority
+ * @property string $created_at
+
+ * @property string|null $enabled_for_countries
+ * @property string|null $enabled_for_devices
+ * @property string|null $enabled_for_routes
+ * @property string|null $enabled_from
+ * @property string|null $enabled_until
+ * @property int|null $min_age
+ * @property int|null $max_age
+ * @property string|null $updated_at
+ * @property string|null $deleted_at
+
+ * @property int|null $enabled_percentage
+ * @property string|null $enabled_from
+ * @property string|null $enabled_until
+ * @property string|null $targeted_user_ids
+ * @property string|null $targeted_roles
+ * @property string|null $targeted_countries
+ * @property string|null $targeted_plans
+ * @property string|null $targeted_devices
+ * @property string|null $targeted_routes
+ * @property int|null $target_age_min
+ * @property int|null $target_age_max
+ * @property int|null $enabled_percentage
+ * @property string|null $rollout_seed
+ * @property string|null $config_values
+ */
 #[\AllowDynamicProperties]
 /**
  * FeatureFlag Model - Pure Data Access Layer
@@ -12,22 +58,36 @@ use Core\Database;
  * مسئولیت: ذخیره‌سازی و بازیابی داده‌های خام Feature Flags.
  * مدیریت Targeting، HTTP Context، Caching و رویدادها کاملاً در FeatureFlagService انجام می‌شود.
  */
-class FeatureFlag extends Model 
+class FeatureFlag extends Model
+
 {
+    protected array $fillable = [
+        'name', 'description', 'enabled', 'enabled_percentage',
+        'enabled_for_roles', 'enabled_for_users', 'metadata',
+        // H-22 FIX: فیلدهای targeting که کنترلر ادمین می‌فرستد (ستون‌های واقعی جدول)
+        'enabled_for_countries', 'enabled_for_devices', 'enabled_for_routes',
+        'min_age', 'max_age',
+        'enabled_from', 'enabled_until', 'depends_on',
+        'environments', 'priority', 'tags',
+    ]; 
+
     protected static string $table = 'feature_flags';
 
+    /** @var array<string, self> */
     private array $cachedFeatures = [];
     private bool $loaded = false;
     
     private const ALLOWED_UPDATE_FIELDS = [
         'enabled', 'description', 'enabled_percentage',
         'enabled_for_roles', 'enabled_for_users', 'metadata',
+        // H-22 FIX: ستون‌های targeting واقعی جدول (هم‌راستا با FeatureFlagService)
+        'enabled_for_countries', 'enabled_for_devices', 'enabled_for_routes',
+        'min_age', 'max_age',
         'enabled_from', 'enabled_until', 'depends_on',
         'environments', 'priority', 'tags',
     ];
     
-    public function __construct(Database $db)
-    {
+    public function __construct(Database $db) {
         parent::__construct($db);
     }
     
@@ -43,14 +103,23 @@ class FeatureFlag extends Model
         $sql = "SELECT * FROM feature_flags ORDER BY name ASC";
         $features = $this->db->fetchAll($sql);
         
+        if (empty($features)) {
+            $this->loaded = true;
+            return;
+        }
+
         foreach ($features as $row) {
             $feature = new self($this->db);
             foreach (get_object_vars($row) as $key => $val) {
                 $feature->$key = $val;
             }
-            $feature->enabled = (bool)($row->is_enabled ?? $row->enabled ?? true);
-            $feature->enabled_percentage = (int)($row->rollout_percentage ?? $row->enabled_percentage ?? 100);
-            $feature->enabled_for_users = $row->allowed_users ?? $row->enabled_for_users ?? null;
+            // IMPORTANT: Use the actual column name 'enabled' from the database
+            $feature->enabled = (bool)($row->enabled ?? false);
+            // P1-3 FIX (S33 audit): ستون واقعی `enabled_percentage` است —
+            // قبلاً از `rollout_percentage` (ستونِ ناموجود) hydrate می‌شد و
+            // همیشه 100 می‌افتاد؛ partial-rollout ذخیره‌شده بی‌اثر می‌شد.
+            $feature->enabled_percentage = (int)($row->enabled_percentage ?? 100);
+            $feature->enabled_for_users = $row->enabled_for_users ?? null;
             $feature->enabled_from = $row->enabled_from ?? null;
             $feature->enabled_until = $row->enabled_until ?? null;
             $feature->targeted_user_ids = $row->targeted_user_ids ?? null;
@@ -61,7 +130,10 @@ class FeatureFlag extends Model
             $feature->targeted_routes = $row->targeted_routes ?? null;
             $feature->target_age_min = $row->target_age_min ?? null;
             $feature->target_age_max = $row->target_age_max ?? null;
-            $feature->percentage_rollout = $row->percentage_rollout ?? 100;
+            // P1-3 FIX: خط `percentage_rollout = rollout_percentage` حذف شد —
+            // هر دو نام فانتومی بودند؛ کانونی فقط `enabled_percentage` است.
+            
+            // Ensure we use name as the index in cachedFeatures
             $this->cachedFeatures[$row->name] = $feature;
         }
         
@@ -73,8 +145,12 @@ class FeatureFlag extends Model
      */
     public function getCacheCount(): int
     {
-        $row = $this->db->fetch("SELECT COUNT(*) as cnt FROM feature_flag_cache");
-        return (int)($row->cnt ?? 0);
+        try {
+            $row = $this->db->fetch("SELECT COUNT(*) as cnt FROM feature_flag_cache");
+            return (int)($row->cnt ?? 0);
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     /**
@@ -85,26 +161,54 @@ class FeatureFlag extends Model
         $this->cachedFeatures = [];
         $this->loaded = false;
         
-        // پاکسازی فیزیکی کش جدول دیتابیس
-        $this->db->query("DELETE FROM feature_flag_cache");
+        try {
+            // پاکسازی فیزیکی کش جدول دیتابیس (اگر وجود داشته باشد)
+            $this->db->query("DELETE FROM feature_flag_cache");
+        } catch (\Throwable $e) {
+            // Ignore if table doesn't exist
+        }
     }
 
     /**
      * پاکسازی Metrics قدیمی
+     *
+     * 🛡️ FIX-R36-W3 (F-A19a-07): قبلاً CALL sp_cleanup_feature_metrics(?) اجرا می‌شد —
+     * stored procedureای که در دیتابیس وجود ندارد (information_schema.ROUTINES = صفر
+     * روال) → کران ساعتی هر بار exception می‌گرفت و feature_flag_metrics هیچ‌وقت
+     * prune نمی‌شد (رشد بی‌کران). اکنون DELETE تکه‌تکه (همان الگوی
+     * deleteOlderThanChunked) روی checked_at — بدون نیاز به هیچ روالی.
      */
     public function cleanupMetrics(int $days = 30): void
     {
-        $sql = "CALL sp_cleanup_feature_metrics(?)";
-        $this->db->query($sql, [$days]);
+        $days = max(1, $days);
+        $timestamp = strtotime("-{$days} days");
+        $dateLimit = date('Y-m-d H:i:s', $timestamp === false ? time() : $timestamp);
+
+        $chunkSize = 5000;
+        $maxIterations = 100;
+
+        for ($i = 0; $i < $maxIterations; $i++) {
+            $affected = (int) $this->db->execute(
+                "DELETE FROM feature_flag_metrics WHERE checked_at < ? LIMIT ?",
+                [$dateLimit, $chunkSize]
+            );
+
+            if ($affected < $chunkSize) {
+                break;
+            }
+
+            usleep(100000); // 100ms delay between chunks
+        }
     }
     
+    /** @return list<\App\Models\FeatureFlag> */
     public function getAll(): array
     {
         $this->loadAll();
         return array_values($this->cachedFeatures);
     }
     
-    public function findByName(string $name): ?object
+    public function findByName(string $name): ?self
     {
         $this->loadAll();
         return $this->cachedFeatures[$name] ?? null;
@@ -112,26 +216,25 @@ class FeatureFlag extends Model
     
     public function toggle(string $name): bool
     {
-        $feature = $this->findByName($name);
+        $feature = $this->findByName((string)$name);
         if (!$feature) {
             return false;
         }
-        
+        /** @var object{enabled: bool|int} $feature */
         $newStatus = !$feature->enabled;
         
         $sql = "UPDATE feature_flags SET enabled = ?, updated_at = NOW() WHERE name = ?";
         $result = $this->db->query($sql, [$newStatus ? 1 : 0, $name]);
         
-        if ($result) {
-            $this->clearCache();
-        }
+        $this->clearCache();
         
         return (bool)$result;
     }
     
+    /** @param array<string, mixed> $data */
     public function update(int|string $name, array $data): bool
     {
-        $feature = $this->findByName($name);
+        $feature = $this->findByName((string)$name);
         if (!$feature) {
             throw new \InvalidArgumentException("Feature '{$name}' not found");
         }
@@ -139,17 +242,22 @@ class FeatureFlag extends Model
         $fields = [];
         $params = [];
         
-        foreach ($data as $key => $value) {
+        foreach ((array)$data as $key => $value) {
             if (!in_array($key, self::ALLOWED_UPDATE_FIELDS, true)) {
                 throw new \InvalidArgumentException("Invalid field for update: $key");
             }
             
-            if (in_array($key, ['enabled_for_roles', 'enabled_for_users', 'metadata', 'depends_on', 'environments', 'tags'])) {
+            if (in_array($key, ['enabled_for_roles', 'enabled_for_users', 'enabled_for_countries', 'enabled_for_devices', 'enabled_for_routes', 'metadata', 'depends_on', 'environments', 'tags'])) {
                 $value = is_array($value) ? json_encode($value) : $value;
             }
             
             if ($key === 'enabled_percentage') {
-                $value = max(0, min(100, (int)$value));
+                $value = is_numeric($value) ? max(0, min(100, (int)$value)) : 0;
+            }
+            
+            // H-22 FIX: همان محدودهٔ اعتبارسنجی کنترلر (0..120)
+            if ($key === 'min_age' || $key === 'max_age') {
+                $value = is_numeric($value) ? max(0, min(120, (int)$value)) : null;
             }
             
             if ($key === 'enabled') {
@@ -170,13 +278,12 @@ class FeatureFlag extends Model
         $sql = "UPDATE feature_flags SET " . implode(', ', $fields) . " WHERE name = ?";
         $result = $this->db->query($sql, $params);
         
-        if ($result) {
-            $this->clearCache();
-        }
+        $this->clearCache();
         
         return (bool)$result;
     }
     
+    /** @param array<string, mixed> $data */
     public function create(array $data): bool
     {
         $required = ['name', 'description'];
@@ -186,8 +293,12 @@ class FeatureFlag extends Model
             }
         }
         
-        if ($this->findByName($data['name'])) {
-            throw new \InvalidArgumentException("Feature '{$data['name']}' already exists");
+        $featureName = is_string($data['name'] ?? null) ? $data['name'] : '';
+        if ($featureName === '') {
+            throw new \InvalidArgumentException('Feature name must be a string');
+        }
+        if ($this->findByName($featureName)) {
+            throw new \InvalidArgumentException("Feature '{$featureName}' already exists");
         }
         
         $defaults = [
@@ -195,6 +306,13 @@ class FeatureFlag extends Model
             'enabled_percentage' => 100,
             'enabled_for_roles' => null,
             'enabled_for_users' => null,
+            // H-22 FIX: ستون‌های targeting واقعی جدول — پیش‌تر create() آن‌ها را
+            // ساکتاً drop می‌کرد (در INSERT نبودند)
+            'enabled_for_countries' => null,
+            'enabled_for_devices' => null,
+            'enabled_for_routes' => null,
+            'min_age' => null,
+            'max_age' => null,
             'metadata' => null,
             'enabled_from' => null,
             'enabled_until' => null,
@@ -205,8 +323,16 @@ class FeatureFlag extends Model
         ];
         
         $data = array_merge($defaults, $data);
-        
-        foreach (['enabled_for_roles', 'enabled_for_users', 'metadata', 'depends_on', 'environments', 'tags'] as $field) {
+
+        // FIX-R36-W3 (F-A19a-09): کلمپ enabled_percentage در create() جا افتاده بود
+        // (update() همین کلمپ را دارد) → مقدار out-of-range از درخواست ادمین
+        // همانی که بود ذخیره می‌شد و معنای partial-rollout نامشخص می‌شد.
+        // قرارداد یکسان با update(): نامعتبر/غیرعددی → 0.
+        $data['enabled_percentage'] = is_numeric($data['enabled_percentage'] ?? null)
+            ? max(0, min(100, (int)$data['enabled_percentage']))
+            : 0;
+
+        foreach (['enabled_for_roles', 'enabled_for_users', 'enabled_for_countries', 'enabled_for_devices', 'enabled_for_routes', 'metadata', 'depends_on', 'environments', 'tags'] as $field) {
             if (is_array($data[$field])) {
                 $data[$field] = json_encode($data[$field]);
             }
@@ -214,9 +340,10 @@ class FeatureFlag extends Model
         
         $sql = "INSERT INTO feature_flags 
                 (name, description, enabled, enabled_percentage, enabled_for_roles, enabled_for_users, 
+                 enabled_for_countries, enabled_for_devices, enabled_for_routes, min_age, max_age,
                  metadata, enabled_from, enabled_until, depends_on, environments, priority, tags, 
                  created_at, updated_at) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())";
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())";
         
         $result = $this->db->query($sql, [
             $data['name'],
@@ -225,6 +352,11 @@ class FeatureFlag extends Model
             $data['enabled_percentage'],
             $data['enabled_for_roles'],
             $data['enabled_for_users'],
+            $data['enabled_for_countries'],
+            $data['enabled_for_devices'],
+            $data['enabled_for_routes'],
+            $data['min_age'],
+            $data['max_age'],
             $data['metadata'],
             $data['enabled_from'],
             $data['enabled_until'],
@@ -234,16 +366,14 @@ class FeatureFlag extends Model
             $data['tags'],
         ]);
         
-        if ($result) {
-            $this->clearCache();
-        }
+        $this->clearCache();
         
         return (bool)$result;
     }
     
     public function delete(int|string $name): bool
     {
-        $feature = $this->findByName($name);
+        $feature = $this->findByName((string)$name);
         if (!$feature) {
             return false;
         }
@@ -251,9 +381,7 @@ class FeatureFlag extends Model
         $sql = "DELETE FROM feature_flags WHERE name = ?";
         $result = $this->db->query($sql, [$name]);
         
-        if ($result) {
-            $this->clearCache();
-        }
+        $this->clearCache();
         
         return (bool)$result;
     }
@@ -261,6 +389,7 @@ class FeatureFlag extends Model
     /**
      * دریافت آمارهای پایه فیچرتراکینگ در دیتابیس
      */
+    /** @return array<string, int> */
     public function getStats(): array
     {
         $all = $this->getAll();
@@ -276,6 +405,7 @@ class FeatureFlag extends Model
             'with_dependencies' => 0,
         ];
         
+        /** @var object{enabled: bool|int, enabled_for_roles: mixed, enabled_for_users: mixed, enabled_percentage: int|float, enabled_from: mixed, enabled_until: mixed, depends_on: mixed} $feature */
         foreach ($all as $feature) {
             if ($feature->enabled) {
                 $stats['enabled']++;
@@ -295,7 +425,7 @@ class FeatureFlag extends Model
                 $stats['percentage_based']++;
             }
             
-            if ($feature->enabled_from ?? null || $feature->enabled_until ?? null) {
+            if ($feature->enabled_from || $feature->enabled_until) {
                 $stats['time_scheduled']++;
             }
             
@@ -307,6 +437,7 @@ class FeatureFlag extends Model
         return $stats;
     }
     
+    /** @return list<\stdClass> */
     public function getHistory(string $name, int $limit = 50): array
     {
         $sql = "SELECT * FROM feature_flag_history 
@@ -317,6 +448,7 @@ class FeatureFlag extends Model
         return $this->db->fetchAll($sql, [$name, $limit]) ?: [];
     }
     
+    /** @return list<\stdClass> */
     public function getMetrics(string $name, int $hours = 24): array
     {
         $sql = "SELECT 
@@ -335,15 +467,15 @@ class FeatureFlag extends Model
         return $this->db->fetchAll($sql, [$name, $hours]) ?: [];
     }
     
-    public function getConfigValue(string $name, string $key, $default = null)
+    public function getConfigValue(string $name, string $key, mixed $default = null): mixed
     {
-        $feature = $this->findByName($name);
+        $feature = $this->findByName((string)$name);
         
         if (!$feature || !isset($feature->config_values)) {
             return $default;
         }
         
-        $config = json_decode($feature->config_values, true);
+        $config = (array)(json_decode($feature->config_values, true) ?? []);
         
         return $config[$key] ?? $default;
     }

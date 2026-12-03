@@ -28,7 +28,7 @@ class SecurityModel extends Model
         );
     }
 
-    public function findValidTwoFactorCode(int $userId, string $hashedCode): ?object
+    public function findValidTwoFactorCode(int $userId, string $hashedCode): ?\stdClass
     {
         return $this->db->fetch(
             "SELECT id FROM two_factor_codes WHERE user_id = ? AND code = ? AND used = 0 AND expires_at > NOW() LIMIT 1",
@@ -36,6 +36,7 @@ class SecurityModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getValidRecoveryCodes(int $userId): array
     {
         return $this->db->fetchAll(
@@ -84,7 +85,7 @@ class SecurityModel extends Model
         );
     }
 
-    public function findPasswordResetByToken(string $token, int $timeout = 3600): ?object
+    public function findPasswordResetByToken(string $token, int $timeout = 3600): ?\stdClass
     {
         // CRITICAL-C-03 Fix: Using HMAC-SHA256 with application key
         $hashedToken = hash_hmac('sha256', $token, secure_key());
@@ -96,6 +97,40 @@ class SecurityModel extends Model
         );
     }
 
+    /**
+     * Atomically find and consume password reset token in a single operation
+     */
+    public function findAndConsumePasswordResetToken(string $token, int $timeout = 3600): ?\stdClass
+    {
+        $hashedToken = hash_hmac('sha256', $token, secure_key());
+
+        // FIX-R36-W3 (F-A7-03): مصرف واقعاً اتمیک — قبلاً FOR UPDATE بدون تراکنشِ
+        // احاطه‌کننده بود؛ قفل ردیف با پایان همان statement آزاد می‌شد و DELETE بدون
+        // گارد rowCount، دوبل-مصرف هم‌زمان را ممکن می‌کرد. اکنون fetch+delete داخل
+        // یک تراکنش (سازگار با nested-tx هسته) انجام و بازگشتِ رکورد به rowCount===1
+        // بستن DELETE گره می‌خورد؛ مسابقه‌بازنده null می‌گیرد.
+        /** @var \stdClass|null $record */
+        $record = $this->db->transactional(function ($db) use ($hashedToken, $timeout) {
+            $record = $db->fetch(
+                "SELECT * FROM password_resets WHERE token = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND) LIMIT 1 FOR UPDATE",
+                [$hashedToken, $timeout]
+            );
+
+            if (!$record) {
+                return null;
+            }
+
+            $stmt = $db->query("DELETE FROM password_resets WHERE token = ?", [$hashedToken]);
+            if ($stmt->rowCount() !== 1) {
+                // Lost race: توکن هم‌زمان توسط درخواست دیگری مصرف شده است.
+                return null;
+            }
+
+            return $record;
+        });
+        return $record;
+    }
+
     public function deletePasswordResetByEmail(string $email): bool
     {
         return (bool)$this->db->query("DELETE FROM password_resets WHERE email = ?", [$email]);
@@ -104,18 +139,22 @@ class SecurityModel extends Model
     public function deleteExpiredPasswordResets(int $seconds = 3600): int
     {
         $result = $this->db->query("DELETE FROM password_resets WHERE created_at < DATE_SUB(NOW(), INTERVAL ? SECOND)", [$seconds]);
-        return $result instanceof \PDOStatement ? $result->rowCount() : 0;
+        return $result->rowCount();
     }
 
     // --- User Session Methods ---
 
+    /** @param array<string, mixed> $data */
     public function upsertSession(array $data): bool
     {
+        // S3-H1 FIX (S33-B3 audit): persist resolved coordinates so the
+        // impossible-travel detector compares real locations.
         $sql = "INSERT INTO user_sessions (
                     user_id, session_id, ip_address, user_agent, 
                     device_type, browser, os, country, city, fingerprint,
+                    latitude, longitude,
                     last_activity, created_at, updated_at, is_active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW(), 1)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW(), 1)
                 ON DUPLICATE KEY UPDATE
                     ip_address    = VALUES(ip_address),
                     user_agent    = VALUES(user_agent),
@@ -125,6 +164,8 @@ class SecurityModel extends Model
                     country       = VALUES(country),
                     city          = VALUES(city),
                     fingerprint   = VALUES(fingerprint),
+                    latitude      = VALUES(latitude),
+                    longitude     = VALUES(longitude),
                     last_activity = NOW(),
                     updated_at    = NOW(),
                     is_active     = 1";
@@ -139,7 +180,10 @@ class SecurityModel extends Model
             $data['os'] ?? null,
             $data['country'] ?? null,
             $data['city'] ?? null,
-            $data['fingerprint'] ?? null
+            $data['fingerprint'] ?? null,
+            // S3-H1: coordinate bindings (placeholders 11 & 12).
+            $data['latitude'] ?? null,
+            $data['longitude'] ?? null
         ]);
     }
 
@@ -151,6 +195,7 @@ class SecurityModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getActiveSessions(int $userId): array
     {
         return $this->db->fetchAll(
@@ -159,12 +204,12 @@ class SecurityModel extends Model
         );
     }
 
-    public function findSessionBySessionId(string $sessionId): ?object
+    public function findSessionBySessionId(string $sessionId): ?\stdClass
     {
         return $this->db->fetch("SELECT * FROM user_sessions WHERE session_id = ? LIMIT 1", [$sessionId]);
     }
 
-    public function findSessionById(int $id): ?object
+    public function findSessionById(int $id): ?\stdClass
     {
         return $this->db->fetch("SELECT * FROM user_sessions WHERE id = ? LIMIT 1", [$id]);
     }
@@ -196,7 +241,7 @@ class SecurityModel extends Model
         );
     }
 
-    public function getOldestActiveSession(int $userId): ?object
+    public function getOldestActiveSession(int $userId): ?\stdClass
     {
         return $this->db->fetch(
             "SELECT * FROM user_sessions 
@@ -222,7 +267,7 @@ class SecurityModel extends Model
             "DELETE FROM user_sessions WHERE is_active = 0 AND updated_at < DATE_SUB(NOW(), INTERVAL ? DAY)",
             [$days]
         );
-        return $result instanceof \PDOStatement ? $result->rowCount() : 0;
+        return $result->rowCount();
     }
 
     public function expireOldSessions(int $days = 7): int
@@ -231,26 +276,29 @@ class SecurityModel extends Model
             "UPDATE user_sessions SET is_active = 0 WHERE last_activity < DATE_SUB(NOW(), INTERVAL ? DAY)",
             [$days]
         );
-        return $result instanceof \PDOStatement ? $result->rowCount() : 0;
+        return $result->rowCount();
     }
 
     // --- Social & OAuth ---
 
-    public function getSocialAccount(string $provider, string $providerId): ?object
+    public function getSocialAccount(string $provider, string $providerId): ?\stdClass
     {
-        return $this->db->fetch("SELECT * FROM social_accounts WHERE provider = ? AND provider_id = ? LIMIT 1", [$provider, $providerId]);
+        // FIX راند ۷۷ (ستون شبح): ستون واقعی social_accounts «platform» است نه «provider».
+        return $this->db->fetch("SELECT * FROM social_accounts WHERE platform = ? AND provider_id = ? LIMIT 1", [$provider, $providerId]);
     }
 
+    /** @param array<string, mixed> $data */
     public function createSocialAccount(array $data): bool
     {
         return (bool)$this->db->query(
-            "INSERT INTO social_accounts (user_id, provider, provider_id, avatar, created_at) VALUES (?, ?, ?, ?, NOW())",
+            "INSERT INTO social_accounts (user_id, platform, provider_id, avatar, created_at) VALUES (?, ?, ?, ?, NOW())",
             [$data['user_id'], $data['provider'], $data['provider_id'], $data['avatar'] ?? null]
         );
     }
 
     // --- Fraud & Anomaly ---
 
+    /** @param array<string, mixed> $data */
     public function logFraudEvent(array $data): bool
     {
         return (bool)$this->db->query(
@@ -260,6 +308,7 @@ class SecurityModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getRecentUserAgents(int $userId, int $limit = 2): array
     {
         return $this->db->fetchAll(
@@ -268,6 +317,7 @@ class SecurityModel extends Model
         );
     }
 
+    /** @return list<\stdClass> */
     public function getRecentGeolocations(int $userId, int $limit = 2): array
     {
         return $this->db->fetchAll(

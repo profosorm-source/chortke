@@ -21,6 +21,7 @@ class CouponRedemption extends Model
     /**
      * تمام مصارف با سازگاری با Model پایه
      */
+    /** @return list<\stdClass> */
     public function getAll(int $limit = 100, int $offset = 0): array
     {
         return $this->db->table(static::$table . ' as cr')
@@ -39,7 +40,7 @@ class CouponRedemption extends Model
     public function hasUserUsedCouponForUpdate(int $userId, int $couponId): bool
     {
         return $this->db->query(
-            "SELECT 1 FROM " . static::$table . " WHERE user_id = ? AND coupon_id = ? FOR UPDATE",
+            "SELECT 1 FROM `" . static::$table . "` WHERE user_id = ? AND coupon_id = ? FOR UPDATE",
             [$userId, $couponId]
         )->fetch() !== false;
     }
@@ -58,6 +59,7 @@ class CouponRedemption extends Model
     /**
      * تاریخچه مصرف یک کوپن
      */
+    /** @return list<object> */
     public function getCouponHistory(int $couponId, int $limit = 50): array
     {
         return $this->db->table(static::$table . ' as cr')
@@ -72,6 +74,7 @@ class CouponRedemption extends Model
     /**
      * تاریخچه مصرف کوپن‌های یک کاربر
      */
+    /** @return list<object> */
     public function getUserHistory(int $userId, int $limit = 20): array
     {
         return $this->db->table(static::$table . ' as cr')
@@ -86,16 +89,14 @@ class CouponRedemption extends Model
     /**
      * آمار مصرف کوپن
      */
-    public function getCouponStats(int $couponId): ?object
+    public function getCouponStats(int $couponId): ?\stdClass
     {
         return $this->db->table(static::$table)
-            ->select(
-                'COUNT(*) as total_uses',
-                'SUM(discount_amount) as total_discount',
-                'AVG(discount_amount) as avg_discount',
-                'MAX(discount_amount) as max_discount',
-                'MIN(discount_amount) as min_discount'
-            )
+            ->selectRaw('COUNT(*) as total_uses')
+            ->selectRaw('SUM(discount_amount) as total_discount')
+            ->selectRaw('AVG(discount_amount) as avg_discount')
+            ->selectRaw('MAX(discount_amount) as max_discount')
+            ->selectRaw('MIN(discount_amount) as min_discount')
             ->where('coupon_id', '=', $couponId)
             ->first();
     }
@@ -103,6 +104,7 @@ class CouponRedemption extends Model
     /**
      * مصارف امروز
      */
+    /** @return list<object> */
     public function getTodayRedemptions(int $limit = 100): array
     {
         return $this->db->table(static::$table . ' as cr')
@@ -118,22 +120,21 @@ class CouponRedemption extends Model
     /**
      * آمار کلی مصارف
      */
-    public function getOverallStats(): ?object
+    public function getOverallStats(): ?\stdClass
     {
         return $this->db->table(static::$table)
-            ->select(
-                'COUNT(*) as total_redemptions',
-                'COUNT(DISTINCT user_id) as unique_users',
-                'COUNT(DISTINCT coupon_id) as used_coupons',
-                'SUM(discount_amount) as total_discount_given',
-                'AVG(discount_amount) as avg_discount_per_use'
-            )
+            ->selectRaw('COUNT(*) as total_redemptions')
+            ->selectRaw('COUNT(DISTINCT user_id) as unique_users')
+            ->selectRaw('COUNT(DISTINCT coupon_id) as used_coupons')
+            ->selectRaw('SUM(discount_amount) as total_discount_given')
+            ->selectRaw('AVG(discount_amount) as avg_discount_per_use')
             ->first();
     }
 
     /**
      * مصارف بر اساس نوع موجودیت
      */
+    /** @return list<object> */
     public function getRedemptionsByEntityType(string $entityType, int $limit = 100): array
     {
         return $this->db->table(static::$table . ' as cr')
@@ -149,6 +150,7 @@ class CouponRedemption extends Model
     /**
      * مصارف بر اساس واحد پول
      */
+    /** @return list<object> */
     public function getRedemptionsByCurrency(string $currency, int $limit = 100): array
     {
         return $this->db->table(static::$table . ' as cr')

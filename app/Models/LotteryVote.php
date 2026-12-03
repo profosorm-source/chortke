@@ -8,18 +8,32 @@ class LotteryVote extends Model
 {
     protected static string $table = 'lottery_votes';
 
+    /** 🛡️ FIX-S16-9 (بچ S16): سفیدلیست ستون‌های lottery_votes (الگوی FIX-S16-8). */
+    private const ALLOWED_COLUMNS = [
+        'user_id', 'daily_number_id', 'voted_number', 'is_deleted',
+        'created_at', 'updated_at',
+    ];
+
     /**
      * ثبت رأی
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         if (!isset($data['is_deleted'])) {
             $data['is_deleted'] = 0;
         }
 
-        $columns = \array_keys($data);
-        $values  = \array_values($data);
+        $filtered = [];
+        foreach (self::ALLOWED_COLUMNS as $col) {
+            if (\array_key_exists($col, $data)) {
+                $filtered[$col] = $data[$col];
+            }
+        }
+
+        $columns = \array_keys($filtered);
+        $values  = \array_values($filtered);
 
         $placeholders = \array_fill(0, \count($columns), '?');
         $colsSql = '`' . \implode('`,`', $columns) . '`';
@@ -40,6 +54,7 @@ class LotteryVote extends Model
     /**
      * ثبت رأی تحت تراکنش برای حل همزمانی و جلوگیری از رأی تکراری در یک روز
      */
+    /** @param array<string, mixed> $data */
     public function createWithTransaction(array $data): ?int
     {
         try {
@@ -54,7 +69,7 @@ class LotteryVote extends Model
             $voted = (int)$stmt->fetchColumn() > 0;
 
             if ($voted) {
-                $this->db->rollBack();
+                $this->db->rollback();
                 return null;
             }
 
@@ -64,11 +79,11 @@ class LotteryVote extends Model
                 return $id;
             }
 
-            $this->db->rollBack();
+            $this->db->rollback();
             return null;
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             return null;
         }
@@ -83,10 +98,11 @@ class LotteryVote extends Model
             [$userId, $dailyNumberId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return (int)($row->total ?? 0) > 0;
     }
 
+    /** @return array<string, int> */
     public function getVoteCounts(int $dailyNumberId): array
     {
         $stmt = $this->db->query(
@@ -98,7 +114,7 @@ class LotteryVote extends Model
             [$dailyNumberId]
         );
 
-        $results = $stmt ? $stmt->fetchAll(\PDO::FETCH_OBJ) : [];
+        $results = $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
 
         $counts = [];
         foreach ($results as $r) {
@@ -117,11 +133,11 @@ class LotteryVote extends Model
             [$dailyNumberId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return (int)($row->total ?? 0);
     }
 
-    public function getUserVote(int $userId, int $dailyNumberId): ?object
+    public function getUserVote(int $userId, int $dailyNumberId): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT *
@@ -132,7 +148,8 @@ class LotteryVote extends Model
             [$userId, $dailyNumberId]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
+        /** @var \stdClass|false $row */
+        $row = $stmt->fetch(\PDO::FETCH_OBJ) ?: false;
         return $row ?: null;
     }
 }

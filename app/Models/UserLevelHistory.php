@@ -27,7 +27,7 @@ class UserLevelHistory extends Model {
     /**
      * اعتبارسنجی امضای دیجیتال تاریخچه تغییر سطح
      */
-    public function verifySignature(object $row): bool
+    public function verifySignature(\stdClass $row): bool
     {
         if (empty($row->signature)) {
             return false;
@@ -46,16 +46,20 @@ class UserLevelHistory extends Model {
 
     /**
      * ثبت تغییر سطح
+     * @param array<string, mixed> $data
      */
-    public function create(array $data): ?object
+    public function createHistory(array $data): ?\stdClass
     {
-        $userId = (int)$data['user_id'];
-        $fromLevel = $data['from_level'] ?? null;
-        $toLevel = $data['to_level'];
-        $changeType = $data['change_type'];
-        $reason = $data['reason'] ?? null;
-        $metadata = isset($data['metadata']) ? \json_encode($data['metadata'], JSON_UNESCAPED_UNICODE) : null;
-        $ipAddress = $data['ip_address'] ?? get_client_ip();
+        $userId = is_scalar($data['user_id'] ?? null) ? (int)$data['user_id'] : 0;
+        $fromLevel = isset($data['from_level']) && is_scalar($data['from_level']) ? (string)$data['from_level'] : null;
+        $toLevel = isset($data['to_level']) && is_scalar($data['to_level']) ? (string)$data['to_level'] : '';
+        $changeType = isset($data['change_type']) && is_scalar($data['change_type']) ? (string)$data['change_type'] : '';
+        if ($toLevel === '' || $changeType === '') {
+            throw new \InvalidArgumentException('to_level and change_type are required scalar values');
+        }
+        $reason = isset($data['reason']) && is_scalar($data['reason']) ? (string)$data['reason'] : null;
+        $metadata = isset($data['metadata']) ? (string)\json_encode($data['metadata'], JSON_UNESCAPED_UNICODE) : null;
+        $ipAddress = isset($data['ip_address']) && is_scalar($data['ip_address']) ? (string)$data['ip_address'] : '127.0.0.1';
 
         $signature = $this->generateSignature($userId, $fromLevel, $toLevel, $changeType, $reason, $metadata, $ipAddress);
 
@@ -83,19 +87,21 @@ class UserLevelHistory extends Model {
     /**
      * یافتن
      */
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM user_level_history WHERE id = ?");
         $stmt->execute([$id]);
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        if ($result) {
+        if ($result instanceof \stdClass) {
             $result->is_valid = $this->verifySignature($result);
+            return $result;
         }
-        return $result ?: null;
+        return null;
     }
 
     /**
      * تاریخچه کاربر
+     * @return list<\stdClass>
      */
     public function getByUser(int $userId, int $limit = 20, int $offset = 0): array
     {
@@ -120,6 +126,8 @@ class UserLevelHistory extends Model {
 
     /**
      * لیست ادمین
+     * @param array<string, mixed> $filters
+     * @return list<\stdClass>
      */
     public function adminList(array $filters = [], int $limit = 30, int $offset = 0): array
     {
@@ -167,6 +175,7 @@ class UserLevelHistory extends Model {
 
     /**
      * تعداد
+     * @param array<string, mixed> $filters
      */
     public function adminCount(array $filters = []): int
     {

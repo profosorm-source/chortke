@@ -12,6 +12,29 @@ class ManualDeposit extends Model
     protected static string $table = 'manual_deposits';
     protected static array $searchable = ['d.tracking_code'];
 
+    /**
+     * FIX-18O (P2): whitelist ستون‌های واقعی manual_deposits (شمای زنده:
+     * 2026_06_10_0008_extended_financial.sql + ALTERهای 2026_09_04_0003 و
+     * ستون‌های receipt_path/user_description/bank_card_id/reviewed_*).
+     * ستون id عمداً نیست.
+     *
+     * FIX-R36-W3 (F-A1-14): ستون‌های «مالکیتِ ادمین/تصمیم» (status، admin_id،
+     * reviewed_by، transaction_id، rejection_reason، approved_at، reviewed_at،
+     * admin_note) از fillable حذف شدند — هم‌الگوی Withdrawal (FIX-R20-C2).
+     * تا پیش از این parent::create می‌توانست status='approved' از ورودیِ ارسالیِ
+     * کلاینت را بپذیرد اگر نویسنده‌ای raw input را forward می‌کرد (امروز هر دو
+     * سازندهٔ زنده payload صریح می‌سازند و مسیر تأییدِ اعتباردهی‌شده تنها گیتِ
+     * crediting است؛ این هاردنینگِ دفاع-در-عمق است). این ستون‌ها فقط از طریق
+     * ManualDeposit::updateStatus (UPDATE خامِ CAS-دارِ زیر تراکنش) نوشته می‌شوند.
+     */
+    protected array $fillable = [
+        'user_id', 'card_id', 'bank_card_id', 'amount', 'currency',
+        'tracking_code', 'user_description', 'receipt_path',
+        'sla_promised_minutes', 'sla_promised_at',
+        'created_at', 'updated_at',
+    ];
+
+    /** @var array<string, array{string, string}> */
     protected static array $filterable = [
         'status' => ['d.status', '='],
         'user_id' => ['d.user_id', '='],
@@ -21,7 +44,8 @@ class ManualDeposit extends Model
      * ایجاد درخواست واریز دستی
      * ایجاد رکورد جدید
      */
-    public function create(array $data): ?object
+    /** @param array<string, mixed> $data */
+    public function createDeposit(array $data): ?\stdClass
     {
         $now = \date('Y-m-d H:i:s');
         $data['created_at'] = $data['created_at'] ?? $now;
@@ -38,13 +62,14 @@ class ManualDeposit extends Model
     /**
      * دریافت درخواست‌های واریز کاربر
      */
+    /** @return list<\stdClass> */
     public function getUserDeposits(int $userId, ?string $status = null, int $limit = 50, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
         $offset = \max(0, (int)$offset);
 
         $sql = "SELECT d.*, c.card_number, c.bank_name
-                FROM " . static::$table . " d
+                FROM `" . static::$table . "` d
                 LEFT JOIN bank_cards c ON d.card_id = c.id
                 WHERE d.user_id = :user_id";
 
@@ -58,7 +83,7 @@ class ManualDeposit extends Model
         $sql .= " ORDER BY d.created_at DESC LIMIT :limit OFFSET :offset";
 
         $stmt = $this->db->prepare($sql);
-        foreach ($params as $key => $value) {
+        foreach ((array)$params as $key => $value) {
             $stmt->bindValue(':' . $key, $value);
         }
         $stmt->bindValue(':limit', $limit, \PDO::PARAM_INT);
@@ -74,7 +99,7 @@ class ManualDeposit extends Model
     public function hasPendingDeposit(int $userId, bool $forUpdate = false): bool
     {
         $sql = "SELECT id
-                FROM " . static::$table . "
+                FROM `" . static::$table . "`
                 WHERE user_id = :user_id AND status IN ('pending', 'under_review')";
         if ($forUpdate && $this->db->inTransaction()) {
             $sql .= " FOR UPDATE";
@@ -89,6 +114,7 @@ class ManualDeposit extends Model
     /**
      * بروزرسانی وضعیت
      */
+    /** @param list<string> $allowedFromStatuses */
     public function updateStatus(
         int $id,
         string $status,
@@ -101,7 +127,7 @@ class ManualDeposit extends Model
         if (!$this->db->inTransaction()) {
             throw new \RuntimeException('ManualDeposit::updateStatus() requires an active database transaction.');
         }
-        $sql = "UPDATE " . static::$table . " SET status = :status, updated_at = NOW()";
+        $sql = "UPDATE `" . static::$table . "` SET status = :status, updated_at = NOW()";
         $params = ['id' => $id, 'status' => $status];
 
         if ($rejectionReason !== null) {
@@ -125,7 +151,7 @@ class ManualDeposit extends Model
         }
 
         $placeholders = [];
-        foreach ($allowedFromStatuses as $index => $fromStatus) {
+        foreach ((array)$allowedFromStatuses as $index => $fromStatus) {
             $key = "from_status_" . $index;
             $placeholders[] = ":" . $key;
             $params[$key] = $fromStatus;
@@ -144,24 +170,25 @@ class ManualDeposit extends Model
     /**
      * دریافت درخواست برای استفاده در transaction (with FOR UPDATE lock)
      */
-    public function findForUpdate(int $id): ?object
+    public function findForUpdate(int $id): ?\stdClass
     {
-        $sql = "SELECT * FROM " . static::$table . " WHERE id = ? FOR UPDATE";
+        $sql = "SELECT * FROM `" . static::$table . "` WHERE id = ? FOR UPDATE";
         $stmt = $this->db->prepare($sql);
         $stmt->execute([$id]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
      * دریافت درخواست‌های در انتظار (برای ادمین)
      */
+    /** @return list<\stdClass> */
     public function getPendingDeposits(int $limit = 50, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
         $offset = \max(0, (int)$offset);
 
         $sql = "SELECT d.*, u.full_name, u.email, c.card_number, c.bank_name
-                FROM " . static::$table . " d
+                FROM `" . static::$table . "` d
                 LEFT JOIN users u ON d.user_id = u.id
                 LEFT JOIN bank_cards c ON d.card_id = c.id
                 WHERE d.status IN ('pending', 'under_review')
@@ -182,26 +209,27 @@ class ManualDeposit extends Model
     public function countPendingDeposits(): int
     {
         $sql = "SELECT COUNT(*) as count
-                FROM " . static::$table . "
+                FROM `" . static::$table . "`
                 WHERE status IN ('pending', 'under_review')";
 
         $stmt = $this->db->prepare($sql);
         $stmt->execute();
 
-        $result = $stmt->fetch(\PDO::FETCH_OBJ);
+        $result = $this->fetchObject($stmt);
         return (int)($result->count ?? 0);
     }
 
     /**
      * دریافت تمام درخواست‌ها (برای ادمین)
      */
+    /** @return list<\stdClass> */
     public function getAll(?string $status = null, int $limit = 50, int $offset = 0): array
     {
         $limit  = \max(1, (int)$limit);
         $offset = \max(0, (int)$offset);
 
         $sql = "SELECT d.*, u.full_name, u.email, c.card_number, c.bank_name
-                FROM " . static::$table . " d
+                FROM `" . static::$table . "` d
                 LEFT JOIN users u ON d.user_id = u.id
                 LEFT JOIN bank_cards c ON d.card_id = c.id
                 WHERE 1=1";
@@ -216,7 +244,7 @@ class ManualDeposit extends Model
         $sql .= " ORDER BY d.created_at DESC LIMIT :limit OFFSET :offset";
 
         $stmt = $this->db->prepare($sql);
-        foreach ($params as $key => $value) {
+        foreach ((array)$params as $key => $value) {
             $stmt->bindValue(':' . $key, $value);
         }
         $stmt->bindValue(':limit', $limit, \PDO::PARAM_INT);
@@ -231,7 +259,7 @@ class ManualDeposit extends Model
      */
     public function countAll(?string $status = null): int
     {
-        $sql = "SELECT COUNT(*) as count FROM " . static::$table . " WHERE 1=1";
+        $sql = "SELECT COUNT(*) as count FROM `" . static::$table . "` WHERE 1=1";
         $params = [];
 
         if ($status) {
@@ -242,12 +270,21 @@ class ManualDeposit extends Model
         $stmt = $this->db->prepare($sql);
         $stmt->execute($params);
 
-        $result = $stmt->fetch(\PDO::FETCH_OBJ);
+        $result = $this->fetchObject($stmt);
         return (int)($result->count ?? 0);
     }
 
     /**
      * Advanced Dynamic Filter Engine backed by Central Filterable system.
+     */
+    /** @param array<string, mixed> $filters */
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int}
+     */
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{items: list<\stdClass>, total: int}
      */
     public function searchNative(string $q, array $filters, int $limit, int $offset, string $sortDir = 'DESC'): array
     {
@@ -262,11 +299,11 @@ class ManualDeposit extends Model
 
         $query = $this->applyFilters($query, $filters);
 
-        $dir = strtoupper($sortDir) === 'ASC' ? 'ASC' : 'DESC';
+        $dir = strtoupper((string)$sortDir) === 'ASC' ? 'ASC' : 'DESC';
 
         return [
             'total' => $query->count(),
-            'items' => (clone $query)->orderBy('d.created_at', $dir)->limit($limit)->offset($offset)->get() ?? []
+            'items' => (clone $query)->orderBy('d.created_at', $dir)->limit($limit)->offset($offset)->get()
         ];
     }
 }

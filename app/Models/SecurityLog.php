@@ -15,31 +15,71 @@ use Core\Model;
 class SecurityLog extends Model
 {
     protected static string $table = 'security_logs';
+    private ?\App\Contracts\LoggerInterface $logger = null;
+
+    /**
+     * 🛡️ FIX-S31R3 (بدهی DI — CHANGES-S31 §8.4): این لاگر در همهٔ catchها
+     * ارجاع شده بود ولی هیچ سازنده/تنظیمی نداشت ⇒ همیشه null ⇒ شکست‌های
+     * INSERT/DELETE این مدل همچنان «ساکت» بودند (دقیقاً همان بدهیِ مستند).
+     * حل تنبل: فقط وقتی catch واقعاً اجرا شود resolve می‌شود — مسیر داغِ
+     * construction دست‌نخورده می‌ماند (ساختِ `(new SecurityLog(db()))`
+     * بی‌هزینه است)؛ helper logger() خودش fail-safe است (FallbackLogger).
+     * setLogger برای تزریق صریح در تست‌ها/سیم‌کشی آینده.
+     */
+    public function setLogger(?\App\Contracts\LoggerInterface $logger): void
+    {
+        $this->logger = $logger;
+    }
+
+    private function auditLogger(): \App\Contracts\LoggerInterface
+    {
+        return $this->logger ??= logger();
+    }
 
     /**
      * درج رکورد جدید
+     *
+     * 🛡️ T32-3: کلید event_code (کد رویداد ثابت مثل 'failed_login'/'rate_limit')
+     * پارامتر اختیاری جدید است — شمارش‌های امنیتی دیگر به پیشوند پیام فارسی
+     * (LIKE 'ورود ناموفق%') قفل نیستند. نرمال‌سازی: lowercase/[a-z0-9_]، حداکثر ۵۰.
+     * ردیف‌های قدیمی (بدون کد) در کوئری‌ها با fallback پیامی پوشش داده می‌شوند.
      */
+    /** @param array<string, mixed> $data */
     public function insert(array $data): bool
     {
         try {
             $stmt = $this->db->prepare(
-                "INSERT INTO security_logs 
-                (request_id, level, type, message, context, user_id, ip_address, user_agent, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())"
+                // FIX-X210: شِمای واقعی جدول (id, user_id, level, message, ip_address, created_at) —
+                // INSERT قبلی ستون‌های ناموجود (request_id/type/context/user_agent) داشت و
+                // همیشه ساکت شکست می‌خورد. کلیدهای اضافی به انتهای message چسبانده می‌شوند.
+                // T32-3: event_code از مایگریشن 2026_11_30_0003 — ستون جدیدِ واقعی.
+                "INSERT INTO security_logs
+                (level, event_code, message, user_id, ip_address, created_at)
+                VALUES (?, ?, ?, ?, ?, NOW())"
             );
 
+            $message = str_value($data['message'] ?? '');
+            // FIX-R36-W3 (F-A7-05): ضد جعل لاگ — شناسهٔ خام کاربر (مثلاً ایمیل ورود
+            // ناموفق با \n + متن ساختگی CRITICAL) نباید کنترل-کاراکتر [\x00-\x1F\x7F]
+            // را به رد امنیتی تزریق کند. بازنویسی بایت-سطح (بدون /u) چون کلاسِ کنترل
+            // ASCII است و ترتیب بایت‌های UTF-8 را نمی‌شکند؛ برای هر نویسندهٔ این مدل
+            // اعمال می‌شود (نقطهٔ گلویی). با فضای خالی جایگزین می‌شود تا توکن‌ها به
+            // هم نچسبند و متن گمراه‌کننده ساخته نشود.
+            $message = preg_replace('/[\x00-\x1F\x7F]+/', ' ', $message) ?? $message;
+            $context = $data['context'] ?? null;
+            if ($context !== null && $context !== '') {
+                $message .= ' | context: ' . (is_string($context) ? $context : json_encode($context, JSON_UNESCAPED_UNICODE));
+            }
+
             return $stmt->execute([
-                $data['request_id'] ?? null,
                 $data['level'] ?? 'WARNING',
-                $data['type'] ?? 'security',
-                $data['message'] ?? '',
-                $data['context'] ?? null,
+                self::normalizeEventCode($data['event_code'] ?? null),
+                mb_substr($message, 0, 1000),
                 $data['user_id'] ?? null,
                 $data['ip_address'] ?? null,
-                $data['user_agent'] ?? null,
             ]);
         } catch (\Throwable $e) {
-            $this->logger->error('model.security_log.insert.failed', [
+            $this->auditLogger()->error('model.security_log.insert.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -48,7 +88,29 @@ class SecurityLog extends Model
     }
 
     /**
+     * T32-3: نرمال‌سازی کد رویداد — lowercase، فقط [a-z0-9_]، حداکثر ۵۰ نویسه؛
+     * ورودی نامعتبر/تهی ⇒ NULL (ردیف از fallback پیامی کوئری‌ها پوشش می‌شود).
+     */
+    private static function normalizeEventCode(mixed $raw): ?string
+    {
+        if (!is_string($raw) || $raw === '') {
+            return null;
+        }
+        $code = strtolower(preg_replace('/[^a-zA-Z0-9_]/', '_', trim($raw)) ?? $raw);
+        $code = preg_replace('/_+/', '_', $code) ?? $code;
+        $code = trim($code, '_');
+        if ($code === '') {
+            return null;
+        }
+        return substr($code, 0, 50);
+    }
+
+    /**
      * دریافت لاگ‌های امنیتی با فیلتر
+     */
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{rows: list<array<string, mixed>>, total: int, page: int, perPage: int, totalPages: int}
      */
     public function getPaginated(
         array $filters = [],
@@ -78,11 +140,23 @@ class SecurityLog extends Model
             $params[] = $filters['ip_address'];
         }
 
-        if (!empty($filters['search'])) {
-            $like = "%{$filters['search']}%";
-            $where[] = '(message LIKE ? OR context LIKE ?)';
-            $params[] = $like;
-            $params[] = $like;
+        if (array_key_exists('search', $filters)) {
+            if (!is_string($filters['search'])) {
+                throw new \InvalidArgumentException('Security log search filter must be a string.');
+            }
+            if ($filters['search'] !== '') {
+                // FIX-R36-W3 (F-A7-04): escape وایلدکاردهای LIKE (% _ \) هم‌ترازِ
+                // الگوی فیکس HIGH-01 (AuditTrail:315 / ApiTokenService:608) —
+                // ورودی ادمین با % یا _ نباید اسکن کامل جدول/واگرای معنا تحمیل کند.
+                $like = '%' . addcslashes($filters['search'], '%_\\') . '%';
+                // R32 (HIGH ممیزی R30): ستون context در security_logs وجود ندارد
+                // (مسیر INSERT از FIX-X210 مقدار context را داخل message ادغام
+                // می‌کند) ⇒ جستجوی context LIKE به SQLSTATE 42S22 (500 ادمین)
+                // می‌رفت. جستجو فقط روی message — که context ادغام‌شده را هم
+                // پوشش می‌دهد — کافی است.
+                $where[] = 'message LIKE ?';
+                $params[] = $like;
+            }
         }
 
         if (!empty($filters['date_from'])) {
@@ -124,16 +198,18 @@ class SecurityLog extends Model
     /**
      * دریافت یک رکورد با ID
      */
+    /** @return array<string, mixed>|null */
     public function findById(int $id): ?array
     {
         $stmt = $this->db->prepare("SELECT * FROM security_logs WHERE id = ?");
         $stmt->execute([$id]);
-        return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+        return $this->fetchAssoc($stmt) ?: null;
     }
 
     /**
      * دریافت لاگ‌های اخیر
      */
+    /** @return list<array<string, mixed>> */
     public function getRecent(int $limit = 50, ?string $level = null): array
     {
         $limit = max(1, min(500, $limit));
@@ -155,14 +231,17 @@ class SecurityLog extends Model
         );
 
         $stmt->execute([...$params, $limit]);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 
     /**
      * دریافت لاگ‌های خطرناک (CRITICAL, ALERT, EMERGENCY)
      */
-    public function getCriticalLogs(?int $days = null): array
+    /** @return list<array<string, mixed>> */
+    public function getCriticalLogs(?int $days = null, int $limit = 500): array
     {
+        $limit = max(1, min(2000, $limit));
+
         $where = ['level IN (?, ?, ?)'];
         $params = ['CRITICAL', 'ALERT', 'EMERGENCY'];
 
@@ -173,13 +252,15 @@ class SecurityLog extends Model
 
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
+        // ✅ LIMIT اضافه شد — جلوگیری از full scan روی security_logs بزرگ
         $stmt = $this->db->prepare(
             "SELECT * FROM security_logs {$whereClause}
-             ORDER BY created_at DESC"
+             ORDER BY created_at DESC
+             LIMIT ?"
         );
 
-        $stmt->execute($params);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $stmt->execute([...$params, $limit]);
+        return $this->fetchAssocList($stmt);
     }
 
     /**
@@ -237,7 +318,7 @@ class SecurityLog extends Model
             $stmt->execute([$days]);
             return $stmt->rowCount();
         } catch (\Throwable $e) {
-            $this->logger->error('model.security_log.delete_older_than.failed', [
+            $this->auditLogger()->error('model.security_log.delete_older_than.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -270,7 +351,7 @@ class SecurityLog extends Model
                 }
             }
         } catch (\Throwable $e) {
-            $this->logger->error('model.security_log.delete_older_than_chunked.failed', [
+            $this->auditLogger()->error('model.security_log.delete_older_than_chunked.failed', [
                 'channel' => 'model',
                 'error' => $e->getMessage(),
             ]);
@@ -282,6 +363,7 @@ class SecurityLog extends Model
     /**
      * دریافت آمارهای سطح
      */
+    /** @return list<array<string, mixed>> */
     public function getLevelStats(?string $dateFrom = null, ?string $dateTo = null): array
     {
         $where = [];
@@ -307,12 +389,13 @@ class SecurityLog extends Model
         );
 
         $stmt->execute($params);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 
     /**
      * دریافت آمارهای IP (حملات از کدام IP‌ها)
      */
+    /** @return list<array<string, mixed>> */
     public function getIpStats(?int $days = null, int $limit = 20): array
     {
         $where = [];
@@ -334,6 +417,6 @@ class SecurityLog extends Model
         );
 
         $stmt->execute([...$params, $limit]);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 }

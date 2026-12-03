@@ -19,7 +19,7 @@ class InfluencerVerification extends Model
     /**
      * یافتن آخرین کد فعال منتظر ثبت پست برای یک پروفایل خاص
      */
-    public function findPendingByProfile(int $profileId): ?object
+    public function findPendingByProfile(int $profileId): ?\stdClass
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM influencer_verifications
@@ -27,7 +27,7 @@ class InfluencerVerification extends Model
              LIMIT 1"
         );
         $stmt->execute([$profileId]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
@@ -50,36 +50,36 @@ class InfluencerVerification extends Model
     {
         $stmt = $this->db->prepare(
             "INSERT INTO influencer_verifications
-             (profile_id, code, status, expires_at, created_at)
-             VALUES (?, ?, 'pending', ?, NOW())"
+             (influencer_id, profile_id, code, verification_type, proof_data, status, expires_at, created_at)
+             VALUES (?, ?, ?, 'post', JSON_OBJECT('code', ?), 'pending', ?, NOW())"
         );
-        return $stmt->execute([$profileId, $code, $expiresAt]);
+        return $stmt->execute([$profileId, $profileId, $code, $code, $expiresAt]);
     }
 
     /**
      * یافتن تاییدیه با شناسه دقیق
      */
-    public function findById(int $verificationId): ?object
+    public function findById(int $verificationId): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM influencer_verifications WHERE id = ? LIMIT 1");
         $stmt->execute([$verificationId]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
      * واکشی سطر تاییدیه جهت بروزرسانی با قابلیت قفل‌گذاری تراکنشی (Atomic Transaction For Update)
      */
-    public function findByIdForUpdate(int $verificationId): ?object
+    public function findByIdForUpdate(int $verificationId): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM influencer_verifications WHERE id = ? FOR UPDATE");
         $stmt->execute([$verificationId]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
      * یافتن تاییدیه ارسال شده (منتظر تایید ادمین) برای یک پروفایل
      */
-    public function findSubmittedByProfile(int $profileId): ?object
+    public function findSubmittedByProfile(int $profileId): ?\stdClass
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM influencer_verifications
@@ -88,23 +88,41 @@ class InfluencerVerification extends Model
              LIMIT 1"
         );
         $stmt->execute([$profileId]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
      * بروزرسانی وضعیت تاییدیه و فیلدهای پویای مرتبط (Approved/Rejected)
+     *
+     * 🛡️ FIX-S12-3 (بچ S12 — لنز mass-assignment/SQL): پیش از این، کلیدهای
+     * $fields بدون whitelist مستقیم به‌عنوان «نام ستون» در UPDATE درون‌یابی
+     * می‌شدند. فراخواننده‌های فعلی (VerificationService) فقط کلیدهای literal
+     * می‌فرستند، اما الگو در برابر فراخوانندهٔ آتیِ حامل ورودی کاربر تزریق
+     * ستون می‌دهد. اکنون fail-loud با whitelist بسته به همان هفت ستونِ مصرفی
+     * فراخواننده‌های موجود (post_url، proof_url، proof_data، submitted_at،
+     * approved_at، admin_id، rejection_reason — همه در اسکیما موجودند).
      */
+    /** ستون‌های مجاز برای $fields — کلیدهای مورداستفادهٔ VerificationService */
+    private const ALLOWED_UPDATE_FIELDS = [
+        'post_url', 'proof_url', 'proof_data', 'submitted_at',
+        'approved_at', 'admin_id', 'rejection_reason',
+    ];
+
+    /** @param array<string, mixed> $fields */
     public function updateStatus(int $verificationId, string $status, array $fields = []): bool
     {
         $assignments = [];
         $values = [];
 
-        foreach ($fields as $key => $value) {
-            $assignments[] = "{$key} = ?";
+        foreach ((array)$fields as $key => $value) {
+            if (!\is_string($key) || !\in_array($key, self::ALLOWED_UPDATE_FIELDS, true)) {
+                throw new \InvalidArgumentException("Invalid verification update column: " . (string)$key);
+            }
+            $assignments[] = "`{$key}` = ?";
             $values[] = $value;
         }
 
-        $assignments[] = "status = ?";
+        $assignments[] = "`status` = ?";
         $values[] = $status;
         $values[] = $verificationId;
 
@@ -120,6 +138,7 @@ class InfluencerVerification extends Model
     /**
      * دریافت لیست درخواست‌های ارسال شده برای بازبینی ادمین به همراه اطلاعات پروفایل
      */
+    /** @return list<\stdClass> */
     public function getSubmittedRequests(int $limit = 50, int $offset = 0): array
     {
         $stmt = $this->db->prepare(
@@ -153,7 +172,7 @@ class InfluencerVerification extends Model
     /**
      * واکشی جدیدترین رکورد تاییدیه (بدون درنظر گرفتن وضعیت)
      */
-    public function findLatestByProfile(int $profileId): ?object
+    public function findLatestByProfile(int $profileId): ?\stdClass
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM influencer_verifications
@@ -162,12 +181,13 @@ class InfluencerVerification extends Model
              LIMIT 1"
         );
         $stmt->execute([$profileId]);
-        return $stmt->fetch(\PDO::FETCH_OBJ) ?: null;
+        return $this->fetchObject($stmt);
     }
 
     /**
      * واکشی تاریخچه درخواست‌های احراز هویت اینفلوئنسر
      */
+    /** @return list<array<string, mixed>> */
     public function getHistoryByProfile(int $profileId, int $limit = 10): array
     {
         $stmt = $this->db->prepare(
@@ -182,20 +202,7 @@ class InfluencerVerification extends Model
         $stmt->bindValue(2, (int)$limit, \PDO::PARAM_INT);
         $stmt->execute();
         
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        return $this->fetchAssocList($stmt);
     }
 
-    /**
-     * پاکسازی و تغییر وضعیت کدهای معلق که زمان انقضای آن‌ها سر آمده است (بهبود عملکرد دوره‌ای)
-     */
-    public function cleanupExpiredPending(): int
-    {
-        $stmt = $this->db->prepare(
-            "UPDATE influencer_verifications
-             SET status = 'expired'
-             WHERE status = 'pending' AND expires_at < NOW()"
-        );
-        $stmt->execute();
-        return $stmt->rowCount();
-    }
 }

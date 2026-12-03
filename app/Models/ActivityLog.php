@@ -13,10 +13,16 @@ class ActivityLog extends Model
 {
     protected static string $table = 'activity_logs';
 
+    // F-A2-06: user_agent در جدول زندهٔ activity_logs وجود ندارد (تنها نویسندهٔ
+    // زنده ActivityLog::log درج دستیِ ستون‌های واقعی است) → کلید شبح از
+    // fillable حذف شد تا مسیر آیندهٔ mass-assignment با 42S22 نترکد.
+    protected array $fillable = ['user_id', 'action', 'description', 'ip_address', 'context', 'created_at'];
+
     /**
      * دریافت لاگ‌های اخیر
      * L-01: Removed cache() from Model - Caching must be in Service layer
      */
+    /** @return list<object> */
     public function getRecent(int $limit = 50, ?int $userId = null, ?string $action = null, ?string $channel = null): array
     {
         $limit = max(1, min(500, $limit));
@@ -42,6 +48,7 @@ class ActivityLog extends Model
     /**
      * دریافت با صفحه‌بندی
      */
+    /** @return array{rows: list<object>, total: int} */
     public function getPaginated(
         int $page = 1,
         int $perPage = 20,
@@ -71,7 +78,9 @@ class ActivityLog extends Model
             $query->where('al.channel', '=', $channel);
         }
         if ($search !== null) {
-            $searchClean = addcslashes($search, '%_');
+            // FIX-S5-2: backslash in escape set — otherwise "\%" in search input
+            // bypasses escaping and re-arms a live LIKE wildcard (S5-1 family).
+            $searchClean = addcslashes($search, '%_\\');
             $like = "%{$searchClean}%";
             $query->where(function($q) use ($like) {
                 $q->where('al.description', 'LIKE', $like)
@@ -109,7 +118,7 @@ class ActivityLog extends Model
     /**
      * دریافت یک رکورد با ID به همراه اطلاعات کاربر
      */
-    public function findById(int $id): ?object
+    public function findById(int $id): ?\stdClass
     {
         $result = $this->db->table('activity_logs as al')
             ->select('al.*', 'u.full_name', 'u.email')
@@ -128,7 +137,8 @@ class ActivityLog extends Model
     {
         $totalUpdated = 0;
         $chunkSize = 1000;
-        $dateLimit = date('Y-m-d H:i:s', strtotime("-{$days} days"));
+        $timestamp = strtotime("-{$days} days");
+        $dateLimit = date('Y-m-d H:i:s', $timestamp === false ? time() : $timestamp);
 
         do {
             $affected = $this->db->table(static::$table)
@@ -153,7 +163,8 @@ class ActivityLog extends Model
     {
         $totalDeleted = 0;
         $maxIterations = 100;
-        $dateLimit = date('Y-m-d H:i:s', strtotime("-{$days} days"));
+        $timestamp = strtotime("-{$days} days");
+        $dateLimit = date('Y-m-d H:i:s', $timestamp === false ? time() : $timestamp);
 
         for ($i = 0; $i < $maxIterations; $i++) {
             $affected = $this->db->table(static::$table)
@@ -174,10 +185,15 @@ class ActivityLog extends Model
     /**
      * دریافت لیست action های یونیک
      */
+    /** @return list<object> */
     public function getUniqueActions(): array
     {
+        // FIX-MODULE1-M10: selectRaw('DISTINCT action') از گرامر SafeExpression
+        // خارج بود (DISTINCT فقط داخل function call مجاز است) → SqlExpressionException.
+        // معادل ساختاریافته: select + distinct (خروجی SQL: SELECT DISTINCT `action`).
         $rows = $this->db->table(static::$table)
-            ->selectRaw('DISTINCT action')
+            ->select('action')
+            ->distinct()
             ->whereNull('deleted_at')
             ->orderBy('action', 'ASC')
             ->get();
@@ -192,11 +208,42 @@ class ActivityLog extends Model
     {
         $row = $this->db->fetch(
             "SELECT COUNT(DISTINCT DATE(created_at)) as days
-             FROM " . static::$table . "
+             FROM `" . static::$table . "`
              WHERE user_id = ? AND created_at >= ?",
             [$userId, $monthStart]
         );
 
         return (int)($row->days ?? 0);
+    }
+
+    /**
+     * ثبت یک رویداد activity_log
+     * @param array<string, mixed> $context
+     */
+    public function log(
+        string $action,
+        string $description = '',
+        ?int $userId = null,
+        array $context = [],
+        string $channel = 'system'
+    ): bool {
+        try {
+            $event = $channel . '.' . $action;
+            $this->db->query(
+                "INSERT INTO `" . static::$table . "` (event, action, description, user_id, context, channel, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, NOW())",
+                [
+                    $event,
+                    $action,
+                    $description,
+                    $userId,
+                    !empty($context) ? json_encode($context, JSON_UNESCAPED_UNICODE) : null,
+                    $channel,
+                ]
+            );
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 }

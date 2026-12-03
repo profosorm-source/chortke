@@ -6,32 +6,60 @@ use Core\Model;
 use Core\Database;
 
 class UserLevel extends Model {
+    /**
+     * نام جدول (الزام قرارداد Core\\Model).
+     * این مدل عمدتاً از کوئری‌های خام استفاده می‌کند، اما برای سازگاری با
+     * متدهای پایه‌ی Model، جدول مرجع آن تعریف می‌شود.
+     */
+    protected static string $table = 'user_levels';
+
 /**
      * یافتن با ID
      */
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM user_levels WHERE id = ?");
         $stmt->execute([$id]);
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
      * یافتن با slug
      */
-    public function findBySlug(string $slug): ?object
+    public function findBySlug(string $slug): ?\stdClass
     {
         $stmt = $this->db->prepare("SELECT * FROM user_levels WHERE slug = ?");
         $stmt->execute([$slug]);
+        /** @var \stdClass|false $result */
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
+    }
+
+    /**
+     * FIX-R61 (پین NoRawSqlInBusinessMethods): سطوح فعال (slug/name) — از
+     * Admin/UserController::edit به مدل منتقل شد (کارت «تغییر سطح کاربر»؛
+     * هم‌قرارداد اعتبارسنجی adminChangeLevel با is_active=1).
+     *
+     * @return list<\stdClass>
+     */
+    public function getActiveLevels(): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT slug, name FROM user_levels WHERE is_active = 1 ORDER BY sort_order ASC"
+        );
+        $stmt->execute();
+        /** @var list<\stdClass> $rows */
+        $rows = $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
+        return $rows;
     }
 
     /**
      * تمام سطوح (مرتب‌شده)
      */
-    public function all($filters = [], $limit = 100, $offset = 0): array
+    /** @return list<\stdClass> */
+    /** @param array<string, mixed> $filters */
+    public function all(array $filters = [], int $limit = 100, int $offset = 0): array
     {
         // Read onlyActive from filters if provided, defaulting to true for UserLevel
         $onlyActive = $filters['onlyActive'] ?? true;
@@ -64,6 +92,7 @@ class UserLevel extends Model {
     /**
      * بروزرسانی سطح
      */
+    /** @param array<string, mixed> $data */
     public function update(int $id, array $data): bool
     {
         $fields = [];
@@ -71,7 +100,8 @@ class UserLevel extends Model {
 
         $allowed = [
             'name', 'icon', 'color', 'sort_order',
-            'min_score',
+            'min_score', 'min_active_days', 'min_completed_tasks',
+            'min_total_earning', 'min_total_earning_usdt',
             'purchase_price_irt', 'purchase_price_usdt', 'purchase_duration_days',
             'earning_bonus_percent', 'referral_bonus_percent', 'daily_task_limit_bonus',
             'withdrawal_limit_bonus', 'priority_support', 'special_badge', 'is_active',
@@ -94,7 +124,7 @@ class UserLevel extends Model {
     /**
      * سطح بالاتر بعدی
      */
-    public function getNextLevel(string $currentSlug): ?object
+    public function getNextLevel(string $currentSlug): ?\stdClass
     {
         $current = $this->findBySlug($currentSlug);
         if (!$current) return null;
@@ -106,14 +136,15 @@ class UserLevel extends Model {
             LIMIT 1
         ");
         $stmt->execute([$current->sort_order]);
+        /** @var \stdClass|false $result */
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
      * سطح پایین‌تر بعدی
      */
-    public function getPreviousLevel(string $currentSlug): ?object
+    public function getPreviousLevel(string $currentSlug): ?\stdClass
     {
         $current = $this->findBySlug($currentSlug);
         if (!$current) return null;
@@ -125,30 +156,45 @@ class UserLevel extends Model {
             LIMIT 1
         ");
         $stmt->execute([$current->sort_order]);
+        /** @var \stdClass|false $result */
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
      * بالاترین سطح قابل دسترسی با فعالیت
+     *
+     * 🛡️ FIX-X150 (B7 — راند 37): پیش از این فقط min_score در تصمیم ارتقا مصرف
+     * می‌شد و سه شرط دیگر (min_active_days / min_completed_tasks /
+     * min_total_earning) که هم در پنل ادمین و هم روی کارت‌های سطح به کاربر
+     * نمایش داده می‌شوند، کاملاً مرده بودند — یعنی رابط کاربری شرایطی را
+     * تبلیغ می‌کرد که موتور نادیده می‌گرفت. اکنون هر چهار شرط باید همزمان برقرار
+     * باشند (آستانهٔ ۰ = شرط غیرفعال). فراخوان‌های بدون پارامتر (پیش‌فرض صفر)
+     * رفتار قبلی را حفظ می‌کنند.
      */
-    public function getEligibleLevel(float $totalScore): ?object
+    public function getEligibleLevel(float $totalScore, int $activeDays = 0, int $completedTasks = 0, float $totalEarning = 0.0, float $totalEarningUsdt = 0.0): ?\stdClass
     {
         $stmt = $this->db->prepare("
-            SELECT * FROM user_levels 
+            SELECT * FROM user_levels
             WHERE is_active = 1
             AND min_score <= ?
+            AND min_active_days <= ?
+            AND min_completed_tasks <= ?
+            AND min_total_earning <= ?
+            AND min_total_earning_usdt <= ?
             ORDER BY sort_order DESC
             LIMIT 1
         ");
-        $stmt->execute([$totalScore]);
+        $stmt->execute([$totalScore, $activeDays, $completedTasks, $totalEarning, $totalEarningUsdt]);
+        /** @var \stdClass|false $result */
         $result = $stmt->fetch(\PDO::FETCH_OBJ);
-        return $result ?: null;
+        return $result instanceof \stdClass ? $result : null;
     }
 
     /**
      * آمار کاربران هر سطح
      */
+    /** @return array<string, int> */
     public function getUserCountPerLevel(): array
     {
         $stmt = $this->db->prepare("
@@ -170,17 +216,20 @@ class UserLevel extends Model {
     /**
      * ایجاد سطح جدید
      */
-    public function create(array $data): ?object
+    /** @param array<string, mixed> $data */
+    public function createLevel(array $data): ?\stdClass
     {
         $stmt = $this->db->prepare("
             INSERT INTO user_levels (
                 name, slug, icon, color, sort_order, min_score,
+                min_active_days, min_completed_tasks, min_total_earning, min_total_earning_usdt,
                 purchase_price_irt, purchase_price_usdt, purchase_duration_days,
                 earning_bonus_percent, referral_bonus_percent, daily_task_limit_bonus,
                 withdrawal_limit_bonus, priority_support, special_badge, is_active,
                 created_at, updated_at
             ) VALUES (
                 ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?,
                 ?, ?, ?,
                 ?, ?, ?,
                 ?, ?, ?, ?,
@@ -195,6 +244,10 @@ class UserLevel extends Model {
             $data['color'] ?? '#c0c0c0',
             $data['sort_order'] ?? 0,
             $data['min_score'] ?? 0,
+            $data['min_active_days'] ?? 0,
+            $data['min_completed_tasks'] ?? 0,
+            $data['min_total_earning'] ?? 0,
+            $data['min_total_earning_usdt'] ?? 0,
             $data['purchase_price_irt'] ?? 0,
             $data['purchase_price_usdt'] ?? 0,
             $data['purchase_duration_days'] ?? 30,
@@ -234,6 +287,17 @@ class UserLevel extends Model {
         $stmt = $this->db->prepare($sql);
         $stmt->execute($params);
         return (int) $stmt->fetchColumn() > 0;
+    }
+
+    /**
+     * همه سطوح فعال کاربری
+     * @return array<object>
+     */
+    public function getAllActive(): array
+    {
+        return $this->db->fetchAll(
+            "SELECT * FROM user_levels WHERE is_active = 1 ORDER BY min_score ASC"
+        ) ?: [];
     }
 
     /**

@@ -14,10 +14,25 @@ class TradingRecord extends Model {
 
     public const DIRECTION_BUY = 'buy';
     public const DIRECTION_SELL = 'sell';
+
+    /**
+     * 🛡️ FIX-S16-6 (بچ S16): سفیدلیست ستون‌های واقعی trading_records.
+     * پیش از این create/update هر کلیدی را در "`{{$k}}` = ?" درون‌یابی می‌کرد.
+     * فراخوان‌های زنده (CreateTradeJob/CloseTradeJob) آرایه‌های کلید-ثابت می‌سازند
+     * اما این متدها public هستند — سفیدلیست، بردار نهفته را می‌بندد.
+     */
+    private const ALLOWED_COLUMNS = [
+        'user_id', 'admin_id', 'investment_id', 'direction', 'pair', 'amount',
+        'open_price', 'close_price', 'stop_loss', 'take_profit',
+        'profit_loss_amount', 'profit_loss_percent', 'currency', 'status',
+        'reason', 'open_time', 'close_time', 'closed_at',
+        'created_at', 'updated_at', 'is_deleted',
+    ];
 /**
      * ایجاد ترید جدید
      * خروجی: id یا null
      */
+    /** @param array<string, mixed> $data */
     public function create(array $data): ?int
     {
         $now = \date('Y-m-d H:i:s');
@@ -26,8 +41,15 @@ class TradingRecord extends Model {
         $data['updated_at'] = $data['updated_at'] ?? $now;
         $data['is_deleted'] = $data['is_deleted'] ?? 0;
 
-        $columns = \array_keys($data);
-        $values  = \array_values($data);
+        $filtered = [];
+        foreach (self::ALLOWED_COLUMNS as $col) {
+            if (\array_key_exists($col, $data)) {
+                $filtered[$col] = $data[$col];
+            }
+        }
+
+        $columns = \array_keys($filtered);
+        $values  = \array_values($filtered);
 
         $placeholders = \array_fill(0, \count($columns), '?');
         $colsSql = '`' . \implode('`,`', $columns) . '`';
@@ -45,18 +67,18 @@ class TradingRecord extends Model {
         return $id > 0 ? $id : null;
     }
 
-    public function find(int $id): ?object
+    public function find(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT * FROM trading_records WHERE id = ? AND is_deleted = 0 LIMIT 1",
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ) ?: false;
+        return $row instanceof \stdClass ? $row : null;
     }
 
-    public function findWithAdmin(int $id): ?object
+    public function findWithAdmin(int $id): ?\stdClass
     {
         $stmt = $this->db->query(
             "SELECT t.*, u.full_name as admin_name
@@ -67,12 +89,19 @@ class TradingRecord extends Model {
             [$id]
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : false;
-        return $row ?: null;
+        $row = $stmt->fetch(\PDO::FETCH_OBJ) ?: false;
+        return $row instanceof \stdClass ? $row : null;
     }
 
     /**
      * لیست تریدها
+     */
+    /** @param array<string, mixed> $filters */
+    /** @return list<\stdClass> */
+    /** @param array<string, mixed> $filters */
+    /**
+     * @param array<string, mixed> $filters
+     * @return list<\stdClass>
      */
     public function getAll(array $filters = [], int $limit = 20, int $offset = 0): array
     {
@@ -109,6 +138,7 @@ class TradingRecord extends Model {
         return $stmt->fetchAll(\PDO::FETCH_OBJ);
     }
 
+    /** @param array<string, mixed> $filters */
     public function countAll(array $filters = []): int
     {
         $sql = "SELECT COUNT(*) as total FROM trading_records WHERE is_deleted = 0";
@@ -125,7 +155,7 @@ class TradingRecord extends Model {
         }
 
         $stmt = $this->db->query($sql, $params);
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
 
         return (int)($row->total ?? 0);
     }
@@ -133,6 +163,7 @@ class TradingRecord extends Model {
     /**
      * تریدهای باز
      */
+    /** @return list<\stdClass> */
     public function getOpenTrades(): array
     {
         $stmt = $this->db->query(
@@ -142,12 +173,13 @@ class TradingRecord extends Model {
             [self::STATUS_OPEN]
         );
 
-        return $stmt ? $stmt->fetchAll(\PDO::FETCH_OBJ) : [];
+        return $stmt->fetchAll(\PDO::FETCH_OBJ) ?: [];
     }
 
     /**
      * آخرین تریدهای بسته شده (برای نمایش به کاربر)
      */
+    /** @return list<\stdClass> */
     public function getRecentClosed(int $limit = 10): array
     {
         $limit = \max(1, (int)$limit);
@@ -170,6 +202,7 @@ class TradingRecord extends Model {
     /**
      * بروزرسانی ترید
      */
+    /** @param array<string, mixed> $data */
     public function update(int $id, array $data): bool
     {
         if (empty($data)) {
@@ -181,7 +214,10 @@ class TradingRecord extends Model {
         $fields = [];
         $values = [];
 
-        foreach ($data as $k => $v) {
+        foreach ((array)$data as $k => $v) {
+            if (!\is_string($k) || !\in_array($k, self::ALLOWED_COLUMNS, true)) {
+                throw new \InvalidArgumentException("Invalid trading record column: " . (string)$k);
+            }
             $fields[] = "`{$k}` = ?";
             $values[] = $v;
         }
@@ -194,11 +230,7 @@ class TradingRecord extends Model {
 
         $stmt = $this->db->query($sql, $values);
 
-        if ($stmt instanceof \PDOStatement) {
-            return $stmt->rowCount() >= 0;
-        }
-
-        return (bool)$stmt;
+        return $stmt->rowCount() > 0;
     }
 
     /**
@@ -219,7 +251,7 @@ class TradingRecord extends Model {
              WHERE is_deleted = 0"
         );
 
-        $row = $stmt ? $stmt->fetch(\PDO::FETCH_OBJ) : null;
+        $row = $this->fetchObject($stmt);
         return $row ?: (object)[];
     }
 }
