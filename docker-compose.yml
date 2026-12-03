@@ -1,20 +1,37 @@
 version: '3.8'
 
+# ─────────────────────────────────────────────────────────────────────────────
+# SECURITY NOTES:
+#   - DB و Redis هیچ پورتی به اینترفیس عمومی expose نمی‌کنند.
+#   - تمام سرویس‌های داخلی فقط از طریق Docker network با هم ارتباط دارند.
+#   - پسوردهای پیش‌فرض حذف شدند — تمام مقادیر حساس باید در .env تنظیم شوند.
+#   - برای توسعه (dev) محلی می‌توان از override file استفاده کرد:
+#       docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+# ─────────────────────────────────────────────────────────────────────────────
+
 services:
   # 🌐 Web Server (Nginx)
   web:
-    image: nginx:alpine
+    # FIX-M3-15: pinned minor tag (was nginx:alpine — mutable)
+    image: nginx:1.28-alpine
     container_name: chortke_nginx
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "127.0.0.1:80:80"     # فقط localhost — در production با reverse proxy جایگزین شود
     volumes:
       - .:/var/www/html
       - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - app
     networks:
-      - chortke_network
+      - frontend
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 32M
 
   # 🐘 PHP Application (FPM)
   app:
@@ -24,21 +41,43 @@ services:
     container_name: chortke_app
     restart: unless-stopped
     volumes:
+      # FIX-M3-04: .env موجود در bind-mount «بی‌اثر» است — قرارداد precedence اپ
+      # (helpers/functions.php env()) متغیرهای process env را بر فایل مقدم می‌کند؛
+      # مقادیر زیر (DB_HOST=db و…) بنابراین همیشه برنده‌اند و یک منبع حقیقت می‌مانند.
       - .:/var/www/html
     environment:
       - DB_HOST=db
       - DB_PORT=3306
-      - DB_NAME=${DB_NAME:-chortk}
-      - DB_USER=${DB_USER:-root}
-      - DB_PASS=${DB_PASS:-secret}
+      - DB_NAME=${DB_NAME:?set DB_NAME in .env}
+      - DB_USER=${DB_USER:?set DB_USER in .env}
+      - DB_PASS=${DB_PASS:?set DB_PASS in .env}
       - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # FIX-9a-2: کانونیکال QUEUE_DRIVER — پابلیش صف باید با ورکرها هم‌درایور باشد
+      - QUEUE_DRIVER=redis
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - chortke_network
+      - backend
+      - frontend
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+        reservations:
+          memory: 128M
 
   # 📅 Background Worker & Task Scheduler (Cron)
+  #
+  # CRITICAL: Scheduler از crontab استفاده می‌کند، نه while(true)+sleep.
+  #   - while(true)+sleep مشکلات drift، overlap، و signal handling ایجاد می‌کند
+  #   - crontab fire-and-forget هست و هر دقیقه دقیقاً اجرا میشه
+  #   - cron.php خودش distributed lock داره برای جلوگیری از overlap
+  #   - برای multi-node: فقط یک node باید scheduler رو اجرا کنه
   scheduler:
     build:
       context: .
@@ -47,52 +86,269 @@ services:
     restart: unless-stopped
     volumes:
       - .:/var/www/html
-    command: /bin/sh -c "while true; do php /var/www/html/cron.php; sleep 60; done"
+    # SECURITY (FIX-S22): کانتینر root می‌ماند (dcron ریشه می‌خواهد) ولی جاب‌ها
+    # با crontab مالکیت‌شدهٔ www-data و غیرممتاز اجرا می‌شوند.
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo '* * * * * php /var/www/html/cron.php >> /var/log/chortke-cron.log 2>&1' > /etc/crontabs/www-data
+        chown www-data:www-data /etc/crontabs/www-data
+        chmod 600 /etc/crontabs/www-data
+        crond -f -l 2
     environment:
       - DB_HOST=db
       - DB_PORT=3306
-      - DB_NAME=${DB_NAME:-chortk}
-      - DB_USER=${DB_USER:-root}
-      - DB_PASS=${DB_PASS:-secret}
+      - DB_NAME=${DB_NAME:?set DB_NAME in .env}
+      - DB_USER=${DB_USER:?set DB_USER in .env}
+      - DB_PASS=${DB_PASS:?set DB_PASS in .env}
       - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # FIX-9a-2: کانونیکال QUEUE_DRIVER — cron جاب‌ها را به صف پابلیش می‌کند
+      - QUEUE_DRIVER=redis
     depends_on:
-      - app
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - chortke_network
+      - backend
+      - frontend
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
 
-  # 🗄️ Relational Database (MariaDB 10.4)
+  # ⚙️ Queue Worker — پردازش ناهمزمان job‌ها
+  worker-queue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chortke_worker_queue
+    restart: unless-stopped
+    volumes:
+      - .:/var/www/html
+      - ./storage/logs:/var/www/html/storage/logs
+    # --sleep=3: وقتی queue خالی است ۳ ثانیه صبر کند (کاهش CPU idle)
+    # --tries=3: هر job حداکثر ۳ بار تلاش شود
+    # --max-jobs=500: بعد از ۵۰۰ job، worker ریستارت شود (memory leak prevention)
+    command: php /var/www/html/cli.php queue:work --sleep=3 --tries=3 --max-jobs=500
+    environment:
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_NAME=${DB_NAME:?set DB_NAME in .env}
+      - DB_USER=${DB_USER:?set DB_USER in .env}
+      - DB_PASS=${DB_PASS:?set DB_PASS in .env}
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      - WORKER_TYPE=queue
+      # FIX-9a-2: کانونیکال QUEUE_DRIVER
+      - QUEUE_DRIVER=redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+      - frontend
+    healthcheck:
+      # بررسی زنده‌بودن CLI + دسترسی DB صف: `queue:health` در رجیستری CLI وجود
+      # ندارد (Container unhealthy دائمی). `queue:failed` (اکشن پیش‌فرض list)
+      # فرمان واقعیِ registered و فقط-خواندنی روی failed_jobs است.
+      test: ["CMD", "php", "/var/www/html/cli.php", "queue:failed"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
+
+  # 📤 Outbox Publisher — انتشار رویدادهای outbox
+  worker-outbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chortke_worker_outbox
+    restart: unless-stopped
+    volumes:
+      - .:/var/www/html
+      - ./storage/logs:/var/www/html/storage/logs
+    # --limit=100: هر بار حداکثر ۱۰۰ event publish کند
+    # --sleep=5: بین هر batch 5 ثانیه صبر کند
+    command: php /var/www/html/cli.php outbox:publish --limit=100 --sleep=5
+    environment:
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_NAME=${DB_NAME:?set DB_NAME in .env}
+      - DB_USER=${DB_USER:?set DB_USER in .env}
+      - DB_PASS=${DB_PASS:?set DB_PASS in .env}
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      - WORKER_TYPE=outbox
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+      - frontend
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
+
+  # 🔁 DLQ Worker — بازپخش job‌های ناموفق
+  worker-dlq:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chortke_worker_dlq
+    restart: unless-stopped
+    volumes:
+      - .:/var/www/html
+      - ./storage/logs:/var/www/html/storage/logs
+    # --limit=50: هر batch حداکثر ۵۰ job
+    # --sleep=10: بین هر batch 10 ثانیه صبر کند (DLQ نیاز به سرعت کمتر دارد)
+    command: php /var/www/html/cli.php dlq:work --limit=50 --sleep=10
+    environment:
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_NAME=${DB_NAME:?set DB_NAME in .env}
+      - DB_USER=${DB_USER:?set DB_USER in .env}
+      - DB_PASS=${DB_PASS:?set DB_PASS in .env}
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      - WORKER_TYPE=dlq
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+      - frontend
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
+
+  # 🗄️ Relational Database (MariaDB 11.8 LTS)
   db:
-    image: mariadb:10.4
+    image: mariadb:11.8
     container_name: chortke_db
     restart: unless-stopped
     environment:
-      MYSQL_DATABASE: ${DB_NAME:-chortk}
-      MYSQL_ROOT_PASSWORD: ${DB_PASS:-secret}
-      MYSQL_USER: ${DB_USER:-root}
-      MYSQL_PASSWORD: ${DB_PASS:-secret}
-    ports:
-      - "3306:3306"
+      MARIADB_DATABASE: ${DB_NAME:?set DB_NAME in .env}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in .env}   # root جدا از DB_PASS
+      MARIADB_USER: ${DB_USER:?set DB_USER in .env}
+      MARIADB_PASSWORD: ${DB_PASS:?set DB_PASS in .env}
+    # SECURITY: هیچ پورتی expose نمی‌شود — فقط داخل Docker network قابل دسترس است
+    # برای دسترسی مستقیم در development از docker-compose.dev.yml استفاده کنید
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     volumes:
       - chortke_db_data:/var/lib/mysql
     networks:
-      - chortke_network
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+        reservations:
+          memory: 256M
 
-  # 🚀 Cache & Session Store (Redis)
+  # 🚀 Cache & Session Store (Redis 7)
   redis:
-    image: redis:7-alpine
+    # FIX-M3-15: pinned minor tag (was redis:7-alpine — mutable)
+    image: redis:7.4-alpine
     container_name: chortke_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
-    ports:
-      - "6379:6379"
+    # FIX-C111 (یافتهٔ ۱۱۱): پاس‌ازروی رمز به کانتینر — healthcheck زیر با
+    # CMD-SHELL از ‎$$REDIS_PASSWORD محیطِ خودِ کانتینر استفاده می‌کند؛ قبلاً
+    # بلوک environment وجود نداشت، رمز خالی expanding می‌شد، healthcheck
+    # NOAUTH می‌گرفت و کل استک (وابسته به service_healthy) هرگز بالا نمی‌آمد.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # SECURITY: احراز هویت اجباری + appendonly برای persistence + maxmemory برای جلوگیری از OOM
+    # FIX-M3-12: رمز دیگر آرگومان خط‌فرمان نیست (قبلاً در docker inspect و ps
+    # قابل‌مشاهده بود). شِل داخل کانتینر مقدار را از env خودِ کانتینر در زمان اجرا
+    # expanding می‌کند؛ فایل compose فقط «نامِ» متغیر را نگه می‌دارد.
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server
+        --appendonly yes
+        --requirepass "$$REDIS_PASSWORD"
+        --bind 0.0.0.0
+        --protected-mode yes
+        --maxmemory 256mb
+        --maxmemory-policy allkeys-lru
+    healthcheck:
+      # 🛡️ FIX-S20-DEPLOY: پلهٔ رمز روی خط فرمان از docker inspect قابل‌مشاهده است؛
+      # CMD-SHELL + $$REDIS_PASSWORD (پاس‌ازروی env کانتینر) آن را از process list خارج می‌کند.
+      # (+ --no-auth-warning تا هشدار رمز-روی-خط‌فرمان خروجی grep را آلوده نکند.)
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    # SECURITY: هیچ پورتی expose نمی‌شود — فقط داخل Docker network قابل دسترس است
     volumes:
       - chortke_redis_data:/data
     networks:
-      - chortke_network
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+        reservations:
+          memory: 64M
 
 networks:
-  chortke_network:
+  frontend:
     driver: bridge
+  backend:
+    driver: bridge
+    # SECURITY: isolated egress-free network — db/redis have no internet access
+    internal: true
 
 volumes:
   chortke_db_data:

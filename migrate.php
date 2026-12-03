@@ -17,8 +17,12 @@ echo "\n=== Chortke Migration Runner ===\n\n";
 try {
     $container = Container::getInstance();
     
-    // Dynamically build/get MigrationService using current Database connection
-    $manager = new MigrationService($container->make(\Core\Database::class), $container->make(\App\Contracts\LoggerInterface::class));
+    // Dynamically build/get MigrationService using current Redis and Database connection
+    $manager = new MigrationService(
+        $container->make(\Core\Redis::class),
+        $container->make(\Core\Database::class),
+        $container->make(\App\Contracts\LoggerInterface::class)
+    );
     
     echo "Scanning for pending migrations...\n";
     
@@ -30,19 +34,40 @@ try {
 
     // Execute the runner
     $result = $manager->runMigrations();
+    if (!is_array($result)) throw new \UnexpectedValueException('MigrationService must return an array.');
+    $executed = int_value($result['executed'] ?? 0);
+    $errors = $result['errors'] ?? [];
+    if (!is_array($errors)) throw new \UnexpectedValueException('Migration errors must be an array.');
+    $message = str_value($result['message'] ?? 'Migration completed.');
     
-    if ($result['executed'] > 0) {
-        echo "✅ Success: {$result['message']}\n";
-    } else {
-        echo "ℹ️ Notice: {$result['message']}\n";
-    }
-
-    if (!empty($result['errors'])) {
-        echo "\n❌ ERRORS ENCOUNTERED:\n";
-        foreach ($result['errors'] as $err) {
-            echo "  - {$err}\n";
+    if (!empty($result['errors']) || empty($result['success'])) {
+        echo "\n❌ MIGRATION FAILED AFTER EXECUTING {$executed} MIGRATIONS:\n";
+        foreach ($errors as $errValue) {
+            echo "  - " . str_value($errValue) . "\n";
         }
         exit(1);
+    }
+
+    if ($executed > 0) {
+        echo "✅ Success: {$message}\n";
+    } else {
+        echo "ℹ️ Notice: {$message}\n";
+    }
+
+    // 🛡️ SETTINGS-CATALOG (X306) — FIX-POP: seed سراسری پیش‌فرض‌های کاتالوگ تنظیمات.
+    // پیش‌تر فقط بازدید ادمین از هر تب کلیدهای غایب را INSERT IGNORE می‌کرد؛ یعنی تا
+    // اولین بازدید، setting() برای کلیدهای تازه (مثل popup_xp_* — پاداش per-section
+    // پاپ‌آپ، تصمیم ۲-A مالک) مقدار inline-default (۰) می‌گرفت و پاداش بی‌اثر می‌شد.
+    // اکنون مسیر deploy هم همان منبع‌یکتا (SettingsCatalog) را کامل seed می‌کند؛
+    // اجرای تکراری بی‌ضرر است (فقط کلیدهای غایب درج می‌شوند).
+    try {
+        $appSettings = $container->make(\App\Services\Settings\AppSettings::class);
+        $seededCount = $appSettings->seedCatalogDefaults();
+        echo $seededCount > 0
+            ? "⚙️ Settings catalog: {$seededCount} کلید جدید از کاتالوگ seed شد.\n"
+            : "ℹ️ Settings catalog: همهٔ کلیدها از قبل موجود بودند.\n";
+    } catch (\Throwable $seedEx) {
+        echo "⚠️ Settings catalog seed skipped: " . $seedEx->getMessage() . "\n";
     }
 
     echo "\nDone.\n";

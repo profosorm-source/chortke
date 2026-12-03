@@ -41,11 +41,53 @@ try {
 
     if ($redis instanceof \Core\Redis && $redis->isAvailable()) {
         try {
-            $lockAcquired = $redis->getClient()->set($distributedLockKey, $distributedLockToken, ['nx', 'ex' => 60]);
+            $client = $redis->getClient();
+            if ($client === null) throw new \RuntimeException('Redis client unavailable for cron lock.');
+            $lockAcquired = $client->set($distributedLockKey, $distributedLockToken, ['nx', 'ex' => 60]);
             if (!$lockAcquired) {
                 echo '[' . date('Y-m-d H:i:s') . "] [SKIP] cron.php already running on another node — exiting.\n";
                 if (defined('INTERNAL_APP_CRON_TRIGGER')) return;
                 exit(0);
+            }
+
+            // FIX-9a-7 (Audit Task 9-a): قفل ۶۰ ثانیه‌ای بدون heartbeat بود؛ dispatch
+            // طولانی (صف‌های سنگین/backpressure) از TTL جلو می‌زد ⇒ نود دوم lock را
+            // می‌گرفت و dispatch موازی/دوبل رخ می‌داد. اکنون همان الگوی MigrationService
+            // (F-A11-03): تمدید دوره‌ای با Lua compare-token+EXPIRE (هرگز قفلِ غریبه
+            // تمدید نمی‌شود)؛ باختِ تمدید = باخت مالکیت ⇒ خروج فوری و بلند (critical)
+            // تا هرگز دو cron هم‌زمان dispatch نکنند.
+            $renewCronLock = function () use ($client, $distributedLockKey, $distributedLockToken): bool {
+                $renewed = $client->eval(
+                    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end",
+                    [$distributedLockKey, $distributedLockToken, 60],
+                    1
+                );
+                return int_value($renewed) === 1;
+            };
+
+            if (function_exists('pcntl_alarm') && function_exists('pcntl_signal')) {
+                pcntl_async_signals(true);
+                pcntl_signal(\SIGALRM, function (int $signo) use ($renewCronLock): void {
+                    try {
+                        $renewed = $renewCronLock();
+                    } catch (\Throwable $renewEx) {
+                        $renewed = false;
+                    }
+                    if (!$renewed) {
+                        // مالکیت قفل باخته/قطعی — ادامهٔ dispatch ممنوع (خروج تمیز؛
+                        // shutdown-release توکن‌دارِ پایین هم امن است چون قفل دیگر ما نیست).
+                        $msg = '[' . date('Y-m-d H:i:s') . "] [CRITICAL] cron lock heartbeat failed — ownership lost; aborting dispatch to prevent parallel cron.\n";
+                        fwrite(STDERR, $msg);
+                        try {
+                            if (function_exists('logger')) {
+                                logger()->critical('cron.lock_heartbeat_failed', []);
+                            }
+                        } catch (\Throwable $ignored) {}
+                        exit(197); // خروج مشخصِ باختِ heartbeat
+                    }
+                    pcntl_alarm(20); // هر ۲۰ ثانیه — سه فرصت پیش از انقضای TTL 60s
+                });
+                pcntl_alarm(20);
             }
         } catch (\Throwable $e) {
             $lockAcquired = false;
@@ -98,9 +140,16 @@ try {
     register_shutdown_function(function () use ($redis, $distributedLockKey, $distributedLockToken, $lockHandle, $lockFile) {
         if ($redis instanceof \Core\Redis && $redis->isAvailable()) {
             try {
-                $currentValue = $redis->getClient()->get($distributedLockKey);
-                if ($currentValue === $distributedLockToken) {
-                    $redis->getClient()->del($distributedLockKey);
+                $client = $redis->getClient();
+                // FIX-9a-7: آزادسازی اتمیک compare-and-del (Lua) — الگوی get-then-del
+                // قبلی رقابتی بود: بین get و del، قفل منقضی و نود دیگری مالک آن می‌شد
+                // و اینجا قفلِ مالک جدید پاک می‌شد. اکنون del فقط با تطابق توکن.
+                if ($client !== null) {
+                    $client->eval(
+                        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+                        [$distributedLockKey, $distributedLockToken],
+                        1
+                    );
                 }
             } catch (\Throwable $e) {}
         }
@@ -108,7 +157,7 @@ try {
         if (isset($lockHandle) && $lockHandle !== null) {
             flock($lockHandle, LOCK_UN);
             fclose($lockHandle);
-            @unlink($lockFile);
+            if (is_string($lockFile)) @unlink($lockFile);
         }
     });
 
@@ -116,9 +165,10 @@ try {
     //  بارگذاری تسک‌ها از Kernel و ارسال به صف
     // ==========================================
     $scheduler = $container->make(\Core\Scheduler::class);
-    if ($onlyJob !== null) {
-        $scheduler->forceRegisterJobs(true);
-    }
+    // FIX-S8-3: فراخوانی مردهٔ forceRegisterJobs حذف شد — FIX-P3-15 خود متد را از
+    // Scheduler حذف کرده بود ولی این call-site باقی مانده بود ⇒ «php cron.php --job=X»
+    // با «Call to undefined method» فتال می‌شد (اثبات اجرایی در بچ S8). از FIX-X147
+    // جاب‌ها در dispatchAllAsync همیشه رجیستر می‌شوند؛ فیلتر --job خط ۱۴۱ حفظ شده است.
 
     // لود کردن تمامی Closures
     if (class_exists(\App\Console\Kernel::class)) {
@@ -139,8 +189,10 @@ try {
     $results = $scheduler->dispatchAllAsync($onlyJob);
 
     // نمایش نتایج Dispatch
-    foreach ($results as $name => $result) {
-        $status = $result['status'];
+    foreach ($results as $name => $resultValue) {
+        if (!is_array($resultValue)) throw new \UnexpectedValueException('Scheduler dispatch result must be an array.');
+        $result = $resultValue;
+        $status = str_value($result['status'] ?? 'unknown');
         $icon   = match($status) {
             'queued'  => '✓',
             'error'   => '✗',
@@ -150,9 +202,9 @@ try {
 
         echo "[{$icon}] {$name}: {$status}";
         if ($status === 'error') {
-            echo ' - ' . ($result['message'] ?? '');
+            echo ' - ' . str_value($result['message'] ?? '');
         } elseif ($status === 'skipped') {
-            echo ' - ' . ($result['reason'] ?? '');
+            echo ' - ' . str_value($result['reason'] ?? '');
         }
         echo PHP_EOL;
     }

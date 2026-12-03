@@ -1,0 +1,2 @@
+<?xml version="1.0"?>
+<phpunit bootstrap="bootstrap/testing.php"><testsuites><testsuite name="b"><file>tests/Unit/Controllers/NoVerifySectionMethodsTest.php</file><file>tests/Unit/Services/CurrencyModeLotteryReferralTest.php</file></testsuite></testsuites></phpunit>
