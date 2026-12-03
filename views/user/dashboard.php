@@ -5,7 +5,6 @@ ob_start();
 /* ── defaults ── */
 $walletBalance      = $walletBalance      ?? 0;
 $walletBalanceUsdt  = $walletBalanceUsdt  ?? 0;
-$lockedBalance      = $lockedBalance      ?? 0;
 $tasksCompleted     = $tasksCompleted     ?? 0;
 $tasksPending       = $tasksPending       ?? 0;
 $tasksRejected      = $tasksRejected      ?? 0;
@@ -15,17 +14,16 @@ $totalEarnings      = $totalEarnings      ?? 0;
 $totalDeposits      = $totalDeposits      ?? 0;
 $totalWithdraws     = $totalWithdraws     ?? 0;
 $recentTransactions = $recentTransactions ?? [];
-$activeCampaigns    = $activeCampaigns    ?? 0;
 $recentAds          = $recentAds          ?? [];
 $chartLabels        = $chartLabels        ?? [];
 $chartData          = $chartData          ?? [];
 $platformLabels     = $platformLabels     ?? [];
 $platformData       = $platformData       ?? [];
 $referralCount      = $referralCount      ?? 0;
-$referralEarnings   = $referralEarnings   ?? 0;
 $currentLevel       = $currentLevel       ?? 'SILVER';
 $levelProgress      = $levelProgress      ?? 0;
-$levelNext          = $levelNext          ?? null;
+$levelXp            = $levelXp            ?? 0;          // 🛡️ FIX-X145
+$levelXpMultiplier  = $levelXpMultiplier  ?? 1.0;        // 🛡️ FIX-X145
 $activeInvestment   = $activeInvestment   ?? null;
 $lotteryRound       = $lotteryRound       ?? null;
 $socialPages        = $socialPages        ?? [];
@@ -87,18 +85,345 @@ $samplePages = [
 $displayPages  = !empty($socialPages) ? $socialPages : $samplePages;
 $isSamplePages = empty($socialPages);
 
-$taskSuccess = $tasksTotal > 0 ? round($tasksCompleted / $tasksTotal * 100) : 0;
+/* FIX-T4D-13 (H-09): کلمپ ۰..۱۰۰ — داده ناسازگار نباید درصد >۱۰۰ بسازد */
+$taskSuccess = $tasksTotal > 0 ? min(100, max(0, round($tasksCompleted / $tasksTotal * 100))) : 0;
 $levelEmoji  = ['BRONZE'=>'🥉','SILVER'=>'🥈','GOLD'=>'🥇','PLATINUM'=>'💎','DIAMOND'=>'💎'];
 $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
+
+$viewData = [
+    'chartLabels' => $chartLabels ?: array_map(fn($i) => "روز $i", range(1, 30)),
+    'chartData'   => $chartData ?: array_fill(0, 30, 0),
+    'tasksCompleted' => (int)$tasksCompleted,
+    'tasksPending'   => (int)$tasksPending,
+    'tasksRejected'  => (int)$tasksRejected,
+    'tasksTotal'     => (int)$tasksTotal,
+    'tasksEarned'    => (int)$tasksEarned,
+    'totalEarnings'  => (int)($totalEarnings ?: $tasksEarned),
+    'totalDeposits'  => (int)$totalDeposits,
+    'totalWithdraws' => (int)$totalWithdraws,
+    'platformLabels' => $platformLabels ?: ['اینستاگرام','یوتیوب','تلگرام'],
+    'platformData'   => $platformData ?: [1,1,1],
+    'referralCount'  => (int)$referralCount,
+    'walletBalanceUsdt' => (float)$walletBalanceUsdt,
+    'lotteryEnd'     => isset($lotteryRound->end_date) ? strtotime($lotteryRound->end_date) : null,
+    'roundId'        => (int)($lotteryRound->id ?? 0),
+    'dailyNumberId'  => (int)($todayDailyNumber->id ?? 0),
+    'voteUrl'        => url('/lottery/vote'),
+    'lotteryUrl'     => url('/lottery'),
+];
+
+$platformClassMap = [
+    'instagram' => 'gradient-instagram',
+    'youtube'   => 'gradient-youtube',
+    'telegram'  => 'gradient-telegram',
+    'tiktok'    => 'gradient-tiktok',
+    'twitter'   => 'gradient-twitter',
+    'aparat'    => 'gradient-aparat',
+    'other'     => 'gradient-other',
+];
+$platformIconMap = [
+    'instagram' => 'camera_alt',
+    'youtube'   => 'play_circle',
+    'telegram'  => 'send',
+    'tiktok'    => 'music_video',
+    'twitter'   => 'flutter_dash',
+    'aparat'    => 'ondemand_video',
+    'other'     => 'campaign',
+];
+$platformTextMap = [
+    'instagram' => 'text-instagram',
+    'youtube'   => 'text-youtube',
+    'telegram'  => 'text-telegram',
+    'tiktok'    => 'text-tiktok',
+    'twitter'   => 'text-twitter',
+    'aparat'    => 'text-aparat',
+    'other'     => 'text-other',
+];
+
+$statusIconMap = [
+    'completed'  => 'ok',
+    'pending'    => 'wt',
+    'processing' => 'wt',
+    'failed'     => 'er',
+    'cancelled'  => 'er',
+    'active'     => 'ok',
+    'paused'     => 'wt',
+    'rejected'   => 'er',
+    'verified'   => 'ok',
+];
+
+$statusLabelMap = $stMap;
+$statusColorMap = [
+    'completed'  => 'text-green',
+    'pending'    => 'text-warn',
+    'processing' => 'text-warn',
+    'failed'     => 'text-red',
+    'cancelled'  => 'text-red',
+    'active'     => 'text-green',
+    'paused'     => 'text-info',
+    'rejected'   => 'text-red',
+    'verified'   => 'text-green',
+];
+
+$txColorClassMap = [
+    'var(--success)' => 'text-up',
+    'var(--danger)'  => 'text-down',
+    'var(--info)'    => 'text-info',
+    'var(--purple)'  => 'text-purple',
+    'var(--warning)' => 'text-warn',
+    'var(--muted)'   => 'text-muted',
+];
+
+$pHistClassMap = $platformClassMap;
+$pHistIconMap = [
+    'instagram' => 'camera_alt',
+    'youtube'   => 'play_circle',
+    'telegram'  => 'send',
+    'twitter'   => 'flutter_dash',
+    'tiktok'    => 'music_video',
+    'other'     => 'task_alt',
+];
+
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/user/dashboard.css') . '">';
 ?>
 
+<?php if (!empty($dashboardError)): ?>
+<!-- M-15b (بخش ۳۲): خطای سرویس — بنر صادقانه به‌جای صفرهای گمراه‌کننده
+     (الگوی alert در panel.css؛ عددی رندر نمی‌شود که «صفر واقعی» تلقی شود). -->
+<div class="alert alert-danger">
+  <span class="material-icons" aria-hidden="true">error_outline</span>
+  <span>داده‌های داشبورد موقتاً در دسترس نیست — اعداد نمایش‌داده‌شده ممکن است ناقص یا صفر باشند. لطفاً بعداً دوباره تلاش کنید.</span>
+  <a href="<?= url('/dashboard') ?>">بارگذاری مجدد</a>
+</div>
+<?php endif; ?>
+
 <?php if($pendingTxCount > 0): ?>
-<div class="alert-bar" style="margin-bottom:14px">
+<div class="alert-bar">
   <span class="material-icons">schedule</span>
   <span><strong><?= e($pendingTxCount) ?> تراکنش</strong> در حال پردازش دارید.</span>
   <a href="<?= url('/wallet/history') ?>">مشاهده →</a>
 </div>
 <?php endif; ?>
+
+<!-- 🛡️ OPT-IN WELCOME POPUP MODAL (نمایش پاپ‌آپ هنگام ورود به جای بنر بالای صفحه) -->
+<?php $xpGrowthRate = (int)config('video_rewards.xp_growth_rate', setting('xp_growth_rate', 50)); ?>
+<div class="reward-modal-wrap" id="xpBoostWelcomeModalWrap" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15,23,42,0.85); backdrop-filter: blur(8px); z-index: 9998; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: all 0.3s ease;">
+    <div class="reward-modal-box" style="width: 100%; max-width: 520px; background: #1e293b; border-radius: 24px; padding: 38px 32px; text-align: center; color: #fff; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.6); border: 1px solid rgba(59,130,246,0.3); transform: scale(0.9); transition: all 0.3s ease;" id="xpBoostWelcomeModalBox">
+        <div style="width: 72px; height: 72px; background: rgba(59,130,246,0.2); border: 2px solid #3b82f6; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: #3b82f6; margin: 0 auto 20px;">
+            <span class="material-icons" style="font-size: 2.8rem;">trending_up</span>
+        </div>
+        <h3 style="font-size: 1.45rem; font-weight: 700; margin-bottom: 12px; color: #fff;">🛡️ افزایش سرعت ارتقای رتبه کاربری</h3>
+        <span style="display: inline-block; background: rgba(59,130,246,0.15); color: #60a5fa; font-size: 0.85rem; font-weight: 600; padding: 4px 12px; border-radius: 20px; margin-bottom: 18px;">کاملاً اختیاری و هدیه</span>
+        <p style="font-size: 1.05rem; color: #cbd5e1; line-height: 1.8; margin-bottom: 30px;">
+            آیا می‌خواهید با تماشای یک ویدیوی تبلیغاتی کوتاه، سرعت پر شدن نوار پیشرفت سطح کاربری (Level) شما <strong style="color:#60a5fa; font-size:1.15rem;"><?= $xpGrowthRate ?>٪</strong> افزایش یابد؟
+        </p>
+        <div style="display: flex; gap: 14px; flex-direction: column;">
+            <button type="button" data-action="acceptXpBoostWelcome" style="background: #10b981; color: #fff; border: none; padding: 14px 24px; border-radius: 14px; font-weight: 700; font-size: 1.05rem; cursor: pointer; box-shadow: 0 10px 20px -5px rgba(16,185,129,0.4); transition: all 0.2s ease; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;">
+                <span class="material-icons">play_circle_outline</span> تماشای ویدیوی ۱۵ ثانیه‌ای
+            </button>
+            <button type="button" data-action="dismissXpBoostWelcome" style="background: transparent; color: #94a3b8; border: 1px solid rgba(255,255,255,0.15); padding: 12px 24px; border-radius: 14px; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: all 0.2s ease; width: 100%;">
+                خیر، متشکرم (انصراف)
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- 🛡️ مودال امنیتی و شبیه‌ساز S2S داشبورد -->
+<!-- FIX-YT-6 (راند YT): مودال قبلاً فقط شمارش معکوس ۱۵ ثانیه‌ای کلاینت‌ساید بدون هیچ ویدیویی بود.
+     اکنون: یک ویدیوی واقعی کمپین AdTube از /adtube/dash-video پخش می‌شود + وضعیت واقعی
+     شبکه‌های ویدیویی جایزه‌دار (کد مردهٔ getAvailableRewardAds فعال شد) + توضیح صادقانهٔ
+     جریان S2S؛ واریز/پاداش فقط از تسویهٔ سرور و اثبات تماشای واقعی معتبر است. -->
+<div class="reward-modal-wrap" id="dashRewardModalWrap" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15,23,42,0.9); backdrop-filter: blur(10px); z-index: 9999; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: all 0.3s ease; overflow-y: auto; padding: 20px;">
+    <div class="reward-modal-box" style="width: 100%; max-width: 580px; background: #1e293b; border-radius: 24px; padding: 35px; text-align: center; color: #fff; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.1); transform: scale(0.9); transition: all 0.3s ease;" id="dashRewardModalBox">
+        <div style="width: 64px; height: 64px; background: rgba(59,130,246,0.2); border: 2px solid #3b82f6; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #3b82f6; margin: 0 auto 20px;" id="dashRewardModalIcon"><span class="material-icons" style="font-size: 2.6rem;" id="dashRewardModalIconTxt">hourglass_empty</span></div>
+        <h3 style="font-size: 1.35rem; font-weight: 700; margin-bottom: 12px;" id="dashRewardModalTitle">در حال آماده‌سازی ویدیو...</h3>
+        <!-- FIX-YT-6: پخش‌کنندهٔ واقعی ویدیو -->
+        <div id="dashRewardVideoBox" style="display: none; margin-bottom: 16px;">
+            <div style="position: relative; width: 100%; padding-top: 56.25%; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,0.12);">
+                <iframe id="dashRewardVideoFrame" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;"
+                    src="" allow="autoplay; encrypted-media" allowfullscreen
+                    title="ویدیوی تبلیغاتی" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+            </div>
+            <div style="font-size: 0.85rem; color: #94a3b8; margin-top: 8px;" id="dashRewardVideoMeta"></div>
+        </div>
+        <p style="font-size: 1rem; color: #94a3b8; line-height: 1.8; margin-bottom: 20px;" id="dashRewardModalBody">لطفاً تا پایان شمارش معکوس صفحه را ترک نکنید. <br><strong style="font-size:1.3rem; color:#3b82f6;" id="dashRewardCountdown">15</strong> ثانیه باقی‌مانده</p>
+        <div id="dashRewardNetworks" style="display: none; margin-bottom: 18px; text-align: right;"></div>
+        <button type="button" class="btn btn-primary btn-lg w-100 fw-bold" style="border-radius:16px; display:none;" id="dashRewardCloseBtn" data-action="closeDashRewardModal">بستن و دریافت پاداش XP</button>
+    </div>
+</div>
+
+<script nonce="<?= e(csp_nonce()) ?>">
+function openXpBoostWelcomeModal() {
+    const wrap = document.getElementById('xpBoostWelcomeModalWrap');
+    const box = document.getElementById('xpBoostWelcomeModalBox');
+    if (wrap && box) {
+        wrap.style.opacity = '1';
+        wrap.style.pointerEvents = 'auto';
+        box.style.transform = 'scale(1)';
+    }
+}
+function dismissXpBoostWelcome() {
+    const wrap = document.getElementById('xpBoostWelcomeModalWrap');
+    if (wrap) {
+        wrap.style.opacity = '0';
+        wrap.style.pointerEvents = 'none';
+    }
+    try { sessionStorage.setItem('xp_boost_popup_shown_session_v2', '1'); } catch(e){}
+}
+function acceptXpBoostWelcome() {
+    dismissXpBoostWelcome();
+    setTimeout(() => {
+        startDashboardRewardedVideo(); // FIX-YT-6: ویدیوی واقعی از سرور
+    }, 200);
+}
+window.addEventListener('DOMContentLoaded', () => {
+    try {
+        if (!sessionStorage.getItem('xp_boost_popup_shown_session_v2')) {
+            setTimeout(() => openXpBoostWelcomeModal(), 1000);
+        }
+    } catch(e){}
+});
+
+// FIX-X109: قرارداد X106/X89 — ثبت استاندارد هندلرهای پاپ‌آپ XP
+// (رفتار محصول دست‌نخورده می‌ماند: سرکوب نشست‌محلی + ثبت واقعی از طریق /adtube/claim-boost)
+window.ChortkeActions = Object.assign(window.ChortkeActions || {}, {
+    'acceptXpBoostWelcome': acceptXpBoostWelcome,
+    'dismissXpBoostWelcome': dismissXpBoostWelcome,
+    'closeDashRewardModal': closeDashRewardModal
+});
+
+// 🛡️ FIX-R1-3: escape HTML برای هر تزریق دادهٔ سرور به innerHTML (دفاع در عمق — مستقل از CSP)
+function esc(str) {
+    return String(str).replace(/[&<>"'`=\/]/g, function (ch) {
+        return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;','=':'&#61;','/':'&#47;'})[ch] || ch;
+    });
+}
+function startDashboardRewardedVideo() {
+    const modal = document.getElementById('dashRewardModalWrap');
+    const box = document.getElementById('dashRewardModalBox');
+    const title = document.getElementById('dashRewardModalTitle');
+    const body = document.getElementById('dashRewardModalBody');
+    const icon = document.getElementById('dashRewardModalIconTxt');
+    const iconBox = document.getElementById('dashRewardModalIcon');
+    const countTxt = document.getElementById('dashRewardCountdown');
+    const closeBtn = document.getElementById('dashRewardCloseBtn');
+    const videoBox = document.getElementById('dashRewardVideoBox');
+    const videoFrame = document.getElementById('dashRewardVideoFrame');
+    const videoMeta = document.getElementById('dashRewardVideoMeta');
+    const networksBox = document.getElementById('dashRewardNetworks');
+    if (!modal || !box) return;
+
+    modal.style.opacity = '1';
+    modal.style.pointerEvents = 'auto';
+    box.style.transform = 'scale(1)';
+    title.innerText = 'در حال دریافت ویدیوی تبلیغاتی...';
+    iconBox.style.borderColor = '#3b82f6';
+    iconBox.style.background = 'rgba(59,130,246,0.2)';
+    iconBox.style.color = '#3b82f6';
+    icon.innerText = 'hourglass_empty';
+    closeBtn.style.display = 'none';
+    videoBox.style.display = 'none';
+    networksBox.style.display = 'none';
+    countTxt.innerText = '...';
+    body.innerHTML = 'در حال دریافت ویدیوی واقعی از سرور...';
+
+    // 🛡️ FIX-YT-6: ویدیوی واقعی + شبکه‌ها از سرور — بدون هیچ شمارش جعلی محلی
+    fetch('<?= e(url('/adtube/dash-video')) ?>', {
+        method: 'GET',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (!data || !data.success) {
+            throw new Error(data && data.message ? data.message : 'خطا');
+        }
+        // کارت‌های واقعی شبکه‌ها (وضعیت پیکربندی مشتق از secret وب‌هوک)
+        // 🛡️ FIX-R1-3: همهٔ مقادیر پیش از innerHTML با esc() HTML-escape می‌شوند —
+        // هیچ دادهٔ سرور (حتی از کمپین‌های کاربر-ساخت) مستقیم به DOM تزریق نمی‌شود.
+        if (Array.isArray(data.reward_networks) && data.reward_networks.length) {
+            networksBox.innerHTML = '<div style="color:#94a3b8; font-size:0.8rem; margin-bottom:8px;">شبکه‌های ویدیویی جایزه‌دار و وضعیت واقعی اتصال:</div>'
+                + data.reward_networks.map(n => '<div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; border:1px solid rgba(255,255,255,0.08); border-radius:12px; padding:8px 12px; margin-bottom:6px; font-size:0.8rem;">'
+                    + '<span style="font-weight:600;">' + esc((n.title || n.network) + '') + '</span>'
+                    + '<span style="color:' + (n.is_active ? '#10b981' : '#64748b') + '; font-weight:700;">' + (n.is_active ? 'متصل' : 'غیرفعال') + ' · ' + esc((n.payout_amount || '0') + '') + ' ' + esc(n.currency === 'usdt' ? 'USDT' : 'تومان') + '</span>'
+                    + '</div>').join('');
+            networksBox.style.display = 'block';
+        }
+        if (!data.video) {
+            title.innerText = 'ویدیویی برای نمایش موجود نیست';
+            body.innerHTML = 'در حال حاضر ویدیوی فعالی برای شبیه‌سازی جریان S2S وجود ندارد. برای درآمد واقعی از تب «ویدیوهای یوتیوبی کارفرما» در هاب AdTube استفاده کنید؛ شتاب‌دهنده پس از یک تماشای واقعیِ کامل فعال می‌شود.';
+            icon.innerText = 'info';
+            closeBtn.style.display = 'block';
+            closeBtn.innerText = 'بستن';
+            return;
+        }
+        const v = data.video;
+        title.innerText = 'در حال پخش ویدیوی تبلیغاتی...';
+        videoBox.style.display = 'block';
+        videoFrame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(v.youtube_video_id) + '?autoplay=1&rel=0';
+        videoMeta.innerHTML = 'ویدیوی واقعی کمپین: <b style="color:#e2e8f0;">' + esc((v.title || '') + '') + '</b> · مدت ثبت‌شده: <b style="color:#3b82f6;">' + esc((v.video_duration_seconds + '') ) + ' ثانیه</b> · پاداش: <b style="color:#10b981;">' + esc((v.reward_amount || '0') + '') + ' ' + esc(v.currency === 'usdt' ? 'USDT' : 'تومان') + '</b>';
+        let timer = Math.max(10, Math.min(parseInt(v.video_duration_seconds, 10) || 15, 60));
+        countTxt.innerText = String(timer);
+        body.innerHTML = 'ویدیو را تماشا کنید. <br><strong style="font-size:1.3rem; color:#3b82f6;" id="dashRewardCountdown">' + timer + '</strong> ثانیه باقی‌مانده';
+        const countEl = document.getElementById('dashRewardCountdown') || countTxt;
+        const interval = setInterval(() => {
+            timer--;
+            countEl.innerText = String(Math.max(0, timer));
+            if (timer <= 0) {
+                clearInterval(interval);
+                videoFrame.src = '';
+                iconBox.style.borderColor = '#10b981';
+                iconBox.style.background = 'rgba(16,185,129,0.2)';
+                iconBox.style.color = '#10b981';
+                icon.innerText = 'verified_user';
+                title.innerText = 'نمایش ویدیو به اتمام رسید!';
+                body.innerHTML = 'در جریان واقعی، شبکهٔ تبلیغاتی نتیجه را با وب‌هوک امن سرور-به-سرور (S2S + امضای HMAC) تأیید می‌کند؛ این مودال فقط شبیه‌ساز همان جریان است. با بستن این مودال، پاداش XP واقعیِ روزانه (در حال حاضر ' + esc((data.xp_daily || '۵۰') + '') + ' امتیاز) به لجر امتیاز شما ثبت می‌شود — مشروط به یک تماشای واقعی و تکمیل‌شدهٔ AdTube در همین روز.';
+                closeBtn.style.display = 'block';
+            }
+        }, 1000);
+    })
+    .catch(err => {
+        title.innerText = 'ویدیو بارگذاری نشد';
+        body.innerHTML = 'برای دریافت پاداش XP روزانه، از هاب AdTube یک ویدیو را واقعاً تماشا کنید؛ سپس این مودال دوباره در دسترس است.';
+        icon.innerText = 'error';
+        closeBtn.style.display = 'block';
+        closeBtn.innerText = 'بستن';
+    });
+}
+function closeDashRewardModal() {
+    const btn = document.getElementById('dashRewardCloseBtn');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'در حال ثبت در سرور...';
+    }
+    fetch('<?= e(url('/adtube/claim-boost')) ?>', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || ''
+        }
+    })
+    .then(res => res.json())
+    .then(data => {
+        document.getElementById('dashRewardModalWrap').style.opacity = '0';
+        document.getElementById('dashRewardModalWrap').style.pointerEvents = 'none';
+        alert(data.message || 'پاداش XP شما ثبت شد.');
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = 'بستن و دریافت پاداش XP';
+        }
+    })
+    .catch(err => {
+        document.getElementById('dashRewardModalWrap').style.opacity = '0';
+        document.getElementById('dashRewardModalWrap').style.pointerEvents = 'none';
+        alert('خطا در ثبت پاداش؛ لطفاً اتصال خود را بررسی و دوباره تلاش کنید.');
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = 'بستن و دریافت پاداش XP';
+        }
+    });
+}
+</script>
 
 <!-- ══ ROW 1: KPI Cards ══ -->
 <div class="kpi-row">
@@ -108,11 +433,11 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
     <div class="kc-lbl">موجودی کیف پول</div>
     <div class="w-body">
       <div class="w-row">
-        <div class="w-left"><div class="w-cic irt">﷼</div><div><div class="w-cn">تومان</div><div class="w-ca"><?= $walletBalance > 0 ? number_format($walletBalance) : '۰' ?></div></div></div>
+        <div class="w-left"><div class="w-cic irt">﷼</div><div><div class="w-cn">تومان</div><div class="w-ca"><?= $walletBalance > 0 ? fa_number(number_format($walletBalance)) : '۰' ?></div></div></div>
         <a href="<?= url('/wallet/deposit') ?>" class="w-plus ip" title="واریز"><span class="material-icons">add</span></a>
       </div>
       <div class="w-row">
-        <div class="w-left"><div class="w-cic usdt">$</div><div><div class="w-cn">تتر (USDT)</div><div class="w-ca usdt"><?= number_format($walletBalanceUsdt, 2) ?></div></div></div>
+        <div class="w-left"><div class="w-cic usdt">$</div><div><div class="w-cn">تتر (USDT)</div><div class="w-ca usdt"><?= fa_number(number_format($walletBalanceUsdt, 2)) ?></div></div></div>
         <a href="<?= url('/wallet/deposit') ?>" class="w-plus up" title="واریز تتر"><span class="material-icons">add</span></a>
       </div>
     </div>
@@ -120,18 +445,46 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
 
   <!-- Tasks -->
   <div class="kc kc-t">
-    <div class="kc-top"><div class="kc-ic"><span class="material-icons">task_alt</span></div><div class="kc-bdg bd-gn"><span class="bd-dot"></span><?= $tasksPending > 0 ? $tasksPending.' در انتظار' : 'به‌روز' ?></div></div>
+    <div class="kc-top"><div class="kc-ic"><span class="material-icons">task_alt</span></div><div class="kc-bdg bd-gn"><span class="bd-dot"></span><?= $tasksPending > 0 ? fa_number($tasksPending).' در انتظار' : 'به‌روز' ?></div></div>
     <div class="kc-lbl">تسک‌ها و درآمد</div>
-    <div class="t-inc"><?= number_format($tasksEarned ?: 0) ?><span>تومان</span></div>
+    <div class="t-inc"><?= fa_number(number_format($tasksEarned ?: 0)) ?><span>تومان</span></div>
     <div class="t-stats">
-      <div class="ts"><div class="ts-n al"><?= number_format($tasksTotal) ?></div><div class="ts-l">کل تسک</div></div>
-      <div class="ts"><div class="ts-n dn"><?= number_format($tasksCompleted) ?></div><div class="ts-l">انجام‌شده</div></div>
-      <div class="ts"><div class="ts-n pd"><?= number_format($tasksPending) ?></div><div class="ts-l">در انتظار</div></div>
+      <div class="ts"><div class="ts-n al"><?= fa_number(number_format($tasksTotal)) ?></div><div class="ts-l">کل تسک</div></div>
+      <div class="ts"><div class="ts-n dn"><?= fa_number(number_format($tasksCompleted)) ?></div><div class="ts-l">انجام‌شده</div></div>
+      <div class="ts"><div class="ts-n pd"><?= fa_number(number_format($tasksPending)) ?></div><div class="ts-l">در انتظار</div></div>
     </div>
     <div class="t-bar">
-      <div class="t-bar-bg"><div class="t-bar-fill" style="width:<?= e($taskSuccess) ?>%"></div></div>
-      <div class="t-bar-lbl">نرخ موفقیت <strong><?= e($taskSuccess) ?>%</strong></div>
+      <!-- H-09 (بخش ۳۲): --progress به‌صورت inline (رویکرد یکسان در هر دو داشبورد) --
+           قبلاً data-progress بود ولی هیچ JS آن را به CSS var تبدیل نمی‌کرد → نوار خالی. -->
+      <div class="t-bar-bg"><div class="t-bar-fill progress-bar-fill" style="--progress: <?= (int)$taskSuccess ?>%"></div></div>
+      <div class="t-bar-lbl">نرخ موفقیت <strong><?= fa_number($taskSuccess) ?>%</strong></div>
     </div>
+  </div>
+
+    <!-- Level / XP KPI (🛡️ FIX-X145 — راند 37) -->
+  <div class="kc kc-lv">
+    <div class="kc-top"><div class="kc-ic"><span class="material-icons">workspace_premium</span></div>
+      <?php if ((float)$levelXpMultiplier > 1.0): ?>
+      <div class="kc-bdg bd-gd">ضریب XP ×<?= fa_number($levelXpMultiplier) ?></div>
+      <?php else: ?>
+      <div class="kc-bdg bd-on"><span class="bd-dot"></span><?= e($currentLevel) ?></div>
+      <?php endif; ?>
+    </div>
+    <div class="kc-lbl">امتیاز تجربی (XP)</div>
+    <div class="t-inc"><?= fa_number(number_format((float)$levelXp, 0)) ?><span>XP</span></div>
+    <div class="t-bar">
+      <!-- H-09 (بخش ۳۲): --progress inline برای نوار سطح. -->
+      <div class="t-bar-bg"><div class="t-bar-fill progress-bar-fill" style="--progress: <?= (int)max(0, min(100, (int)$levelProgress)) ?>%"></div></div>
+      <?php if (!empty($levelIsMax)): ?>
+      <!-- 🛡️ X192: سطح آخر = برچسب صادقانه، نه «تا سطح بعد ۱۰۰٪» -->
+      <div class="t-bar-lbl">به بالاترین سطح رسیده‌اید 🏆</div>
+      <?php else: ?>
+      <div class="t-bar-lbl">تا سطح بعد <strong><?= fa_number($levelProgress) ?>%</strong></div>
+      <?php endif; ?>
+    </div>
+    <a href="<?= url('/level') ?>" class="kpi-action kpi-action-blue" style="margin-top:10px;">
+      <span class="material-icons kpi-action-icon">emoji_events</span>صفحهٔ سطح و مزایا
+    </a>
   </div>
 
   <!-- Investment -->
@@ -150,6 +503,10 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
       <?php
         $invProfit = (float)($activeInvestment->profit_amount ?? $activeInvestment->expected_profit ?? 0);
         $invAmount = (float)($activeInvestment->amount ?? 0);
+        // FIX-CYB (بچ تومان): ارز ویجت سرمایه‌گذاری داشبورد = ارز خودِ رکورد
+        // (ستون currency؛ legacy → usdt) — هم‌الگو با FIX-R7 در ویوی سرمایه‌گذاری.
+        $invCur = function_exists('investment_currency_of') ? investment_currency_of($activeInvestment) : 'usdt';
+        $invCurLabel = function_exists('currency_label') ? currency_label($invCur) : ($invCur === 'usdt' ? 'تتر' : 'تومان');
         $invProfitSign = $invProfit >= 0 ? '+' : '';
         $invProfitColor = $invProfit >= 0 ? '#4ade80' : '#f87171';
         $invEndDate = $activeInvestment->end_date ?? $activeInvestment->expire_date ?? null;
@@ -160,11 +517,11 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
         <div class="inv-kc-row">
           <div class="inv-kc-item">
             <div class="inv-kc-lbl">مبلغ سرمایه</div>
-            <div class="inv-kc-val"><?= number_format($invAmount) ?><span>تومان</span></div>
+            <div class="inv-kc-val"><?= fa_number(number_format($invAmount)) ?><span><?= $invCurLabel ?></span></div>
           </div>
           <div class="inv-kc-item">
             <div class="inv-kc-lbl">سود / زیان</div>
-            <div class="inv-kc-val" style="color:<?= $invProfitColor ?>"><?= $invProfitSign ?><?= number_format($invProfit) ?><span>تومان</span></div>
+            <div class="inv-kc-val investment-value <?= $invProfit >= 0 ? 'text-green' : 'text-red' ?>"><?= $invProfitSign ?><?= fa_number(number_format($invProfit)) ?><span><?= $invCurLabel ?></span></div>
           </div>
         </div>
         <?php if($invEndDate): ?>
@@ -172,11 +529,11 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
         <?php endif; ?>
       </div>
     <?php else: ?>
-      <div style="padding:10px 12px">
-        <div style="font-size:9.5px;color:rgba(255,255,255,.42);font-weight:600;margin-bottom:3px">پلن فعالی ندارید</div>
-        <div style="font-size:17px;font-weight:900;color:rgba(255,255,255,.18);margin-bottom:8px">---</div>
-        <a href="<?= url('/investment') ?>" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;background:rgba(96,165,250,.15);border:1px solid rgba(96,165,250,.25);border-radius:6px;color:#60a5fa;font-size:10px;font-weight:800;text-decoration:none">
-          <span class="material-icons" style="font-size:12px">add_circle</span>شروع سرمایه‌گذاری
+        <div class="inv-empty">
+        <div class="inv-empty-label">پلن فعالی ندارید</div>
+        <div class="inv-empty-value">---</div>
+        <a href="<?= url('/investment') ?>" class="kpi-action kpi-action-blue">
+          <span class="material-icons kpi-action-icon">add_circle</span>شروع سرمایه‌گذاری
         </a>
       </div>
     <?php endif; ?>
@@ -190,6 +547,9 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
     <div class="lot-box">
       <div class="lot-hd"><span class="material-icons">timer</span>زمان باقی‌مانده</div>
       <div class="lot-cd">
+        <?php /* FIX-T4D-06: واحد «روز» — راندهای هفتگی >۲۴ساعت قبلاً روزها را می‌انداختند (00:00:00 گمراه‌کننده) */ ?>
+        <div class="lot-u"><span class="lot-n" id="lotD">00</span><span class="lot-ul">روز</span></div>
+        <span class="lot-sep">و</span>
         <div class="lot-u"><span class="lot-n" id="lotH">00</span><span class="lot-ul">ساعت</span></div>
         <span class="lot-sep">:</span>
         <div class="lot-u"><span class="lot-n" id="lotM">00</span><span class="lot-ul">دقیقه</span></div>
@@ -199,90 +559,90 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
       <div class="lot-st lst-on" id="lotSt"><span class="lot-dot"></span>ثبت‌نام فعال است</div>
     </div>
     <?php else: ?>
-    <div style="padding:10px 12px">
-      <div style="font-size:10px;color:rgba(255,255,255,.4);font-weight:600;margin-bottom:8px">لاتاری فعالی وجود ندارد</div>
-      <a href="<?= url('/lottery') ?>" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;background:rgba(245,197,24,.12);border:1px solid rgba(245,197,24,.2);border-radius:6px;color:#F5C518;font-size:10px;font-weight:800;text-decoration:none">
-        <span class="material-icons" style="font-size:12px">confirmation_number</span>مشاهده
-      </a>
+        <div class="lot-empty">
+        <div class="lottery-empty">لاتاری فعالی وجود ندارد</div>
+        <a href="<?= url('/lottery') ?>" class="lottery-action lottery-action-gold">
+          <span class="material-icons lottery-action-icon">confirmation_number</span>مشاهده
+        </a>
     </div>
     <?php endif; ?>
   </div>
 </div>
 
 <!-- ══ ROW 2: Chart + Vote ══ -->
-<div class="db-r2" style="margin-bottom:14px">
+<div class="db-r2">
   <!-- نمودار -->
   <div class="wc">
     <div class="ctabs-w">
       <div class="ctabs">
-        <button class="ctab on" onclick="stab(this,'inc')">درآمد</button>
-        <button class="ctab"    onclick="stab(this,'tsk')">تسک‌ها</button>
-        <button class="ctab"    onclick="stab(this,'plt')">پلتفرم</button>
-        <button class="ctab"    onclick="stab(this,'dep')">مالی</button>
+        <button class="ctab on" data-tab="inc">درآمد</button>
+        <button class="ctab"    data-tab="tsk">تسک‌ها</button>
+        <button class="ctab"    data-tab="plt">پلتفرم</button>
+        <button class="ctab"    data-tab="dep">مالی</button>
       </div>
       <a href="<?= url('/wallet/history') ?>" class="sml">بیشتر<span class="material-icons">arrow_back_ios</span></a>
     </div>
-    <div style="width:100%;box-sizing:border-box;">
-      <div id="ch-inc" style="position:relative;width:100%;height:320px;"><canvas id="cInc" style="display:block;"></canvas></div>
-      <div id="ch-tsk" style="display:none;position:relative;width:100%;height:320px;"><canvas id="cTsk" style="display:block;"></canvas></div>
-      <div id="ch-plt" style="display:none;position:relative;width:100%;height:320px;"><canvas id="cPlt" style="display:block;"></canvas></div>
-      <div id="ch-dep" style="display:none;position:relative;width:100%;height:320px;"><canvas id="cDep" style="display:block;"></canvas></div>
+    <div class="chart-container">
+      <div id="ch-inc" class="chart-tab-container"><canvas id="cInc"></canvas></div>
+      <div id="ch-tsk" class="chart-tab-container hidden"><canvas id="cTsk"></canvas></div>
+      <div id="ch-plt" class="chart-tab-container hidden"><canvas id="cPlt"></canvas></div>
+      <div id="ch-dep" class="chart-tab-container hidden"><canvas id="cDep"></canvas></div>
     </div>
     <div class="chart-strip">
-      <div class="cs-item"><div class="cs-v up"><?= number_format($totalEarnings ?: $tasksEarned) ?></div><div class="cs-l">کل درآمد</div></div>
-      <div class="cs-item"><div class="cs-v"><?= number_format($tasksCompleted) ?></div><div class="cs-l">تسک انجام‌شده</div></div>
-      <div class="cs-item"><div class="cs-v up"><?= number_format($walletBalanceUsdt,2) ?></div><div class="cs-l">موجودی USDT</div></div>
-      <div class="cs-item"><div class="cs-v"><?= number_format($referralCount) ?></div><div class="cs-l">زیرمجموعه</div></div>
+      <div class="cs-item"><div class="cs-v up"><?= fa_number(number_format($totalEarnings ?: $tasksEarned)) ?></div><div class="cs-l">کل درآمد</div></div>
+      <div class="cs-item"><div class="cs-v"><?= fa_number(number_format($tasksCompleted)) ?></div><div class="cs-l">تسک انجام‌شده</div></div>
+      <div class="cs-item"><div class="cs-v up"><?= fa_number(number_format($walletBalanceUsdt,2)) ?></div><div class="cs-l">موجودی USDT</div></div>
+      <div class="cs-item"><div class="cs-v"><?= fa_number(number_format($referralCount)) ?></div><div class="cs-l">زیرمجموعه</div></div>
     </div>
   </div>
 
   <!-- ستون کنار: رأی‌گیری -->
-  <div class="db-col" style="gap:0">
-    <div class="wc" style="flex:1">
+  <div class="db-col db-col-gap-none">
+    <div class="wc">
       <div class="wc-h"><h6><span class="material-icons">how_to_vote</span>رأی‌گیری روزانه</h6></div>
       <?php
+        // M-15c (بخش ۳۲): آمار نمونهٔ رأی‌گیری حذف شد — وقتی دوره‌ای فعال نیست
+        // دیگر اعداد ساختگی («۱۲ رأی»، «۳۴ رأی» …) با برچسب «داده نمونه» دیده
+        // نمی‌شود؛ بلوک آمار فقط با دادهٔ واقعی رندر می‌شود.
         $voteIsSample = !$lotteryRound && !$todayDailyNumber;
-        $sampleVoteCounts = ['0'=>12,'1'=>34,'2'=>8,'3'=>45,'4'=>21,'5'=>67,'6'=>15,'7'=>29,'8'=>53,'9'=>41];
-        $sampleTotalVotes = array_sum($sampleVoteCounts);
-        $displayVoteCounts = $voteIsSample ? $sampleVoteCounts : $todayVoteCounts;
-        $displayTotalVotes = $voteIsSample ? $sampleTotalVotes : $totalDailyVotes;
+        $displayVoteCounts = $todayVoteCounts;
+        $displayTotalVotes = $totalDailyVotes;
       ?>
-      <div class="vote-body" style="padding:10px 12px">
+      <div class="vote-body">
         <?php if($voteIsSample): ?>
-          <div style="font-size:.73rem;color:var(--sub);font-weight:600;margin-bottom:7px">عدد خوش‌شانس امروز را انتخاب کنید</div>
-          <div class="vote-nums" id="voteButtons" style="gap:5px">
+          <div class="vote-title">عدد خوش‌شانس امروز را انتخاب کنید</div>
+          <div class="vote-nums vote-num-gap" id="voteButtons">
             <?php for($n=0; $n<=9; $n++): ?>
             <button class="vn" data-num="<?= $n ?>" data-inactive="1"><?= $n ?></button>
             <?php endfor; ?>
           </div>
-          <div style="font-size:.68rem;color:var(--muted);margin-top:6px;text-align:center">رأی‌گیری فعالی در جریان نیست</div>
+          <div class="vote-message">رأی‌گیری فعالی در جریان نیست</div>
         <?php elseif($userTodayVote): ?>
-          <div class="vote-done-msg"><span class="material-icons">check_circle</span>رأی شما: <strong style="font-size:1rem;margin-right:4px"><?= e($userTodayVote->voted_number) ?></strong> ثبت شد!</div>
+          <div class="vote-done-msg"><span class="material-icons">check_circle</span>رأی شما: <strong class="vote-done-num"><?= e($userTodayVote->voted_number) ?></strong> ثبت شد!</div>
         <?php elseif($todayDailyNumber): ?>
-          <div style="font-size:.73rem;color:var(--sub);font-weight:600;margin-bottom:7px">عدد خوش‌شانس امروز را انتخاب کنید</div>
-          <div class="vote-nums" id="voteButtons" style="gap:5px">
+          <div class="vote-title">عدد خوش‌شانس امروز را انتخاب کنید</div>
+          <div class="vote-nums vote-num-gap" id="voteButtons">
             <?php for($n=0; $n<=9; $n++): ?>
             <button class="vn" data-num="<?= e($n) ?>"><?= e($n) ?></button>
             <?php endfor; ?>
           </div>
-          <div id="voteMsg" style="display:none;font-size:.72rem;color:var(--muted);margin-top:4px"></div>
+          <div id="voteMsg" class="vote-message"></div>
         <?php else: ?>
-          <div style="font-size:.73rem;color:var(--sub);font-weight:600;margin-bottom:7px">عدد خوش‌شانس امروز را انتخاب کنید</div>
-          <div class="vote-nums" id="voteButtons" style="gap:5px">
+          <div class="vote-title">عدد خوش‌شانس امروز را انتخاب کنید</div>
+          <div class="vote-nums vote-num-gap" id="voteButtons">
             <?php for($n=0; $n<=9; $n++): ?>
             <button class="vn" data-num="<?= $n ?>" data-inactive="2"><?= $n ?></button>
             <?php endfor; ?>
           </div>
         <?php endif; ?>
-        <?php if($displayTotalVotes > 0): ?>
-        <div class="vote-result" style="margin-top:8px">
-          <div class="vote-result-title"><span class="material-icons">bar_chart</span>آمار امروز (<?= number_format($displayTotalVotes) ?> رأی)</div>
+        <?php if(!$voteIsSample && $displayTotalVotes > 0): ?>
+        <div class="vote-result">
+          <div class="vote-result-title"><span class="material-icons">bar_chart</span>آمار امروز (<?= fa_number(number_format($displayTotalVotes)) ?> رأی)</div>
           <?php for($n=0; $n<=9; $n++): $cnt=$displayVoteCounts[(string)$n]??0; $pct=$displayTotalVotes>0?round($cnt/$displayTotalVotes*100):0; ?>
-          <div class="vr-bar-row"><span class="vr-num"><?= $n ?></span><div class="vr-bar-bg"><div class="vr-bar-fill" style="width:<?= $pct ?>%"></div></div><span class="vr-cnt"><?= $cnt ?></span><span class="vr-pct"><?= $pct ?>%</span></div>
+          <div class="vr-bar-row"><span class="vr-num"><?= $n ?></span><div class="vr-bar-bg"><div class="vr-bar-fill vr-bar-fill-var" style="--progress: <?= (int)$pct ?>%"></div></div><span class="vr-cnt"><?= fa_number($cnt) ?></span><span class="vr-pct"><?= fa_number($pct) ?>%</span></div>
           <?php endfor; ?>
         </div>
         <?php endif; ?>
-        <?php if($voteIsSample): ?><div class="s-note" style="margin-top:4px"><span class="material-icons">info</span>داده نمونه</div><?php endif; ?>
       </div>
     </div>
   </div>
@@ -300,15 +660,35 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
     $lhPrizeTxt    = $lotteryRound->prize_description ?? $lotteryRound->prize_text ?? '';
     $lhRoundNum    = $lotteryRound->round_number ?? $lotteryRound->id ?? '—';
   }
-  if(!$lhHasData){ $lhParticipants=248; $lhUserTickets=0; $lhPrize=5000000; $lhRoundNum='نمونه'; }
-  $lhPrizeDisplay = $lhPrize >= 1000000 ? number_format($lhPrize/1000000,1).'M' : ($lhPrize > 0 ? number_format($lhPrize/1000).'K' : ($lhPrizeTxt ? mb_substr($lhPrizeTxt,0,8) : '🎁'));
+  // M-15c (بخش ۳۲): آمار ساختگی حذف شد — قبلاً بدون دورهٔ فعال، ۲۴۸ شرکت‌کننده
+  // و جایزهٔ ۵ میلیون با برچسب «داده نمونه» به کاربر واقعی نشان داده می‌شد؛
+  // اکنون حالت خالی صادقانه رندر می‌شود (بلوک if/else پایین).
+  // FIX-CYB (بچ تومان): ارز جایزهٔ هیرو لاتاری = ارز خودِ دوره (ستون currency؛
+  // نمونهٔ نمایشی → ارز فعال). برچسب «تومان» هاردک حذف شد.
+  $lhCur = $lotteryRound ? strtolower(trim((string)($lotteryRound->currency ?? ''))) : '';
+  $lhCurLabel = function_exists('currency_label') ? currency_label($lhCur !== '' ? $lhCur : null) : 'تومان';
+  $lhPrizeDisplay = $lhPrize >= 1000000 ? fa_number(number_format($lhPrize/1000000,1)).'M' : ($lhPrize > 0 ? fa_number(number_format($lhPrize/1000)).'K' : ($lhPrizeTxt ? mb_substr($lhPrizeTxt,0,8) : '🎁'));
 ?>
-<div class="lhero" onclick="window.location='<?= url('/lottery') ?>'">
+<?php if(!$lhHasData): ?>
+<div class="lhero" data-href="<?= url('/lottery') ?>">
+  <div class="lhero-label"><span class="material-icons">casino</span>قرعه‌کشی هفتگی</div>
+  <div class="lhero-empty">
+    <span class="material-icons lhero-empty-icon" aria-hidden="true">event_busy</span>
+    <div class="lhero-empty-title">قرعه‌کشی فعالی در جریان نیست</div>
+    <div class="lhero-empty-sub">آمار دورهٔ بعدی پس از شروع ثبت‌نام همین‌جا نمایش داده می‌شود</div>
+    <a href="<?= url('/lottery') ?>" class="lhero-cta">
+      <span>مشاهدهٔ لاتاری</span>
+      <span class="material-icons">arrow_back_ios</span>
+    </a>
+  </div>
+</div>
+<?php else: ?>
+<div class="lhero" data-href="<?= url('/lottery') ?>">
   <div class="lhero-label"><span class="material-icons">casino</span>قرعه‌کشی هفتگی<span class="lhero-round">رند #<?= e($lhRoundNum) ?></span></div>
   <div class="lhero-row">
     <div class="lhero-item">
       <span class="material-icons lhero-ic-purple">people</span>
-      <div class="lhero-val"><?= number_format($lhParticipants) ?></div>
+      <div class="lhero-val"><?= fa_number(number_format($lhParticipants)) ?></div>
       <div class="lhero-lbl">شرکت‌کننده</div>
     </div>
     <div class="lhero-sep"></div>
@@ -321,33 +701,35 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
     <div class="lhero-item">
       <span class="material-icons lhero-ic-gold">emoji_events</span>
       <div class="lhero-val lhero-gold"><?= e($lhPrizeDisplay) ?></div>
-      <div class="lhero-lbl"><?= $lhPrize > 0 ? 'جایزه (تومان)' : 'جایزه' ?></div>
+      <div class="lhero-lbl"><?= $lhPrize > 0 ? 'جایزه (' . $lhCurLabel . ')' : 'جایزه' ?></div>
     </div>
     <div class="lhero-sep"></div>
-    <a href="<?= url('/lottery') ?>" class="lhero-cta" onclick="event.stopPropagation()">
+    <a href="<?= url('/lottery') ?>" class="lhero-cta">
       <span><?= $lhUserTickets > 0 ? 'مشاهده' : 'شرکت کنید' ?></span>
       <span class="material-icons">arrow_back_ios</span>
     </a>
   </div>
 </div>
+<?php endif; ?>
 
 <!-- ══ ROW 3: دوستونه - تسک‌های پیشنهادی + آخرین کمپین‌ها ══ -->
-<div class="db-r4" style="margin-bottom:14px">
+<div class="db-r4">
   <!-- تسک‌های پیشنهادی -->
   <div class="wc">
     <div class="wc-h"><h6><span class="material-icons">bolt</span>تسک‌های پیشنهادی</h6><a href="<?= url('/tasks') ?>" class="sml">همه</a></div>
+    <?php /* FIX R24-F6: تسک‌های ثابت نمایشی‌اند، نه دادهٔ واقعی */ ?><div class="s-note"><span class="material-icons">info</span>داده نمونه</div>
     <div class="task-list">
       <?php
       $taskSamples=[
-        ['فالو اینستاگرام @techpage','camera_alt','#E1306C',15200],
-        ['ویو ویدیو یوتیوب','play_circle','#FF0000',20000],
-        ['عضویت کانال تلگرام','send','#0088cc',11000],
-        ['ریتوییت توییتر','flutter_dash','#1DA1F2',8500],
+        ['فالو اینستاگرام @techpage','camera_alt','#E1306C',15200,'instagram'],
+        ['ویو ویدیو یوتیوب','play_circle','#FF0000',20000,'youtube'],
+        ['عضویت کانال تلگرام','send','#0088cc',11000,'telegram'],
+        ['ریتوییت توییتر','flutter_dash','#1DA1F2',8500,'twitter'],
       ];
       foreach($taskSamples as $ts): ?>
       <div class="task-item">
-        <div class="task-pl"><span class="material-icons" style="color:<?= $ts[2] ?>;font-size:17px"><?= $ts[1] ?></span></div>
-        <div class="task-d"><div class="task-ttl"><?= $ts[0] ?></div><div class="task-rw">+<?= number_format($ts[3]) ?> تومان</div></div>
+        <div class="task-icon <?= e($platformTextMap[$ts[4] ?? 'other'] ?? 'text-other') ?>"><span class="material-icons"><?= $ts[1] ?></span></div>
+        <div class="task-d"><div class="task-ttl"><?= $ts[0] ?></div><div class="task-rw">+<?= fa_number(number_format($ts[3])) ?> تومان</div></div>
         <a href="<?= url('/tasks') ?>" class="task-btn">انجام</a>
       </div>
       <?php endforeach; ?>
@@ -357,10 +739,9 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
 
   <!-- آخرین کمپین‌ها -->
   <div class="wc">
-    <div class="wc-h"><h6><span class="material-icons">campaign</span>آخرین کمپین‌ها</h6><a href="<?= url('/advertiser') ?>" class="sml">همه</a></div>
+    <div class="wc-h"><h6><span class="material-icons">campaign</span>آخرین کمپین‌ها</h6><a href="<?= url('/ads') ?>" class="sml">همه</a></div>
     <div class="camp-list">
-      <?php foreach(array_slice($displayAds,0,4) as $ad):
-        $ad  = is_array($ad)?(object)$ad:$ad;
+      <?php foreach(array_slice(is_array($displayAds ?? null) ? $displayAds : [],0,4) as $ad):
         $plt = $ad->platform ?? 'other';
         $pic = $pIcons[$plt] ?? 'campaign';
         $pcl = $pColors[$plt] ?? '#9A9AB0';
@@ -368,12 +749,13 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
         [$sl,$sc,$sb,$sc2] = $stMap[$st] ?? ['فعال','var(--success)','transparent','ok'];
       ?>
       <div class="camp-item">
-        <div class="camp-ic" style="background:linear-gradient(135deg,<?= e($pcl) ?>,<?= e($pcl) ?>bb)"><span class="material-icons"><?= e($pic) ?></span></div>
-        <div style="flex:1">
+        <div class="camp-ic <?= e($platformClassMap[$plt] ?? 'gradient-other') ?>"><span class="material-icons"><?= e($pic) ?></span></div>
+        <div class="camp-info">
           <div class="camp-name"><?= e($ad->title ?? 'کمپین') ?></div>
           <div class="camp-sub"><?= e($ad->task_type ?? 'تبلیغات') ?></div>
           <?php if((float)($ad->remaining_budget??0) > 0): ?>
-          <div class="camp-amt"><?= number_format((float)$ad->remaining_budget) ?> تومان مانده</div>
+          <!-- FIX-CYB (بچ تومان): برچسب بودجهٔ باقی‌ماندهٔ کمپین = ارز خودِ آگهی (ads.currency) -->
+          <div class="camp-amt"><?= fa_number(number_format((float)$ad->remaining_budget)) ?> <?= function_exists('currency_label') ? currency_label(strtolower(trim((string)($ad->currency ?? 'irt')))) : 'تومان' ?> مانده</div>
           <?php else: ?><div class="camp-warn">بودجه تمام شده</div><?php endif; ?>
         </div>
         <span class="sdg <?= $sc2 ?>"><?= e($sl) ?></span>
@@ -381,29 +763,28 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
       <?php endforeach; ?>
     </div>
     <?php if($isSampleAds): ?><div class="s-note"><span class="material-icons">info</span>داده نمونه</div><?php endif; ?>
-    <div class="wc-f"><a href="<?= url('/user/ad-tasks/create') ?>"><span class="material-icons">add_circle</span>کمپین جدید</a></div>
+    <div class="wc-f"><a href="<?= url('/ads/create') ?>"><span class="material-icons">add_circle</span>کمپین جدید</a></div>
   </div>
 </div>
 
 <!-- ══ ROW 4: سه‌ستونه - پیج‌های ثبت‌شده + آخرین تراکنش‌ها + تاریخچه تسک‌ها ══ -->
-<div class="db-r3" style="margin-bottom:14px">
+<div class="db-r3">
   <!-- پیج‌های ثبت‌شده -->
   <div class="wc">
     <div class="wc-h"><h6><span class="material-icons">share</span>پیج‌های ثبت‌شده</h6><a href="<?= url('/social-accounts') ?>" class="sml"><span class="material-icons">add</span>افزودن</a></div>
     <div class="page-list">
-      <?php foreach(array_slice($displayPages,0,3) as $pg):
-        $pg=is_array($pg)?(object)$pg:$pg;
+      <?php foreach(array_slice(is_array($displayPages ?? null) ? $displayPages : [],0,3) as $pg):
         $plt=$pg->platform??'instagram'; $pic=$pIcons[$plt]??'share'; $pcl=$pColors[$plt]??'#9A9AB0';
         $st=$pg->status??'pending'; [$sl,$sc,$sb,$sc2]=$stMap[$st]??['—','var(--muted)','transparent','wt'];
       ?>
       <div class="page-item">
-        <div class="page-ic" style="background:linear-gradient(135deg,<?= e($pcl) ?>,<?= e($pcl) ?>99)"><span class="material-icons"><?= e($pic) ?></span></div>
-        <div><div class="page-name">@<?= e($pg->username??'نام کاربری') ?></div><div class="page-sub"><?= number_format($pg->followers_count??0) ?> دنبال‌کننده</div><span class="page-st <?= $sc2 ?>"><span class="material-icons"><?= $sc2==='ok'?'verified':'schedule' ?></span><?= e($sl) ?></span></div>
+        <div class="page-ic <?= e($platformClassMap[$plt] ?? 'gradient-other') ?>"><span class="material-icons"><?= e($pic) ?></span></div>
+        <div><div class="page-name">@<?= e($pg->username??'نام کاربری') ?></div><div class="page-sub"><?= fa_number(number_format($pg->followers_count??0)) ?> دنبال‌کننده</div><span class="page-st <?= $sc2 ?>"><span class="material-icons"><?= $sc2==='ok'?'verified':'schedule' ?></span><?= e($sl) ?></span></div>
       </div>
       <?php endforeach; ?>
-      <div class="page-item" style="border-style:dashed;justify-content:center;flex-direction:column;align-items:center;gap:4px;cursor:pointer;min-height:56px;opacity:.6" onclick="window.location='<?= url('/social-accounts') ?>'">
-        <span class="material-icons" style="font-size:20px;color:var(--muted)">add_circle</span>
-        <span style="font-size:10px;color:var(--muted);font-weight:600">افزودن پیج جدید</span>
+      <div class="page-item page-add-item" data-href="<?= url('/social-accounts') ?>">
+        <span class="material-icons page-add-icon">add_circle</span>
+        <span class="page-add-text">افزودن پیج جدید</span>
       </div>
     </div>
     <?php if($isSamplePages): ?><div class="s-note"><span class="material-icons">info</span>داده نمونه</div><?php endif; ?>
@@ -414,18 +795,19 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
   <div class="wc">
     <div class="wc-h"><h6><span class="material-icons">receipt_long</span>آخرین تراکنش‌ها</h6><a href="<?= url('/wallet/history') ?>" class="sml"><span class="material-icons">arrow_back_ios</span>همه</a></div>
     <table class="xtbl">
-      <thead><tr><th>نوع</th><th>شناسه</th><th>مبلغ (تومان)</th><th>وضعیت</th></tr></thead>
+      <thead><tr><th>نوع</th><th>شناسه</th><th>مبلغ</th><th>وضعیت</th></tr></thead>
       <tbody>
-      <?php foreach(array_slice($displayTx,0,5) as $tx):
+      <?php foreach(array_slice(is_array($displayTx ?? null) ? $displayTx : [],0,5) as $tx):
         $ti  = $txMap[$tx->type??''] ?? ['تراکنش','payments','var(--muted)',true];
         $st  = $tx->status ?? 'pending';
         [$sl,$sc,$sb,$sc2] = $stMap[$st] ?? ['—','var(--muted)','transparent','wt'];
         $inc = $ti[3];
       ?>
       <tr>
-        <td><div style="display:flex;align-items:center;gap:5px"><span class="material-icons" style="font-size:13px;color:<?= e($ti[2]) ?>"><?= e($ti[1]) ?></span><span><?= e($ti[0]) ?></span></div></td>
-        <td style="font-size:.67rem;color:var(--muted);direction:ltr"><?= e(substr($tx->id??'—',0,8)) ?></td>
-        <td class="<?= $inc?'ap':'am' ?>"><?= $inc?'+':'-' ?><?= number_format((float)($tx->amount??0)) ?></td>
+        <td><div class="tx-cell"><span class="material-icons tx-cell-icon <?= e($txColorClassMap[$ti[2]] ?? 'text-muted') ?>"><?= e($ti[1]) ?></span><span><?= e($ti[0]) ?></span></div></td>
+        <td class="tx-id-cell"><?= e(substr($tx->id??'—',0,8)) ?></td>
+        <!-- FIX-CYB (بچ تومان): مبلغ هر تراکنش با ارز خودش (transactions.currency) -->
+        <td class="<?= $inc?'ap':'am' ?>"><?= $inc?'+':'-' ?><?= fa_number(number_format((float)($tx->amount??0))) ?> <small><?= function_exists('currency_code') ? currency_code(strtolower(trim((string)($tx->currency ?? 'irt')))) : 'IRT' ?></small></td>
         <td><span class="sdg <?= $sc2 ?>"><?= e($sl) ?></span></td>
       </tr>
       <?php endforeach; ?>
@@ -437,7 +819,7 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
 
   <!-- تاریخچه تسک‌ها -->
   <div class="wc">
-    <div class="wc-h"><h6><span class="material-icons">history</span>تاریخچه تسک‌ها</h6><a href="<?= url('/tasks/history') ?>" class="sml">همه</a></div>
+    <div class="wc-h"><h6><span class="material-icons">history</span>تاریخچه تسک‌ها</h6><a href="<?= url('/social-tasks/history') ?>" class="sml">همه</a></div>
     <?php
     $pHistColors=['instagram'=>'#E1306C','youtube'=>'#FF0000','telegram'=>'#0088cc','twitter'=>'#1DA1F2','tiktok'=>'#333','other'=>'#6B7280'];
     $pHistIcons=['instagram'=>'camera_alt','youtube'=>'play_circle','telegram'=>'send','twitter'=>'flutter_dash','tiktok'=>'music_video','other'=>'task_alt'];
@@ -455,20 +837,19 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
         $plt=$r[1]; $pic=$pHistIcons[$plt]??'task_alt'; $pcl=$pHistColors[$plt]??'#6B7280';
       ?>
       <div class="th-row">
-        <div class="th-pl" style="background:linear-gradient(135deg,<?= $pcl ?>,<?= $pcl ?>99)"><span class="material-icons"><?= $pic ?></span></div>
-        <div style="flex:1"><div class="th-name"><?= e($r[0]) ?></div><div class="th-type"><?= e($r[2]) ?></div></div>
-        <div style="text-align:left"><div class="th-amt">+<?= number_format($r[3]) ?></div><span class="sdg <?= $sc2 ?>" style="font-size:9px"><?= e($sl) ?></span></div>
+        <div class="th-pl <?= $platformClassMap[$r[1] ?? 'other'] ?? 'gradient-other' ?>"><span class="material-icons"><?= $pic ?></span></div>
+        <div class="th-info"><div class="th-name"><?= e($r[0]) ?></div><div class="th-type"><?= e($r[2]) ?></div></div>
+        <div class="th-amount-col"><div class="th-amt">+<?= fa_number(number_format($r[3])) ?></div><span class="sdg <?= $sc2 ?> badge-xs"><?= e($sl) ?></span></div>
       </div>
-      <?php endforeach; else: foreach(array_slice($recentTaskExecutions,0,4) as $te):
-        $te=is_array($te)?(object)$te:$te;
+      <?php endforeach; else: foreach(array_slice(is_array($recentTaskExecutions ?? null) ? $recentTaskExecutions : [],0,4) as $te):
         $st=$te->status??'pending';
         [$sl,$sc,$sb,$sc2]=$stMap[$st]??['—','var(--muted)','transparent','wt'];
         $plt=$te->platform??'other'; $pic=$pHistIcons[$plt]??'task_alt'; $pcl=$pHistColors[$plt]??'#6B7280';
       ?>
       <div class="th-row">
-        <div class="th-pl" style="background:linear-gradient(135deg,<?= e($pcl) ?>,<?= e($pcl) ?>99)"><span class="material-icons"><?= e($pic) ?></span></div>
-        <div style="flex:1"><div class="th-name"><?= e($te->ad_title??$te->task_title??'—') ?></div><div class="th-type"><?= e($te->task_type??'—') ?></div></div>
-        <div style="text-align:left"><div class="th-amt">+<?= number_format((float)($te->reward_amount??0)) ?></div><span class="sdg <?= $sc2 ?>" style="font-size:9px"><?= e($sl) ?></span></div>
+        <div class="th-pl <?= e($platformClassMap[$plt] ?? 'gradient-other') ?>"><span class="material-icons"><?= e($pic) ?></span></div>
+        <div class="th-info"><div class="th-name"><?= e($te->ad_title??$te->task_title??'—') ?></div><div class="th-type"><?= e($te->task_type??'—') ?></div></div>
+        <div class="th-amount-col"><div class="th-amt">+<?= fa_number(number_format((float)($te->reward_amount??0))) ?></div><span class="sdg <?= $sc2 ?> badge-xs"><?= e($sl) ?></span></div>
       </div>
       <?php endforeach; endif; ?>
     </div>
@@ -478,177 +859,11 @@ $lvEmoji     = $levelEmoji[$currentLevel] ?? '⭐';
 </div>
 
 <!-- Charts + JS -->
-<script src="<?= asset('assets/vendor/chartjs/chart.umd.min.js') ?>"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function(){
-  function isDark(){ return document.documentElement.getAttribute('data-theme') === 'dark'; }
-  function gc(){ return isDark()?'rgba(255,255,255,.06)':'rgba(0,0,0,.05)'; }
-  function tc(){ return isDark()?'#848E9C':'#9A9AB0'; }
-  Chart.defaults.font.family = "'Vazirmatn',Tahoma,sans-serif";
-  function grad(ctx,a,b){ var g=ctx.createLinearGradient(0,0,0,250); g.addColorStop(0,a); g.addColorStop(1,b); return g; }
-  var el, cx;
-
-  el=document.getElementById('cInc'); if(el){ cx=el.getContext('2d');
-    new Chart(el,{type:'line',data:{
-      labels:<?= json_encode($chartLabels ?: array_map(fn($i)=>"روز $i",range(1,30))) ?>,
-      datasets:[{label:'درآمد',data:<?= json_encode($chartData ?: array_fill(0,30,0)) ?>,
-        borderColor:'#C99A00',backgroundColor:grad(cx,'rgba(201,154,0,.35)','rgba(201,154,0,.01)'),
-        borderWidth:2,tension:0.42,fill:true,pointRadius:0,pointHoverRadius:5,pointBackgroundColor:'#C99A00',pointBorderWidth:2}]
-    },options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:10,right:6,bottom:6,left:4}},interaction:{mode:'index',intersect:false},
-      plugins:{legend:{display:false},tooltip:{rtl:true,backgroundColor:isDark()?'#2B3139':'#1A1A2E',titleColor:'#C99A00',bodyColor:'#fff',padding:8,cornerRadius:8,callbacks:{label:c=>' '+c.parsed.y.toLocaleString()+' تومان'}}},
-      scales:{x:{grid:{color:gc()},ticks:{font:{size:9},color:tc()}},y:{beginAtZero:true,grid:{color:gc()},ticks:{callback:v=>v>=1000?(v/1000)+'K':v,font:{size:9},color:tc()}}}}}); }
-
-  el=document.getElementById('cTsk'); if(el){ new Chart(el,{type:'bar',data:{
-    labels:['انجام‌شده','در انتظار','رد شده'],datasets:[{data:[<?= (int)$tasksCompleted ?>,<?= (int)$tasksPending ?>,<?= (int)$tasksRejected ?>],backgroundColor:['#18B95A','#C99A00','#E53E3E'],borderRadius:6,borderSkipped:false}]
-  },options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:10,right:6,bottom:2,left:4}},plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,grid:{color:gc()},ticks:{color:tc()}},x:{grid:{display:false},ticks:{color:tc()}}}}}); }
-
-  el=document.getElementById('cPlt'); if(el){ new Chart(el,{type:'doughnut',data:{
-    labels:<?= json_encode($platformLabels ?: ['اینستاگرام','یوتیوب','تلگرام']) ?>,datasets:[{data:<?= json_encode($platformData ?: [1,1,1]) ?>,backgroundColor:['#E1306C','#FF0000','#0088cc','#CC0000','#1DA1F2','#C99A00'],borderWidth:0,hoverOffset:4}]
-  },options:{responsive:true,maintainAspectRatio:false,layout:{padding:8},cutout:'62%',plugins:{legend:{position:'bottom',labels:{font:{size:9},padding:7,boxWidth:7,color:tc()}}}}}); }
-
-  el=document.getElementById('cDep'); if(el){ var net=<?= (int)($totalDeposits-$totalWithdraws) ?>;
-    new Chart(el,{type:'bar',data:{labels:['واریز','برداشت','موجودی خالص'],datasets:[{data:[<?= (int)$totalDeposits ?>,<?= (int)$totalWithdraws ?>,net],backgroundColor:['#18B95A','#E53E3E',net>=0?'#3B82F6':'#E53E3E'],borderRadius:6,borderSkipped:false}]},
-    options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:10,right:6,bottom:2,left:4}},plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,grid:{color:gc()},ticks:{color:tc()}},x:{grid:{display:false},ticks:{color:tc()}}}}}); }
-});
-
-function stab(btn,tab){
-  document.querySelectorAll('.ctab').forEach(b=>b.classList.remove('on')); btn.classList.add('on');
-  ['inc','tsk','plt','dep'].forEach(t=>{ var e=document.getElementById('ch-'+t); if(e) e.style.display=t===tab?'block':'none'; });
-}
-
-/* ── سیستم رأی‌گیری یکپارچه ── */
-(function(){
-
-  /* ─ toast از پایین ─ */
-  function showToast(msg, type){
-    var t = document.createElement('div');
-    t.className = 'vote-toast vote-toast-' + type;
-    t.innerHTML = '<span class="material-icons">' + (type==='success' ? 'check_circle' : type==='warn' ? 'info' : 'error') + '</span><span>' + msg + '</span>';
-    document.body.appendChild(t);
-    /* force reflow then animate in */
-    t.getBoundingClientRect();
-    t.classList.add('vt-show');
-    setTimeout(function(){
-      t.classList.remove('vt-show');
-      setTimeout(function(){ if(t.parentNode) t.parentNode.removeChild(t); }, 400);
-    }, 3500);
-  }
-
-  /* ─ modal تأییدیه ─ */
-  var modal = document.createElement('div');
-  modal.id = 'vcm';
-  modal.innerHTML =
-    '<div class="vcm-backdrop"></div>' +
-    '<div class="vcm-box">' +
-      '<div class="vcm-icon"><span class="material-icons">how_to_vote</span></div>' +
-      '<div class="vcm-title">تأیید رأی</div>' +
-      '<div class="vcm-body">آیا مطمئنید می‌خواهید به عدد <strong class="vcm-num" id="vcmNum"></strong> رأی بدهید؟</div>' +
-      '<div class="vcm-note">بعد از ثبت، رأی قابل تغییر نیست.</div>' +
-      '<div class="vcm-btns">' +
-        '<button class="vcm-btn-cancel" id="vcmCancel">انصراف</button>' +
-        '<button class="vcm-btn-confirm" id="vcmConfirm"><span class="material-icons">check_circle</span>بله، ثبت شود</button>' +
-      '</div>' +
-    '</div>';
-  document.body.appendChild(modal);
-
-  var _pendingNum = null;
-
-  function openModal(num){
-    _pendingNum = num;
-    document.getElementById('vcmNum').textContent = num;
-    modal.classList.add('vcm-open');
-    var box = modal.querySelector('.vcm-box');
-    box.style.cssText = 'transform:scale(.82);opacity:0;transition:none';
-    box.getBoundingClientRect();
-    box.style.cssText = 'transform:scale(1);opacity:1;transition:transform .24s cubic-bezier(.34,1.56,.64,1),opacity .18s';
-  }
-  function closeModal(){
-    var box = modal.querySelector('.vcm-box');
-    box.style.cssText = 'transform:scale(.82);opacity:0;transition:transform .18s,opacity .15s';
-    setTimeout(function(){ modal.classList.remove('vcm-open'); }, 180);
-    document.querySelectorAll('.vn').forEach(function(b){ b.classList.remove('sel'); });
-    _pendingNum = null;
-  }
-
-  modal.querySelector('.vcm-backdrop').addEventListener('click', closeModal);
-  document.getElementById('vcmCancel').addEventListener('click', closeModal);
-  document.getElementById('vcmConfirm').addEventListener('click', function(){
-    closeModal();
-    if(_pendingNum !== null) castVote(_pendingNum);
-  });
-
-  /* ─ بایند دکمه‌ها ─ */
-  document.querySelectorAll('.vn').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var inactive = this.getAttribute('data-inactive');
-      var num = parseInt(this.getAttribute('data-num'));
-      if(inactive === '1'){
-        showToast('رأی‌گیری فعالی در جریان نیست', 'warn');
-        return;
-      }
-      if(inactive === '2'){
-        showToast('عدد امروز هنوز تعیین نشده است', 'warn');
-        return;
-      }
-      document.querySelectorAll('.vn').forEach(function(b){ b.classList.remove('sel'); });
-      this.classList.add('sel');
-      openModal(num);
-    });
-  });
-
-  /* ─ ارسال رأی ─ */
-  <?php if($lotteryRound && $todayDailyNumber && !$userTodayVote): ?>
-  function castVote(num){
-    document.querySelectorAll('.vn').forEach(function(b){ b.disabled = true; });
-    var msg = document.getElementById('voteMsg');
-    if(msg){ msg.style.display='block'; msg.textContent='در حال ثبت رأی...'; }
-    fetch('<?= url('/user/lottery/vote') ?>', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json','X-CSRF-Token': window.csrfToken || (document.querySelector('meta[name="csrf-token"]')||{}).content || ''},
-      body: JSON.stringify({round_id:<?= (int)($lotteryRound->id??0) ?>, voted_number:num, daily_number_id:<?= (int)($todayDailyNumber->id??0) ?>})
-    })
-    .then(function(r){ return r.json(); })
-    .then(function(data){
-      if(data.success){
-        var wrap = document.getElementById('voteButtons');
-        if(wrap) wrap.innerHTML = '<div class="vote-done-msg"><span class="material-icons">check_circle</span>رأی شما (<strong style="font-size:1.1rem;margin-right:4px">' + num + '</strong>) ثبت شد!</div>';
-        if(msg) msg.style.display='none';
-        showToast('رأی شما به عدد ' + num + ' با موفقیت ثبت شد 🎯', 'success');
-      } else {
-        if(msg) msg.textContent = data.message || 'خطا در ثبت رأی';
-        document.querySelectorAll('.vn').forEach(function(b){ b.disabled = false; });
-        showToast(data.message || 'خطا در ثبت رأی', 'error');
-      }
-    })
-    .catch(function(){
-      if(msg) msg.textContent = 'خطا در اتصال';
-      document.querySelectorAll('.vn').forEach(function(b){ b.disabled = false; });
-      showToast('خطا در اتصال به سرور', 'error');
-    });
-  }
-  <?php else: ?>
-  function castVote(num){ showToast('رأی‌گیری در این لحظه فعال نیست', 'warn'); }
-  <?php endif; ?>
-
-})();
-
-<?php if($lotteryRound && !empty($lotteryRound->end_date)): ?>
-(function(){
-  var end=<?= e(strtotime($lotteryRound->end_date)) ?>;
-  var H=document.getElementById('lotH'),M=document.getElementById('lotM'),S=document.getElementById('lotS'),st=document.getElementById('lotSt');
-  if(!H) return;
-  function p(n){return String(n).padStart(2,'0');}
-  function tick(){
-    var s=end-Math.floor(Date.now()/1000);
-    if(s<=0){H.textContent=M.textContent=S.textContent='00';if(st){st.className='lot-st lst-off';st.innerHTML='<span class="lot-dot"></span>زمان پایان یافت';}return;}
-    H.textContent=p(Math.floor(s%86400/3600)); M.textContent=p(Math.floor(s%3600/60)); S.textContent=p(s%60);
-  }
-  tick(); setInterval(tick,1000);
-})();
-<?php endif; ?>
-</script>
 
 <?php
 $content = ob_get_clean();
+$scripts = '<script id="user-dashboard-data" type="application/json" nonce="' . e($cspNonce ?? '') . '">' . json_encode($viewData, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . '</script>' . "\n"
+         . '<script nonce="' . e($cspNonce ?? '') . '" src="' . asset('assets/vendor/chartjs/chart.umd.min.js') . '"></script>' . "\n"
+         . '<script nonce="' . e($cspNonce ?? '') . '" src="' . asset('assets/js/views/user/dashboard.js') . '"></script>';
 include view_path('layouts.user');
 ?>
