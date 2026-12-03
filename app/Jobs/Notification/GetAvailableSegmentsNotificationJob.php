@@ -6,7 +6,8 @@ use App\Contracts\JobInterface;
 
 class GetAvailableSegmentsNotificationJob implements JobInterface
 {
-    public function handle(): array
+    /** @return array<string, mixed> */
+public function handle(): array
     {
 
         return [

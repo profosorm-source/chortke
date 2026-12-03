@@ -6,7 +6,16 @@ use App\Contracts\JobInterface;
 
 class DispatchNotificationJob implements JobInterface
 {
-    public function handle(
+    private \App\Services\Notification\NotificationDispatcher $dispatcher;
+
+    public function __construct(\App\Services\Notification\NotificationDispatcher $dispatcher)
+    {
+        $this->dispatcher = $dispatcher;
+    }
+
+    /** @param array<string, mixed> $data */
+    /** @param array<string, mixed> $data */
+public function handle(
         string $channel,
         int $userId,
         string $title,

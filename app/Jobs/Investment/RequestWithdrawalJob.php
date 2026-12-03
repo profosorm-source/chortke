@@ -18,36 +18,40 @@ class RequestWithdrawalJob
         $this->withdrawalModel = $withdrawalModel;
 }
 
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
     public function handle(int $userId, array $data): array
     {
-        $request = new RequestWithdrawalRequest($data);
+        $request = new \App\Validators\Requests\RequestWithdrawalRequest($data);
         $validated = $request->validateOrFail();
 
         try {
             $this->db->beginTransaction();
-            $amount = 0;
+            $amount = '0';
             $withdrawType = $validated['withdrawal_type'] ?? \App\Models\InvestmentWithdrawal::TYPE_PROFIT_ONLY;
 
-            $investment = $this->db->query("SELECT * FROM investments WHERE user_id = ? AND status = ? FOR UPDATE", [$userId, \App\Models\Investment::STATUS_ACTIVE])->fetch(\PDO::FETCH_OBJ);
+            $investment = $this->db->fetch("SELECT * FROM investments WHERE user_id = ? AND status = ? FOR UPDATE", [$userId, \App\Models\Investment::STATUS_ACTIVE]);
             if (!$investment) {
                 throw new \Core\Exceptions\EntityNotFoundException('سرمایه‌گذاری فعالی ندارید.');
             }
 
             $canWithdraw = $this->investmentModel->canWithdraw($userId);
             if (!$canWithdraw['allowed']) {
-                throw new \Core\Exceptions\InvalidStateException($canWithdraw['reason']);
+                throw new \Core\Exceptions\InvalidStateException(str_value($canWithdraw['reason'] ?? 'برداشت در وضعیت فعلی مجاز نیست.'));
             }
 
             if ($this->withdrawalModel->hasPending($userId)) {
                 throw new \Core\Exceptions\InvalidStateException('شما یک درخواست برداشت در حال بررسی دارید.');
             }
 
-            $currentBalance = (float)$investment->current_balance;
-            $originalAmount = (float)$investment->amount;
+            $currentBalance = (string)$investment->current_balance;
+            $originalAmount = (string)$investment->amount;
 
             if ($withdrawType === \App\Models\InvestmentWithdrawal::TYPE_PROFIT_ONLY) {
-                $profit = $currentBalance - $originalAmount;
-                if ($profit <= 0) {
+                $profit = bcsub($currentBalance, $originalAmount, 8);
+                if (bccomp($profit, '0', 8) <= 0) {
                     throw new \Core\Exceptions\BusinessException('سودی برای برداشت وجود ندارد. موجودی فعلی کمتر یا برابر سرمایه اولیه است.');
                 }
                 $amount = $profit;
@@ -55,8 +59,8 @@ class RequestWithdrawalJob
                 $amount = $currentBalance;
             }
 
-            $newBalance = $currentBalance - $amount;
-            if ($newBalance < 0) {
+            $newBalance = bcsub($currentBalance, (string)$amount, 8);
+            if (bccomp($newBalance, '0', 8) < 0) {
                 throw new \Core\Exceptions\InsufficientBalanceException('موجودی کافی برای برداشت وجود ندارد.');
             }
 
@@ -64,7 +68,13 @@ class RequestWithdrawalJob
                 'investment_id'   => $investment->id,
                 'user_id'         => $userId,
                 'amount'          => $amount,
-                'withdrawal_type' => $withdrawType,
+                // X316 — راند ۸۲: ارث‌بری ارز از سرمایه‌گذاری مبدأ (SELECT * شامل
+                // currency است). بدون این کلید، ستون currency جدول
+                // investment_withdrawals (NOT NULL DEFAULT usdt) برای برداشت‌های
+                // سرمایه‌گذاریِ IRT بی‌صدا usdt ثبت می‌کرد. جریان USDT بایت‌به‌بایت
+                // همان ردیف قبلی را می‌سازد ('usdt' → 'usdt').
+                'currency'        => (string)($investment->currency ?? 'usdt'),
+                'type'            => $withdrawType,
                 'status'          => \App\Models\InvestmentWithdrawal::STATUS_PENDING,
             ]);
 
@@ -75,16 +85,14 @@ class RequestWithdrawalJob
             
             $this->db->commit();
 
-            $this->auditTrail->record('investment.withdrawal_requested', $userId, [
-                'withdrawal_id' => $withdrawalId,
-                'amount'        => $amount,
-                'type'          => $withdrawType,
-            ]);
-
-            return ['success' => true, 'message' => 'درخواست برداشت سود شما با موفقیت ثبت شد و در انتظار تأیید است.'];
+            return ['success' => true, 'message' => 'درخواست برداشت سود شما با موفقیت ثبت شد و در انتظار تأیید است.', 'withdrawal_id' => $withdrawalId, 'amount' => (string)$amount];
 
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            // FIX-R18-M6: rollback فقط وقتی تراکنش فعالی هست (الگوی PaymentDepositService:119)
+            // — rollback بدون tx فعال RuntimeException می‌دهد و استثنای اصلی را می‌پوشاند.
+            if ($this->db->inTransaction()) {
+                $this->db->rollback();
+            }
             throw $e;
         }
     }

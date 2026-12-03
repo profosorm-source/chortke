@@ -4,74 +4,119 @@ declare(strict_types=1);
 
 namespace App\Jobs\Lottery;
 
+use Core\Database;
+use App\Contracts\LoggerInterface;
+use App\Models\LotteryRound;
+
 class VoteInLotteryJob
 {
-    private \Core\Database $db;
-    private \App\Contracts\LoggerInterface $logger;
     public function __construct(
-        \Core\Database $db,
-        \App\Contracts\LoggerInterface $logger
-    ) {        $this->db = $db;
-        $this->logger = $logger;
-}
+        private Database $db,
+        private LoggerInterface $logger
+    ) {}
 
+    /** @return array<string, mixed> */
 public function handle(int $userId, int $dailyNumberId, int $selectedNumber): array
     {
-        if ($selectedNumber < 0 || $selectedNumber > 9) {
-            return ['success' => false, 'message' => '??? ??????? ???? ??? 0 ?? 9 ????.'];
-        }
-
-        $dailyNumber = $this->repository->findDailyNumber($dailyNumberId);
-        if (!$dailyNumber) {
-            return ['success' => false, 'message' => '????? ?????? ???? ???.'];
-        }
-
-        $round = $this->repository->findRound($dailyNumber->round_id);
-        if (!$round || $round->status !== \App\Models\LotteryRound::STATUS_VOTING) {
-            return ['success' => false, 'message' => '???????? ???? ????.'];
-        }
-
-        $participation = $this->repository->findParticipationByUserAndRound($userId, $dailyNumber->round_id);
-        
-        if (!$participation || $participation->status !== 'active') {
-            return ['success' => false, 'message' => '??? ?? ??? ???? ???? ?????????.'];
+        if ($selectedNumber < 1 || $selectedNumber > 49) {
+            return ['success' => false, 'message' => 'عدد انتخابی باید بین 1 تا 49 باشد.'];
         }
 
         $this->db->beginTransaction();
 
         try {
-            $existingVote = $this->db->query(
-                "SELECT id FROM lottery_votes WHERE user_id = ? AND daily_number_id = ? FOR UPDATE",
+            $dailyNumber = $this->db->fetch(
+                "SELECT * FROM lottery_daily_numbers WHERE id = ? AND is_deleted = 0 FOR UPDATE",
+                [$dailyNumberId]
+            );
+
+            if (!$dailyNumber) {
+                $this->db->rollback();
+                return ['success' => false, 'message' => 'عدد روزانه یافت نشد.'];
+            }
+
+            if (!in_array((string)$dailyNumber->status, ['pending', 'open'], true)) {
+                $this->db->rollback();
+                return ['success' => false, 'message' => 'رأی‌گیری برای این عدد روزانه فعال نیست.'];
+            }
+
+            $allowedNumbers = array_filter([
+                isset($dailyNumber->number1) ? (int)$dailyNumber->number1 : null,
+                isset($dailyNumber->number2) ? (int)$dailyNumber->number2 : null,
+                isset($dailyNumber->number3) ? (int)$dailyNumber->number3 : null,
+            ], static fn($n) => $n !== null && $n > 0);
+
+            if (!empty($allowedNumbers) && !in_array($selectedNumber, $allowedNumbers, true)) {
+                $this->db->rollback();
+                return ['success' => false, 'message' => 'عدد انتخابی جزو گزینه‌های رأی‌گیری امروز نیست.'];
+            }
+
+            $round = $this->db->fetch(
+                "SELECT * FROM lottery_rounds WHERE id = ? AND is_deleted = 0 FOR UPDATE",
+                [(int)$dailyNumber->round_id]
+            );
+
+            if (!$round || !in_array((string)$round->status, [LotteryRound::STATUS_ACTIVE, LotteryRound::STATUS_VOTING], true)) {
+                $this->db->rollback();
+                return ['success' => false, 'message' => 'دوره قرعه‌کشی برای رأی‌گیری فعال نیست.'];
+            }
+
+            $participation = $this->db->fetch(
+                "SELECT * FROM lottery_participations
+                 WHERE user_id = ? AND round_id = ? AND status = 'active' AND is_deleted = 0
+                 FOR UPDATE",
+                [$userId, (int)$dailyNumber->round_id]
+            );
+
+            if (!$participation) {
+                $this->db->rollback();
+                return ['success' => false, 'message' => 'شما در این دوره قرعه‌کشی شرکت نکرده‌اید.'];
+            }
+
+            $existingVote = $this->db->fetch(
+                "SELECT id FROM lottery_votes
+                 WHERE user_id = ? AND daily_number_id = ? AND is_deleted = 0
+                 FOR UPDATE",
                 [$userId, $dailyNumberId]
-            )->fetch();
+            );
 
             if ($existingVote) {
-                $this->db->rollBack();
-                return ['success' => false, 'message' => '??? ????? ????? ??? ????????.'];
+                $this->db->rollback();
+                return ['success' => false, 'message' => 'رأی امروز شما قبلاً ثبت شده است.'];
             }
 
-            $voteId = $this->repository->createVote([
-                'user_id' => $userId,
-                'round_id' => $dailyNumber->round_id,
-                'daily_number_id' => $dailyNumberId,
-                'voted_number' => $selectedNumber,
-                'participation_id' => $participation->id,
+            $stmt = $this->db->prepare(
+                "INSERT INTO lottery_votes
+                 (user_id, round_id, daily_number_id, participation_id, voted_number, status, is_deleted, created_at)
+                 VALUES (?, ?, ?, ?, ?, 'cast', 0, NOW())"
+            );
+            $stmt->execute([
+                $userId,
+                (int)$dailyNumber->round_id,
+                $dailyNumberId,
+                (int)$participation->id,
+                $selectedNumber,
             ]);
 
-            if (!$voteId) {
-                $this->db->rollBack();
-                return ['success' => false, 'message' => '??? ?? ??? ???.'];
+            $voteId = $this->db->lastInsertId();
+            $this->db->commit();
+
+            $this->logger->info('lottery_vote.cast', [
+                'user_id' => $userId,
+                'round_id' => (int)$dailyNumber->round_id,
+                'daily_number_id' => $dailyNumberId,
+                'voted_number' => $selectedNumber,
+                'vote_id' => $voteId,
+            ]);
+
+            return ['success' => true, 'message' => 'رأی شما با موفقیت ثبت شد.', 'vote_id' => $voteId];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollback();
             }
 
-            $this->db->commit();
-            $this->logger->info('lottery_vote', ['message' => "User {$userId}, daily {$dailyNumberId}, number {$selectedNumber}"]);
-
-            return ['success' => true, 'message' => '??? ??? ??? ??!', 'vote_id' => $voteId];
-
-        } catch (\Throwable $e) {
-            $this->db->rollBack();
-            $this->logger->error('lottery_vote_error', ['message' => $e->getMessage()]);
-            return ['success' => false, 'message' => '???? ??????.'];
+            $this->logger->error('lottery_vote.error', ['message' => $e->getMessage()]);
+            return ['success' => false, 'message' => 'خطا در ثبت رأی: ' . $e->getMessage()];
         }
     }
 }

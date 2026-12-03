@@ -6,38 +6,21 @@ namespace App\Jobs\Auth;
 
 class LinkSocialAccountJob
 {
-    private string $googleClientId;
-    private string $googleClientSecret;
-    private string $googleRedirectUri;
-    private string $facebookClientId;
-    private string $facebookClientSecret;
-    private string $facebookRedirectUri;
-
-    protected function registerFromOAuth(array $userData): array
-    {
-        // We will proxy to a method on OAuthService if needed, but for now we assume OAuthService handles it, or we implement it here.
-        // Actually, registerFromOAuth is a private method in OAuthService. Let's just copy it to the Jobs that need it.
-        return \Core\Container::getInstance()->make(\App\Services\OAuthService::class)->registerFromOAuth($userData);
-    }
     private \App\Models\User $userModel;
     private \Core\Database $db;
-    private array $oAuthConfig;
+
     public function __construct(
         \App\Models\User $userModel,
-        \Core\Database $db,
-        array $oAuthConfig = []
-    ) {        $this->userModel = $userModel;
+        \Core\Database $db
+    ) {
+        $this->userModel = $userModel;
         $this->db = $db;
-        $this->oAuthConfig = $oAuthConfig;
-
-        $this->googleClientId = (string)($this->oAuthConfig['google_client_id'] ?? '');
-        $this->googleClientSecret = (string)($this->oAuthConfig['google_client_secret'] ?? '');
-        $this->googleRedirectUri = (string)($this->oAuthConfig['google_redirect_uri'] ?? '');
-        $this->facebookClientId = (string)($this->oAuthConfig['facebook_client_id'] ?? '');
-        $this->facebookClientSecret = (string)($this->oAuthConfig['facebook_client_secret'] ?? '');
-        $this->facebookRedirectUri = (string)($this->oAuthConfig['facebook_redirect_uri'] ?? '');
     }
 
+/**
+ * @param array<string, mixed> $userData
+ * @return array<string, mixed>
+ */
 public function handle(int $userId, string $provider, array $userData): array
     {
         $user = $this->userModel->find($userId);
@@ -47,8 +30,9 @@ public function handle(int $userId, string $provider, array $userData): array
 
         // Check if this social account is already linked to ANOTHER user
         $existing = $this->db->table('social_accounts')
-            ->where('provider', '=', $provider)
-            ->where('provider_id', '=', (string)$userData['id'])
+            // FIX-X295 (راند ۷۱): ستون واقعی platform است نه provider
+            ->where('platform', '=', $provider)
+            ->where('provider_id', '=', str_value($userData['id']))
             ->first();
             
         if ($existing) {
@@ -58,13 +42,37 @@ public function handle(int $userId, string $provider, array $userData): array
             return ['success' => false, 'message' => 'این حساب اجتماعی قبلاً به اکانت دیگری متصل شده است.'];
         }
 
-        $ok = $this->db->table('social_accounts')->insert([
-            'user_id'     => $userId,
-            'provider'    => $provider,
-            'provider_id' => (string)$userData['id'],
-            'avatar'      => $userData['picture'] ?? null,
-            'created_at'  => date('Y-m-d H:i:s')
-        ]);
+        // FIX-R19-A6-2: قبلاً check-then-insert خالص بود (TOCTOU) و جدول هیچ UNIQUE
+        // نداشت؛ دو فلو هم‌زمان می‌توانستند همان identity را به دو کاربر ببندند.
+        // UNIQUE(platform, provider_id) — مایگریشن 2026_09_20_0006 — حصار واقعی است و
+        // نقض آن (23000/1062) به همان پاسخ «قبلاً متصل شده» ترجمه می‌شود
+        // (الگوی RateVitrineListingJob:84-93).
+        try {
+            $ok = $this->db->table('social_accounts')->insert([
+                'user_id'     => $userId,
+                'platform'    => $provider,
+                // FIX-X295 (راند ۷۱): username NOT NULL بدون پیش‌فرض است
+                'username'    => str_value($userData['name'] ?? ('user_' . str_value($userData['id'] ?? ''))),
+                'provider_id' => str_value($userData['id']),
+                'avatar'      => $userData['picture'] ?? null,
+                'created_at'  => date('Y-m-d H:i:s')
+            ]);
+        } catch (\PDOException $dupCandidate) {
+            $isDuplicate = ((string)$dupCandidate->getCode() === '23000')
+                || (isset($dupCandidate->errorInfo[1]) && (int)$dupCandidate->errorInfo[1] === 1062);
+            if (!$isDuplicate) {
+                throw $dupCandidate;
+            }
+            // رقابت هم‌زمان باخته است — بازخوانی برای پاسخ دقیق (هم‌کاربر = موفق مهربان).
+            $winner = $this->db->table('social_accounts')
+                ->where('platform', '=', $provider)
+                ->where('provider_id', '=', str_value($userData['id']))
+                ->first();
+            if ($winner && (int)$winner->user_id === $userId) {
+                return ['success' => true, 'message' => 'این حساب قبلاً به اکانت شما متصل شده است.'];
+            }
+            return ['success' => false, 'message' => 'این حساب اجتماعی قبلاً به اکانت دیگری متصل شده است.'];
+        }
 
         return ['success' => $ok, 'message' => $ok ? 'حساب با موفقیت متصل شد.' : 'خطا در اتصال حساب.'];
     }

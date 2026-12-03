@@ -4,82 +4,117 @@ declare(strict_types=1);
 
 namespace App\Jobs\SocialTask;
 
+use App\Models\SocialTaskModel;
+use App\Models\SocialTaskExecutionModel;
+use App\Contracts\LoggerInterface;
+use Core\Database;
+
 class StartSocialTaskExecutionJob
 {
-    private \App\Models\CryptoDeposit $model;
-    private \App\Services\Settings\AppSettings $appSettings;
-    private \App\Contracts\LoggerInterface $logger;
+    private const EXPECTED_TIME = [
+        'follow' => 45,
+        'like' => 20,
+        'comment' => 90,
+        'share' => 30,
+        'retweet' => 25,
+        'join_channel' => 30,
+        'join_group' => 30,
+    ];
+
     public function __construct(
-        \App\Models\CryptoDeposit $model,
-        \App\Services\Settings\AppSettings $appSettings,
-        \App\Contracts\LoggerInterface $logger
-    ) {        $this->model = $model;
-        $this->appSettings = $appSettings;
-        $this->logger = $logger;
-}
+        private Database $db,
+        private SocialTaskModel $taskModel,
+        private SocialTaskExecutionModel $executionModel,
+        private LoggerInterface $logger
+    ) {}
 
-    public function handle(int $userId, int $adId, array $context = []): array
+/**
+ * @param array<string, mixed> $context
+ * @return array<string, mixed>
+ */
+public function handle(int $userId, int $adId, array $context = []): array
     {
-        $pipeline = new \Core\Pipeline(\Core\Container::getInstance());
-        $payload = [
-            'user_id' => $userId,
-            'action' => 'task.social',
-            'context' => [
-                'task_id'    => $adId,
-                'action'     => 'start',
-                'ip'         => $context['ip'] ?? '',
-                'user_agent' => $context['user_agent'] ?? ''
-            ]
-        ];
-
-        return $pipeline->send($payload)->through([\App\Middleware\TaskFraudGuardMiddleware::class])->then(function($passable) use ($userId, $adId, $context) {
-
         try {
-            // [SAGA REFACTOR] Removed transaction wrapper to allow distributed execution
-            return (function() use ($userId, $adId, $context) {
-                // قفل کردن ردیف با FOR UPDATE برای جلوگیری از Race Condition
-                $ad = $this->model->getAdById($adId, true);
-    
-                if (!$ad || $ad->status !== 'active' || $ad->remaining_count <= 0) {
-                    return ['success' => false, 'message' => 'تسک موجود نیست یا ظرفیت تکمیل شده'];
+            $this->db->beginTransaction();
+            $result = (function () use ($userId, $adId, $context) {
+                $ad = $this->taskModel->getAdById($adId, true);
+                if (!$ad || (string)$ad->status !== 'active') {
+                    return ['success' => false, 'message' => 'تسک موجود نیست یا فعال نیست.'];
                 }
-    
-                // چک کردن اینکه قبلا انجام نشده باشد
-                $existing = $this->model->getExecutionWithAd($adId, $userId);
-                if ($existing && !in_array($existing->status, ['expired', 'cancelled', 'rejected'], true)) {
-                    return ['success' => false, 'message' => 'شما قبلاً این تسک را انجام داده‌اید یا در حال انجام آن هستید'];
+                if ((string)($ad->platform ?? '') === 'youtube') {
+                    return ['success' => false, 'message' => 'تسک‌های YouTube از SocialTask جدا هستند.'];
                 }
-    
-                // M36 Fix: جایگزینی فراخوانی ریت‌لیمیتر قدیمی با سیستم جدید و استاندارد سیاست محدودیت
-                if (!$this->rateLimiter->check('task_submit', $userId)) {
-                    return ['success' => false, 'message' => 'محدودیت تعداد تسک در ساعت'];
+
+                // FIX-R2-22: گیت نوع — قبلاً فقط youtube رد می‌شد و چون custom_task هم
+                // در جدول ads است و eligibility فقط platform را می‌سنجد (platform خالی
+                // = pass)، فراخوانِ مستقیم با دانستن id می‌توانست برای custom_task رکورد
+                // social_task_executions بسازد و شمارنده‌های ads را کم کند. اکنون فقط
+                // آگهی‌های واقعاً اجتماعی ('social'/'social_task') از این مسیر عبور می‌کنند.
+                $adType = strtolower((string)($ad->type ?? ''));
+                if (!in_array($adType, ['social', 'social_task'], true)) {
+                    return ['success' => false, 'message' => 'این آیتم یک تسک اجتماعی نیست.'];
                 }
-    
-                $expectedTimeMap = $this->appSettings->get('social_task_expected_times', self::DEFAULT_TASK_EXPECTED_TIME);
-                $expectedTime = $expectedTimeMap[$ad->task_type] ?? 60;
-    
-                if ($this->model->decrementAdSlots($adId) < 1) {
-                    return ['success' => false, 'message' => 'ظرفیت تکمیل شده'];
+                $remaining = (int)($ad->remaining_count ?? (($ad->total_count ?? 0) - ($ad->completed_count ?? 0)));
+                if ($remaining <= 0) {
+                    return ['success' => false, 'message' => 'ظرفیت تسک تکمیل شده است.'];
                 }
-    
-                $execId = $this->model->createExecution([
+                if ((int)$ad->user_id === $userId) {
+                    return ['success' => false, 'message' => 'امکان اجرای تسک خودتان وجود ندارد.'];
+                }
+
+                $existing = $this->db->fetch(
+                    "SELECT id, status FROM social_task_executions WHERE ad_id = ? AND executor_id = ? AND status NOT IN ('expired','cancelled','rejected') LIMIT 1 FOR UPDATE",
+                    [$adId, $userId]
+                );
+                if ($existing) {
+                    return ['success' => false, 'message' => 'شما قبلاً این تسک را شروع کرده‌اید.'];
+                }
+
+                $taskType = (string)($ad->task_type ?? 'follow');
+                $minGap = self::EXPECTED_TIME[$taskType] ?? 30;
+                $recent = $this->db->fetch(
+                    "SELECT e.created_at, TIMESTAMPDIFF(SECOND, e.created_at, NOW()) AS age_seconds
+                     FROM social_task_executions e
+                     JOIN ads a ON a.id = e.ad_id
+                     WHERE e.executor_id = ? AND a.task_type = ?
+                     ORDER BY e.created_at DESC LIMIT 1",
+                    [$userId, $taskType]
+                );
+                if ($recent && (int)($recent->age_seconds ?? 999999) < $minGap) {
+                    return ['success' => false, 'message' => "برای اجرای دوباره تسک {$taskType} باید {$minGap} ثانیه فاصله رعایت شود.", 'rate_limit_seconds' => $minGap];
+                }
+
+                $execId = $this->executionModel->createExecution([
                     'ad_id' => $adId,
                     'executor_id' => $userId,
-                    'ip_address' => $context['ip'] ?? '',
-                    'user_agent' => $context['user_agent'] ?? '',
-                    'expected_time' => $expectedTime
+                    'ip_address' => $context['ip'] ?? (get_client_ip()),
+                    'user_agent' => $context['user_agent'] ?? (get_user_agent()),
+                    'expected_time' => $minGap,
                 ]);
-    
-                return ['success' => true, 'execution_id' => $execId, 'expected_time' => $expectedTime, 'target_url' => $ad->target_url, 'task_type' => $ad->task_type];
-            });
+                $this->executionModel->updateExecutionStatus($execId, 'in_progress');
+
+                $this->db->query(
+                    "UPDATE ads SET remaining_count = GREATEST(COALESCE(remaining_count,total_count) - 1, 0), pending_count = COALESCE(pending_count,0) + 1, updated_at = NOW() WHERE id = ?",
+                    [$adId]
+                );
+
+                return [
+                    'success' => true,
+                    'execution_id' => $execId,
+                    'status' => 'in_progress',
+                    'expected_time' => $minGap,
+                    'target_url' => $ad->target_url ?? $ad->link ?? null,
+                    'task_type' => $taskType,
+                ];
+            })();
+            $this->db->commit();
+            return $result;
         } catch (\Throwable $e) {
-            $this->logger->error('social.start_execution_failed', [
-                'user_id' => $userId,
-                'ad_id' => $adId,
-                'error' => $e->getMessage()
-            ]);
-            return ['success' => false, 'message' => 'خطای سیستمی رخ داد'];
+            if ($this->db->inTransaction()) {
+                $this->db->rollback();
+            }
+            $this->logger->error('social.start_execution_failed', ['user_id' => $userId, 'ad_id' => $adId, 'error' => $e->getMessage()]);
+            return ['success' => false, 'message' => 'خطا در شروع اجرای تسک: ' . $e->getMessage()];
         }
-        });
     }
 }

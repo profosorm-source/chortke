@@ -6,40 +6,48 @@ namespace App\Jobs\Auth;
 
 class UnlinkSocialAccountJob
 {
-    private string $googleClientId;
-    private string $googleClientSecret;
-    private string $googleRedirectUri;
-    private string $facebookClientId;
-    private string $facebookClientSecret;
-    private string $facebookRedirectUri;
-
-    protected function registerFromOAuth(array $userData): array
-    {
-        // We will proxy to a method on OAuthService if needed, but for now we assume OAuthService handles it, or we implement it here.
-        // Actually, registerFromOAuth is a private method in OAuthService. Let's just copy it to the Jobs that need it.
-        return \Core\Container::getInstance()->make(\App\Services\OAuthService::class)->registerFromOAuth($userData);
-    }
     private \Core\Database $db;
-    private array $oAuthConfig;
-    public function __construct(
-        \Core\Database $db,
-        array $oAuthConfig = []
-    ) {        $this->db = $db;
-        $this->oAuthConfig = $oAuthConfig;
 
-        $this->googleClientId = (string)($this->oAuthConfig['google_client_id'] ?? '');
-        $this->googleClientSecret = (string)($this->oAuthConfig['google_client_secret'] ?? '');
-        $this->googleRedirectUri = (string)($this->oAuthConfig['google_redirect_uri'] ?? '');
-        $this->facebookClientId = (string)($this->oAuthConfig['facebook_client_id'] ?? '');
-        $this->facebookClientSecret = (string)($this->oAuthConfig['facebook_client_secret'] ?? '');
-        $this->facebookRedirectUri = (string)($this->oAuthConfig['facebook_redirect_uri'] ?? '');
+    public function __construct(\Core\Database $db)
+    {
+        $this->db = $db;
     }
 
+/** @return array<string, mixed> */
 public function handle(int $userId, string $provider): array
     {
+        // FIX-R36-W3 (F-A18-05): گارد آخرین-اعتبارنامه — کاربرِ social-only که
+        // رمزش را هرگز ندیده (پسورد OAuth = placeholder تصادفی، OAuthHelperTrait)
+        // و ایمیل بازیابی ندارد، با unlinkِ تنها اتصالش برای همیشه بیرون می‌ماند
+        // (کلاس عینی: Facebook-بدون-ایمیل). اگر این تنها اتصالِ کاربر باشد و
+        // users.email خالی/ناموجود باشد، unlink رد می‌شود؛ کاربرِ دارای ایمیل
+        // از مسیر بازیابی ایمیلی به‌دلیل پوشش داده می‌شود (تحلیل audit A18).
+        // گارد در خود جاب (تک‌نقطهٔ حذف) تا هر caller آینده هم پوشیده باشد.
+        $countStmt = $this->db->prepare(
+            "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?"
+        );
+        $countStmt->execute([$userId]);
+        $socialCount = (int)$countStmt->fetchColumn();
+
+        if ($socialCount === 1) {
+            $userStmt = $this->db->prepare(
+                "SELECT email FROM users WHERE id = ? LIMIT 1"
+            );
+            $userStmt->execute([$userId]);
+            $email = (string)($userStmt->fetchColumn() ?: '');
+
+            if (trim($email) === '') {
+                return [
+                    'success' => false,
+                    'message' => 'این حساب تنها راه ورود شماست و ایمیل بازیابی ثبت نشده است؛ ابتدا ایمیل خود را در تنظیمات ثبت و تأیید کنید یا رمز عبور تنظیم کنید.',
+                ];
+            }
+        }
+
         $ok = $this->db->table('social_accounts')
             ->where('user_id', '=', $userId)
-            ->where('provider', '=', $provider)
+            // FIX-X295 (راند ۷۱): ستون واقعی platform است نه provider
+            ->where('platform', '=', $provider)
             ->delete();
         return ['success' => $ok, 'message' => $ok ? 'اتصال حساب با موفقیت جدا شد.' : 'خطا در جدا کردن اتصال حساب.'];
     }

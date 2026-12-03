@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace App\Jobs\Payment;
 
+use App\Services\CryptoDeposit\CryptoDepositService;
+
+/**
+ * Job رد واریز کریپتو.
+ *
+ * رفع باگ بازگشت بی‌نهایت نسخه‌ی قبلی؛ اکنون به CryptoDepositService واگذار می‌کند.
+ */
 class RejectCryptoDepositJob
 {
     public function __construct(
-        
+        private CryptoDepositService $service
     ) {}
 
-    public function handle(int $adminId, int $depositId, string $reason): array
+    /** @return array<string, mixed> */
+public function handle(int $adminId, int $depositId, string $reason): array
     {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\Payment\RejectCryptoDepositJob::class);
-        return $job->handle($adminId, $depositId, $reason);
+        return $this->service->reject($adminId, $depositId, $reason);
     }
 }

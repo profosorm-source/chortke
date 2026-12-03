@@ -6,6 +6,7 @@ namespace App\Jobs\Auth;
 
 class LinkSocialAccountSafeJob
 {
+    use OAuthHelperTrait;
     private string $googleClientId;
     private string $googleClientSecret;
     private string $googleRedirectUri;
@@ -13,44 +14,47 @@ class LinkSocialAccountSafeJob
     private string $facebookClientSecret;
     private string $facebookRedirectUri;
 
-    protected function registerFromOAuth(array $userData): array
-    {
-        // We will proxy to a method on OAuthService if needed, but for now we assume OAuthService handles it, or we implement it here.
-        // Actually, registerFromOAuth is a private method in OAuthService. Let's just copy it to the Jobs that need it.
-        return \Core\Container::getInstance()->make(\App\Services\OAuthService::class)->registerFromOAuth($userData);
-    }
     private \Core\Database $db;
     private \App\Contracts\LoggerInterface $logger;
+    /** @var array<string, mixed> */
     private array $oAuthConfig;
-    public function __construct(
+    private LinkSocialAccountJob $linkJob;
+    /** @param array<string, mixed> $oAuthConfig */
+public function __construct(
         \Core\Database $db,
         \App\Contracts\LoggerInterface $logger,
+        LinkSocialAccountJob $linkJob,
         array $oAuthConfig = []
     ) {        $this->db = $db;
         $this->logger = $logger;
-        $this->oAuthConfig = $oAuthConfig;
+        $this->linkJob = $linkJob;
+        $this->oAuthConfig = $oAuthConfig !== [] ? $oAuthConfig : oauth_flat_config(); // FIX-M4BR01: fallback به منبع کانونی — container آرگومان تزریقی را همیشه خالی می‌داد
 
-        $this->googleClientId = (string)($this->oAuthConfig['google_client_id'] ?? '');
-        $this->googleClientSecret = (string)($this->oAuthConfig['google_client_secret'] ?? '');
-        $this->googleRedirectUri = (string)($this->oAuthConfig['google_redirect_uri'] ?? '');
-        $this->facebookClientId = (string)($this->oAuthConfig['facebook_client_id'] ?? '');
-        $this->facebookClientSecret = (string)($this->oAuthConfig['facebook_client_secret'] ?? '');
-        $this->facebookRedirectUri = (string)($this->oAuthConfig['facebook_redirect_uri'] ?? '');
+        $this->googleClientId = str_value($this->oAuthConfig['google_client_id'] ?? '');
+        $this->googleClientSecret = str_value($this->oAuthConfig['google_client_secret'] ?? '');
+        $this->googleRedirectUri = str_value($this->oAuthConfig['google_redirect_uri'] ?? '');
+        $this->facebookClientId = str_value($this->oAuthConfig['facebook_client_id'] ?? '');
+        $this->facebookClientSecret = str_value($this->oAuthConfig['facebook_client_secret'] ?? '');
+        $this->facebookRedirectUri = str_value($this->oAuthConfig['facebook_redirect_uri'] ?? '');
     }
 
+/**
+ * @param array<string, mixed> $userData
+ * @return array<string, mixed>
+ */
 public function handle(int $userId, string $provider, array $userData): array
     {
         $this->db->beginTransaction();
         try {
-            $result = $this->linkSocialAccount($userId, $provider, $userData);
+            $result = $this->linkJob->handle($userId, $provider, $userData);
             if ($result['success']) {
                 $this->db->commit();
             } else {
-                $this->db->rollBack();
+                $this->db->rollback();
             }
             return $result;
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->rollback();
             $this->logger->error('oauth.linkSocialAccountSafe_failed', ['error' => $e->getMessage()]);
             return ['success' => false, 'message' => 'خطای سیستمی در اتصال حساب'];
         }

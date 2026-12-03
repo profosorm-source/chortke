@@ -6,6 +6,10 @@ use App\Contracts\JobInterface;
 
 class SoftDeleteNotificationJob implements JobInterface
 {
+    public function __construct(
+        private \App\Services\Notification\NotificationTracker $tracker
+    ) {}
+
     public function handle(int $notificationId, int $userId): bool
     {
 
