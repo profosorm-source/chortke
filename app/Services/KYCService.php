@@ -1,251 +1,185 @@
 <?php
 
-declare(strict_types=1);
-
 namespace App\Services;
 
+use App\Services\KYC\KYCCommandService;
+use App\Services\KYC\KYCQueryService;
+use App\Services\Notification\NotificationService;
 use App\Contracts\LoggerInterface;
-use App\Contracts\NotificationServiceInterface;
 use App\Models\KYCVerification;
-use App\Models\User;
-use App\Services\UploadService;
 use Core\Database;
-use Core\EventDispatcher;
+use Core\Encryption;
 use Core\RateLimiter;
-use Core\IdempotencyKey;
-use Core\TransactionWrapper;
-use App\Events\KYCApprovedEvent;
 use App\Services\Search\SearchQuery;
-use App\Services\Search\SearchResult;
+use App\Data\SearchResult;
 
+/**
+ * KYCService — Facade
+ * Logic به KYCCommandService و KYCQueryService منتقل شده.
+ */
 class KYCService
 {
-    private KYCVerification  $kycModel;
-    private User             $userModel;
-    private UploadService    $uploadService;
-    private \App\Adapters\KycFaceVerificationAdapter $aiAdapter;
-    private \Core\Encryption $encryption;
-
-        private \Core\Database $db;
-        private \App\Contracts\LoggerInterface $logger;
-        public function __construct(
-        \Core\Database $db,
-        \App\Contracts\LoggerInterface $logger,
-        \App\Models\KYC $model
-    ) {            $this->db = $db;
-            $this->logger = $logger;
-
-        $this->model = $model;
-    }
-
-
     /**
-     * بررسی اینکه کاربر می‌تواند KYC ثبت کند یا نه
+     * Centralized toObject (root-cause normalization for DB results).
+     * Guarantees object (never array/mixed) before any ->prop access.
      */
-    public function canSubmitKYC(int $userId): array
+    private function toObject(mixed $data): ?\stdClass
     {
-        $existingKYC = $this->kycModel->findByUserId($userId);
-
-        if (!$existingKYC) return ['can' => true];
-
-        if ($existingKYC->status === 'verified') {
-            return ['can' => false, 'reason' => 'احراز هویت شما قبلاً تأیید شده است'];
-        }
-
-        if (in_array($existingKYC->status, ['pending', 'under_review'])) {
-            return ['can' => false, 'reason' => 'درخواست قبلی شما در حال بررسی است'];
-        }
-
-        if ($existingKYC->status === 'rejected') {
-            $daysSinceRejection = (time() - strtotime($existingKYC->reviewed_at)) / 86400;
-            if ($daysSinceRejection < 7) {
-                return ['can' => false, 'reason' => 'شما باید ' . ceil(7 - $daysSinceRejection) . ' روز دیگر صبر کنید'];
-            }
-        }
-
-        return ['can' => true];
+        if ($data === null || $data === false) return null;
+        // 🛡️ FIX-PS-C2: قرارداد لایهٔ مدل normalizeToObject است — همیشه stdClass.
+        if ($data instanceof \stdClass) return $data;
+        if (is_object($data)) return (object)(array)$data;
+        if (is_array($data)) return (object)$data;
+        return (object)(array)$data;
     }
 
+
+    private KYCCommandService $commandService;
+    private KYCQueryService $queryService;
+    // BUGFIX-CTRL-RAW-SQL-2026-06: keep a reference to the model so the
+    // admin-side concurrency lock and document cleanup can be exposed
+    // without re-instantiating it (or letting the controller talk to
+    // Database directly the way it used to).
+    private KYCVerification $kycModel;
+
+    public function __construct(
+        LoggerInterface $logger,
+        Database $db,
+        KYCVerification $kycModel,
+        UploadService $uploadService,
+        \App\Adapters\KycFaceVerificationAdapter $aiAdapter,
+        Encryption $encryption,
+        RateLimiter $rateLimiter,
+        NotificationService $notificationService,
+        ?\App\Contracts\OutboxServiceInterface $outbox = null
+    ) {
+        $this->kycModel = $kycModel;
+        $this->commandService = new KYCCommandService(
+            $logger, $db,
+            $uploadService,
+            $kycModel,
+            $aiAdapter,
+            $encryption,
+            $rateLimiter,
+            $notificationService,
+            $outbox
+        );
+        $this->queryService = new KYCQueryService($logger, $db, $kycModel, $encryption);
+    }
+
+    // ─── Admin operations exposed for KYCController ────────────
+
     /**
-     * تشخیص Photoshop ساده
+     * BUGFIX-CTRL-RAW-SQL-2026-06: thin proxy to KYCVerification::lockForReview().
+     * Returns true if this admin acquired (or refreshed) the review lock.
      */
-    public function detectPhotoshop(string $imagePath): array
+    public function lockForReview(int $kycId, int $adminId, int $staleMinutes = 30): bool
     {
-        $suspicious = false;
-        $reasons    = [];
-
-        $exif = @exif_read_data($imagePath);
-        if ($exif) {
-            if (isset($exif['Software'])) {
-                $software = strtolower($exif['Software']);
-                if (strpos($software, 'photoshop') !== false || strpos($software, 'gimp') !== false) {
-                    $suspicious = true;
-                    $reasons[]  = 'تصویر با نرم‌افزار ویرایش ساخته شده';
-                }
-            }
-
-            if (isset($exif['DateTime']) && isset($exif['DateTimeOriginal'])) {
-                $diff = abs(strtotime($exif['DateTime']) - strtotime($exif['DateTimeOriginal']));
-                if ($diff > 60) {
-                    $suspicious = true;
-                    $reasons[]  = 'اختلاف زمانی مشکوک بین ساخت و ویرایش';
-                }
-            }
-        }
-
-        if ($suspicious) {
-            $this->logger->warning('kyc.image.suspicious', [
-                'channel' => 'kyc',
-                'image_path' => basename($imagePath),
-                'reasons' => $reasons,
-                'software' => $exif['Software'] ?? null
-            ]);
-        }
-
-        return ['suspicious' => $suspicious, 'reasons' => $reasons];
+        return $this->kycModel->lockForReview($kycId, $adminId, $staleMinutes);
     }
 
     /**
-     * ثبت KYC با یک فایل
+     * BUGFIX-CTRL-RAW-SQL-2026-06: thin proxy to KYCVerification::deleteDocuments().
+     */
+    public function deleteDocuments(int $kycId): bool
+    {
+        return $this->kycModel->deleteDocuments($kycId);
+    }
+
+    /**
+     * 🛡️ FIX-M10-H12: ردیف‌های مدرک برای صفحهٔ review ادمین.
+     * @return list<\stdClass>
+     */
+    public function getDocuments(int $kycId): array
+    {
+        return $this->kycModel->getDocuments($kycId);
+    }
+
+    // ─── Command ────────────────────────────────────────────────
+
+    /**
+     * @param array<string, mixed> $data
+     * @param array<int|string, mixed> $files
+     * @return array<string, mixed>
      */
     public function submitKYC(int $userId, array $data, array $files): array
-    {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\KYC\SubmitKYCJob::class);
-        return $job->handle($userId, $data, $files);
-    }
-    /**
-     * تأیید KYC توسط ادمین
-     */
+    { return $this->commandService->submit($userId, $data, $files); }
+
+    /** @return array<string, mixed> */
     public function verifyKYC(int $kycId, int $adminId): array
-    {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\KYC\VerifyKYCJob::class);
-        return $job->handle($kycId, $adminId);
-    }
-    /**
-     * رد KYC توسط ادمین
-     */
+    { return $this->commandService->verify($kycId, $adminId); }
+
+    /** @return array<string, mixed> */
     public function rejectKYC(int $kycId, int $adminId, string $reason): array
-    {
-        $job = \Core\Container::getInstance()->make(\App\Jobs\KYC\RejectKYCJob::class);
-        return $job->handle($kycId, $adminId, $reason);
-    }
-    /**
-     * دریافت تمامی رکوردهای احراز هویت (برای ادمین)
-     */
-    public function getAll(SearchQuery $query, bool $maskPII = false): SearchResult
-    {
-        $filters = $query->getFilters();
-        if ($query->getTerm()) {
-            $filters['q'] = $query->getTerm();
-        }
-        $filters['sort'] = $query->getSort();
+    { return $this->commandService->reject($kycId, $adminId, $reason); }
 
-        $results = $this->kycModel->getAll($filters, $query->getLimit(), $query->getOffset());
-        $total = $this->count($filters);
+    // ─── Query ──────────────────────────────────────────────────
 
-        foreach ($results as $kyc) {
-            if (!empty($kyc->national_code)) {
-                $decrypted = $this->encryption->decrypt((string)$kyc->national_code);
-                $kyc->national_code = $maskPII
-                    ? (strlen($decrypted) >= 5 ? substr($decrypted, 0, 3) . '****' . substr($decrypted, -2) : '*****')
-                    : $decrypted;
-            }
-            if (!empty($kyc->birth_date)) {
-                $decrypted = $this->encryption->decrypt((string)$kyc->birth_date);
-                $kyc->birth_date = $maskPII
-                    ? (strlen($decrypted) >= 4 ? substr($decrypted, 0, 4) . '/**/**' : '**//**')
-                    : $decrypted;
-            }
-        }
-        return new SearchResult($results, $total);
-    }
+    public function isApproved(int $userId): bool
+    { return $this->queryService->isApproved($userId); }
+
+    /** @return array<string, mixed> */
+    public function canSubmitKYC(int $userId): array
+    { return $this->queryService->canSubmitKYC($userId); }
+
+    /** @return array<string, mixed> */
+    public function detectPhotoshop(string $imagePath): array
+    { return $this->queryService->detectPhotoshop($imagePath); }
 
     /**
-     * شمارش رکوردهای احراز هویت بر اساس فیلتر
+     * 🛡️ FIX-PS-C2: مسیر SearchQuery → SearchResult؛ مسیر آرایه‌ای (کنترلرها) → list<\stdClass>.
+     *
+     * @return list<\stdClass>|\App\Services\Search\SearchResult
      */
+    public function getAll(mixed $query = [], int|bool $limitOrMask = 20, int $offset = 0, bool $maskPII = false): mixed
+    {
+        if ($query instanceof SearchQuery) {
+            return $this->queryService->getAll($query, (bool)$limitOrMask);
+        }
+
+        // FIX-KYC-ENCRYPTED-LIST: مسیر آرایه‌ای (کنترلر ادمین) قبلاً مستقیم به مدل
+        // می‌رفت و ciphertext خام v2:... نمایش داده می‌شد. اکنون مثل مسیر SearchQuery
+        // از کوئری‌سرویس عبور می‌کند تا رمزگشایی + ماسک PII اعمال شود.
+        return $this->queryService->getAllByFilters(
+            is_array($query) ? $query : [],
+            is_int($limitOrMask) ? $limitOrMask : 20,
+            $offset,
+            $maskPII
+        );
+    }
+
+    /** @param array<string, mixed> $filters */
     public function count(array $filters = []): int
-    {
-        return $this->kycModel->count($filters);
-    }
+    { return $this->queryService->count($filters); }
 
     /**
-     * یافتن رکورد خاص
+     * FIX-X167: شمارنده‌های SLA صف KYC.
+     * 🛡️ FIX-PS-C2: داک‌بلاک تک‌خطی قبلی @return را ثبت نمی‌کرد (تگ وسط خط).
+     *
+     * @return array{promised: int, breached: int}
      */
-    public function find(int $id, bool $maskPII = false): ?object
+    public function getSlaCounters(): array
+    { return $this->queryService->getSlaCounters(); }
+
+    /** FIX-X168: رکورد KYC کاربر خودش با رمزگشایی + ماسک PII */
+    public function findForUser(int $userId): ?\stdClass
+    { return $this->queryService->findByUserIdMasked($userId); }
+
+    public function find(int $id, bool $maskPII = false): ?\stdClass
     {
-        $kyc = $this->kycModel->find($id);
-        if ($kyc && !empty($kyc->national_code)) {
-            $decrypted = $this->encryption->decrypt((string)$kyc->national_code);
-            $kyc->national_code = $maskPII
-                ? (strlen($decrypted) >= 5 ? substr($decrypted, 0, 3) . '****' . substr($decrypted, -2) : '*****')
-                : $decrypted;
+        $result = $this->toObject($this->queryService->find($id, $maskPII));
+        if (!$result) { return null; }
+        // Already normalized inside queryService, but ensure guard at facade too
+        if (isset($result->id)) {
+            return $result;
         }
-        if ($kyc && !empty($kyc->birth_date)) {
-            $decrypted = $this->encryption->decrypt((string)$kyc->birth_date);
-            $kyc->birth_date = $maskPII
-                ? (strlen($decrypted) >= 4 ? substr($decrypted, 0, 4) . '/**/**' : '**//**')
-                : $decrypted;
-        }
-        return $kyc;
+        return null;
     }
 
-    /**
-     * ✅ دریافت آمار وضعیت‌ها با یک کوئری GROUP BY
-     * به جای 4 کوئری جداگانه
-     */
+    /** @return array<string, mixed> */
     public function getStatsByStatus(): array
-    {
-        $stats = $this->db->connection()
-            ->table('kyc_verifications')
-            ->selectRaw('status, COUNT(*) as count')
-            ->whereNull('deleted_at')
-            ->groupBy('status')
-            ->get();
+    { return $this->queryService->getStatsByStatus(); }
 
-        $result = [
-            'pending' => 0,
-            'under_review' => 0,
-            'verified' => 0,
-            'rejected' => 0,
-        ];
-
-        if (is_array($stats)) {
-            foreach ($stats as $stat) {
-                $status = $stat['status'] ?? ($stat->status ?? null);
-                $count = $stat['count'] ?? ($stat->count ?? 0);
-                if (isset($result[$status])) {
-                    $result[$status] = (int)$count;
-                }
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * حذف فیزیکی تصویر احراز هویت و تغییر وضعیت دیتابیس به وضعیت پاک‌شده
-     */
     public function deleteVerificationImage(int $id): bool
-    {
-        $kyc = $this->kycModel->find($id);
-        if (!$kyc) return false;
-
-        $file = (string)($kyc->verification_image ?? '');
-        if ($file !== '' && $file !== '[DELETED]') {
-            $path = \str_contains($file, '/') ? $file : ('kyc/' . $file);
-            try {
-                if ($this->uploadService) {
-                    $this->uploadService->delete($path);
-                }
-            } catch (\Throwable $e) {
-                $this->logger->error('kyc.delete_image.failed', [
-                    'channel' => 'kyc',
-                    'kyc_id' => $id,
-                    'error' => $e->getMessage()
-                ]);
-            }
-        }
-
-        return $this->kycModel->updateImageStatusToDeleted($id);
-    }
+    { return $this->queryService->deleteVerificationImage($id); }
 }
