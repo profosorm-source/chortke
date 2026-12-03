@@ -1,6 +1,5 @@
 <?php
 $title = 'تاریخچه استفاده از کوپن‌ها';
-$layout = 'user';
 ob_start();
 ?>
 
@@ -14,7 +13,7 @@ ob_start();
                 <div class="card-body">
                     <?php if (empty($history)): ?>
                         <div class="alert alert-info text-center">
-                            <i class="fas fa-info-circle fa-2x mb-3"></i>
+                            <span class="material-icons mb-3" style="font-size:2rem" aria-hidden="true">info</span>
                             <p class="mb-0">شما هنوز از هیچ کوپن تخفیفی استفاده نکرده‌اید</p>
                         </div>
                     <?php else: ?>
@@ -35,7 +34,7 @@ ob_start();
                                     <?php foreach ($history as $item): ?>
                                         <tr>
                                             <td>
-                                                <span class="badge bg-gradient-info"><?= e(e($item->code)) ?></span>
+                                                <span class="badge bg-gradient-info"><?= e($item->code) ?></span>
                                             </td>
                                             <td>
                                                 <?php if ($item->type === 'percent'): ?>
@@ -44,9 +43,9 @@ ob_start();
                                                     <span class="badge bg-gradient-warning">ثابت</span>
                                                 <?php endif; ?>
                                             </td>
-                                            <td><?= number_format($item->original_amount) ?> <?= $item->currency === 'usdt' ? 'USDT' : 'تومان' ?></td>
-                                            <td class="text-danger">-<?= number_format($item->discount_amount) ?></td>
-                                            <td><strong><?= number_format($item->final_amount) ?></strong></td>
+                                            <td><?= fa_number(number_format($item->original_amount)) ?> <?= $item->currency === 'usdt' ? 'USDT' : 'تومان' ?></td>
+                                            <td class="text-danger">-<?= fa_number(number_format($item->discount_amount)) ?></td>
+                                            <td><strong><?= fa_number(number_format($item->final_amount)) ?></strong></td>
                                             <td>
                                                 <?php
                                                 $typeLabels = [

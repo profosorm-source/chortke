@@ -1,42 +1,47 @@
-<?php view('layouts.header', ['title' => $title]) ?>
+<?php
+$title = $title ?? 'حذف حساب';
+$hideSidebar = true;
+ob_start();
+?>
 
 <div class="container py-4">
     <div class="row">
-        <!-- Sidebar -->
+        <!-- Sidebar — FIX-X82: ناوبری مشترک تنظیمات (مرکز + ۶ بخش، حالت فعال) -->
         <div class="col-md-3 mb-4">
-            <div class="list-group">
-                <a href="<?= url('/settings/general') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-cog me-2"></i> تنظیمات عمومی
-                </a>
-                <a href="<?= url('/settings/privacy') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-lock me-2"></i> حریم خصوصی
-                </a>
-                <a href="<?= url('/settings/security') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-shield-alt me-2"></i> امنیتی
-                </a>
-                <a href="<?= url('/settings/notifications') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-bell me-2"></i> اعلان‌ها
-                </a>
-                <a href="<?= url('/settings/data-export') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-download me-2"></i> صادر کردن داده‌ها
-                </a>
-                <a href="<?= url('/settings/account-deletion') ?>" class="list-group-item list-group-item-action active">
-                    <i class="fas fa-trash me-2"></i> حذف حساب
-                </a>
-            </div>
+            <?php $settingsNavActive = 'deletion'; include __DIR__ . '/_settings-nav.php'; ?>
         </div>
 
         <!-- Content -->
         <div class="col-md-9">
             <div class="card shadow-sm border-danger">
                 <div class="card-header bg-danger bg-opacity-10">
-                    <h4 class="m-0 text-danger"><i class="fas fa-exclamation-triangle me-2"></i><?= h($title) ?></h4>
+                    <h4 class="m-0 text-danger"><i class="material-icons me-2">warning</i><?= h($title) ?></h4>
                 </div>
                 <div class="card-body">
                     <div class="alert alert-danger">
-                        <i class="fas fa-warning me-2"></i>
+                        <i class="material-icons me-2">warning</i>
                         <strong>هشدار:</strong> این عمل نمی‌تواند واگردانی شود! حسابتان برای همیشه حذف خواهد شد.
                     </div>
+
+                    <?php if (!empty($pendingDeletion)): ?>
+                    <!-- X56b FIX: حالت «در انتظار حذف» + فرم لغو — قبلاً هرگز رندر نمی‌شد -->
+                    <div class="alert alert-warning">
+                        <i class="material-icons me-2">hourglass_empty</i>
+                        حساب شما <strong>در انتظار حذف</strong> است. مهلت لغو تا
+                        <strong><?= h(jdate('Y/m/d H:i', strtotime((string)$pendingDeletion['expires_at']))) ?></strong>
+                        است. اگر از تصمیم خود منصرف شدید، درخواست را لغو کنید.
+                    </div>
+
+                    <form method="POST" action="<?= url('/settings/account-deletion/cancel') ?>">
+                        <?= csrf_field() ?>
+                        <button type="submit" class="btn btn-success">
+                            <i class="material-icons me-2">undo</i> لغو درخواست حذف حساب
+                        </button>
+                        <a href="<?= url('/dashboard') ?>" class="btn btn-outline-secondary ms-2">
+                            <i class="material-icons me-2">arrow_forward</i> بازگشت به داشبورد
+                        </a>
+                    </form>
+                    <?php else: ?>
 
                     <p>اگر مطمئن هستید که می‌خواهید حسابتان را حذف کنید، لطفاً رمزعبور خود را وارد کنید:</p>
 
@@ -57,12 +62,13 @@
                         </div>
 
                         <button type="submit" class="btn btn-danger">
-                            <i class="fas fa-trash me-2"></i> درخواست حذف حساب
+                            <i class="material-icons me-2">delete</i> درخواست حذف حساب
                         </button>
                         <a href="<?= url('/dashboard') ?>" class="btn btn-outline-secondary ms-2">
-                            <i class="fas fa-times me-2"></i> انصراف
+                            <i class="material-icons me-2">close</i> انصراف
                         </a>
                     </form>
+                    <?php endif; ?>
 
                     <div class="mt-4 p-3 bg-light rounded">
                         <h5>اطلاعات مهم:</h5>
@@ -79,4 +85,7 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.user');
+?>

@@ -1,375 +1,108 @@
 <?php
 $title = 'اعلان‌ها';
+$hideSidebar = true;
+$notifications = $notifications ?? [];
+$unread_count = (int)($unread_count ?? 0);
+$total_count = (int)($total_count ?? count($notifications));
+$current_page = (int)($current_page ?? 1);
+$total_pages = (int)($total_pages ?? 1);
+
+$typeIcon = [
+    'system'=>'settings','task'=>'assignment','deposit'=>'south_west','withdrawal'=>'north_east','investment'=>'trending_up','lottery'=>'redeem','referral'=>'group_add','kyc'=>'badge','security'=>'shield','info'=>'notifications','marketing'=>'campaign'
+];
+$priorityClass = ['urgent'=>'sup-badge--danger','high'=>'sup-badge--warning','normal'=>'sup-badge--info','low'=>'sup-badge--muted'];
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/user-notifications.css') ?>">
 
-<div class="notifications-page">
+<div id="supportNotificationsRoot"
+     class="sup-wrap"
+     data-csrf="<?= e(csrf_token()) ?>"
+     data-mark-read-url="<?= e(url('/notifications/mark-read')) ?>"
+     data-mark-all-url="<?= e(url('/notifications/mark-all-read')) ?>"
+     data-archive-url="<?= e(url('/notifications/archive')) ?>"
+     data-delete-url="<?= e(url('/notifications/delete')) ?>">
 
-    <!-- هدر -->
-    <div class="page-header mb-4">
-        <div>
-            <h4><i class="fas fa-bell"></i> اعلان‌ها</h4>
-            <p class="text-muted mb-0">
-                <span class="badge bg-danger" id="unreadCountBadge"><?= e($unread_count) ?></span>
-                اعلان خوانده نشده
-            </p>
-        </div>
-        <div class="d-flex gap-2">
-            <button class="btn btn-outline-primary btn-sm" id="markAllReadBtn">
-                <i class="fas fa-check-double"></i> خواندن همه
-            </button>
-            <a href="<?= url('/notifications/preferences') ?>" class="btn btn-outline-secondary btn-sm">
-                <i class="fas fa-cog"></i> تنظیمات
-            </a>
-        </div>
-    </div>
-
-    <!-- نوار فیلتر -->
-    <div class="d-flex gap-2 mb-3">
-        <button class="btn btn-sm btn-primary filter-btn active" data-filter="all">همه</button>
-        <button class="btn btn-sm btn-outline-secondary filter-btn" data-filter="unread">نخوانده</button>
-    </div>
-
-    <!-- نشانگر polling -->
-    <div id="pollingIndicator" class="d-flex align-items-center gap-2 text-muted small mb-3" style="display:none!important">
-        <span class="spinner-border spinner-border-sm"></span>
-        <span>در انتظار اعلان جدید...</span>
-    </div>
-
-    <!-- لیست اعلان‌ها -->
-    <div class="notifications-list" id="notificationsList">
-        <?php if (!empty($notifications)): ?>
-            <?php foreach ($notifications as $notif): ?>
-                <?= renderNotification($notif) ?>
-            <?php endforeach; ?>
-        <?php else: ?>
-            <div class="text-center py-5" id="emptyState">
-                <i class="fas fa-bell-slash fa-4x text-muted mb-3"></i>
-                <p class="text-muted">اعلانی وجود ندارد</p>
+    <section class="sup-hero">
+        <div class="sup-hero__main">
+            <div class="sup-hero__icon"><i class="material-icons">notifications</i></div>
+            <div>
+                <div class="sup-hero__eyebrow">Notification Center</div>
+                <h1 class="sup-hero__title">مرکز اعلان‌ها</h1>
+                <p class="sup-hero__sub">اعلان‌ها مستقل از پشتیبانی و همیشه از آیکن زنگوله در Navbar در دسترس هستند.</p>
             </div>
-        <?php endif; ?>
-    </div>
+        </div>
+        <div class="sup-hero__side">
+            <a href="<?= url('/dashboard') ?>" class="sup-btn sup-btn-panel"><i class="material-icons">dashboard</i> بازگشت به پنل کاربری</a>
+            <button type="button" class="sup-btn sup-btn-primary" id="markAllReadBtn"><i class="material-icons">done_all</i> خواندن همه</button>
+        </div>
+    </section>
 
-    <!-- pagination -->
-    <?php if (($total_pages ?? 1) > 1): ?>
-    <div class="d-flex justify-content-center mt-4">
-        <nav>
-            <ul class="pagination">
-                <?php for ($p = 1; $p <= $total_pages; $p++): ?>
-                <li class="page-item <?= $p === $current_page ? 'active' : '' ?>">
-                    <a class="page-link" href="<?= url('/notifications?page=' . $p) ?>"><?= $p ?></a>
-                </li>
-                <?php endfor; ?>
-            </ul>
-        </nav>
-    </div>
-    <?php endif; ?>
+    <main class="sup-hub-main">
+        <section class="sup-stats">
+            <div class="sup-stat sup-stat--gold"><div class="sup-stat__icon"><i class="material-icons">notifications</i></div><div><span class="sup-stat__lbl">کل اعلان‌ها</span><span class="sup-stat__val sup-num"><?= fa_number(number_format($total_count)) ?></span><span class="sup-stat__unit">ثبت‌شده</span></div></div>
+            <div class="sup-stat sup-stat--red"><div class="sup-stat__icon"><i class="material-icons">mark_email_unread</i></div><div><span class="sup-stat__lbl">خوانده‌نشده</span><span class="sup-stat__val sup-num" id="unreadCountBadge"><?= fa_number(number_format($unread_count)) ?></span><span class="sup-stat__unit">نیازمند بررسی</span></div></div>
+            <div class="sup-stat sup-stat--blue"><div class="sup-stat__icon"><i class="material-icons">visibility</i></div><div><span class="sup-stat__lbl">نمایش سریع</span><span class="sup-stat__val">Navbar</span><span class="sup-stat__unit">آیکن زنگوله</span></div></div>
+            <div class="sup-stat sup-stat--green"><div class="sup-stat__icon"><i class="material-icons">done_all</i></div><div><span class="sup-stat__lbl">اقدام سریع</span><span class="sup-stat__val">خواندن همه</span><span class="sup-stat__unit">با یک کلیک</span></div></div>
+        </section>
 
+        <div class="sup-filter">
+            <button type="button" class="sup-btn sup-btn-primary filter-btn" data-filter="all">همه</button>
+            <button type="button" class="sup-btn sup-btn-secondary filter-btn" data-filter="unread">نخوانده</button>
+        </div>
+
+        <section class="sup-section">
+            <div class="sup-section__header"><div class="sup-section__title"><i class="material-icons">notifications</i> لیست اعلان‌ها</div><span class="sup-badge sup-badge--info"><?= fa_number(number_format(count($notifications))) ?> مورد این صفحه</span></div>
+            <div class="sup-section__body">
+                <div id="notificationsList" class="sup-notif-list">
+                    <?php if (empty($notifications)): ?>
+                        <div class="sup-empty" id="emptyState"><i class="material-icons">notifications_off</i><h3>اعلانی وجود ندارد</h3><p>اعلان‌های جدید اینجا نمایش داده می‌شود.</p></div>
+                    <?php else: ?>
+                        <?php foreach ($notifications as $notif): ?>
+                            <?php
+                            $icon = $typeIcon[$notif->type ?? 'system'] ?? 'notifications';
+                            $unread = empty($notif->is_read);
+                            $pClass = $priorityClass[$notif->priority ?? 'normal'] ?? 'sup-badge--info';
+                            ?>
+                            <article class="sup-notif-item <?= $unread ? 'unread' : 'read' ?>" data-id="<?= (int)$notif->id ?>" data-type="<?= e($notif->type ?? 'system') ?>">
+                                <div class="sup-notif-icon"><i class="material-icons"><?= e($icon) ?></i></div>
+                                <div>
+                                    <div class="sup-notif-title"><?= e($notif->title ?? 'اعلان') ?> <span class="sup-badge <?= e($pClass) ?>"><?= e($notif->priority ?? 'normal') ?></span></div>
+                                    <p class="sup-notif-msg"><?= e($notif->message ?? '') ?></p>
+                                    <?php if (!empty($notif->action_url)): ?>
+                                        <?php /* FIX-R18N (Task 18-N — P1 #18): لینکِ GET جهش‌دهندهٔ پول به فرم POST + CSRF تبدیل شد؛ بدون JS هم کار می‌کند (fallback) — سرور mark-as-read + ریدایرکت را انجام می‌دهد. idempotency سرور (notification_reward:{id}) دست‌نخورده است. */ ?>
+                                        <form method="post" action="<?= e(url('/notifications/click')) ?>" style="display:inline;margin:0;">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="notification_id" value="<?= (int)$notif->id ?>">
+                                            <button type="submit" class="sup-badge sup-badge--warning" style="cursor:pointer;border:none;font-family:inherit;font-size:inherit;line-height:inherit;"><?= e($notif->action_text ?? 'مشاهده') ?></button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <div style="margin-top:7px;color:var(--sup-text-faint);font-size:11px;"><?= to_jalali($notif->created_at ?? '') ?></div>
+                                </div>
+                                <div class="sup-notif-actions">
+                                    <?php if ($unread): ?><button type="button" class="sup-icon-btn mark-read-btn" data-id="<?= (int)$notif->id ?>" title="خوانده شد"><i class="material-icons">done</i></button><?php endif; ?>
+                                    <button type="button" class="sup-icon-btn archive-btn" data-id="<?= (int)$notif->id ?>" title="آرشیو"><i class="material-icons">archive</i></button>
+                                    <button type="button" class="sup-icon-btn delete-btn" data-id="<?= (int)$notif->id ?>" title="حذف"><i class="material-icons">delete</i></button>
+                                </div>
+                            </article>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <?php if ($total_pages > 1): $__npCur = max(1, (int)$current_page); $__npFrom = max(1, $__npCur - 2); $__npTo = min($total_pages, $__npCur + 2); /* FIX-R24: پنجرهٔ ±۲ + اول/آخر */ ?>
+                <div class="sup-actions" style="padding:16px;justify-content:center;">
+                    <?php if ($__npFrom > 1): ?><a class="sup-btn sup-btn-secondary" href="<?= url('/notifications?page=1') ?>">۱</a><?php if ($__npFrom > 2): ?><span class="sup-btn sup-btn-secondary">…</span><?php endif; endif; ?>
+                    <?php for ($p=$__npFrom; $p <= $__npTo; $p++): ?><a class="sup-btn <?= $p === $__npCur ? 'sup-btn-primary' : 'sup-btn-secondary' ?>" href="<?= url('/notifications?page=' . $p) ?>"><?= fa_number($p) ?></a><?php endfor; ?>
+                    <?php if ($__npTo < $total_pages): ?><?php if ($__npTo < $total_pages - 1): ?><span class="sup-btn sup-btn-secondary">…</span><?php endif; ?><a class="sup-btn sup-btn-secondary" href="<?= url('/notifications?page=' . $total_pages) ?>"><?= fa_number($total_pages) ?></a><?php endif; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+    </main>
 </div>
 
-<?php
-function renderNotification(object $notif): string
-{
-    $icons = [
-        'system'     => 'fa-info-circle text-secondary',
-        'task'       => 'fa-tasks text-info',
-        'deposit'    => 'fa-arrow-down text-success',
-        'withdrawal' => 'fa-arrow-up text-danger',
-        'investment' => 'fa-chart-line text-warning',
-        'lottery'    => 'fa-gift text-purple',
-        'referral'   => 'fa-users text-teal',
-        'kyc'        => 'fa-id-card text-primary',
-        'security'   => 'fa-shield-alt text-danger',
-        'info'       => 'fa-bell text-info',
-        'marketing'  => 'fa-bullhorn text-muted',
-    ];
-    $icon     = $icons[$notif->type] ?? 'fa-bell text-secondary';
-    $unread   = !$notif->is_read ? 'unread' : 'read';
-    $priority = 'priority-' . e($notif->priority);
-    $id       = (int)$notif->id;
-    $actionUrl = !empty($notif->action_url) ? e($notif->action_url) : null;
-
-    $priorityBadge = match ($notif->priority) {
-        'urgent' => '<span class="badge bg-danger ms-1">فوری</span>',
-        'high'   => '<span class="badge bg-warning ms-1">مهم</span>',
-        default  => '',
-    };
-
-    $actionBtn = $actionUrl
-        ? "<a href=\"/notifications/click?notification_id={$id}\" class=\"notif-action-link\">
-               {$notif->action_text} <i class=\"fas fa-arrow-left fa-xs\"></i>
-           </a>"
-        : '';
-
-    $imageHtml = !empty($notif->image_url)
-        ? "<img src=\"" . e($notif->image_url) . "\" class=\"notif-image\" alt=\"\">"
-        : '';
-
-    return <<<HTML
-<div class="notification-item {$unread} {$priority}" data-id="{$id}" data-type="{$notif->type}">
-    <div class="notif-icon {$notif->type}">
-        <i class="fas {$icon}"></i>
-    </div>
-    <div class="notif-content">
-        {$imageHtml}
-        <div class="notif-title">{$notif->title} {$priorityBadge}</div>
-        <p class="notif-message">{$notif->message}</p>
-        {$actionBtn}
-        <div class="notif-meta">
-            <small><i class="far fa-clock"></i> <span class="notif-time" data-time="{$notif->created_at}">{$notif->created_at}</span></small>
-        </div>
-    </div>
-    <div class="notif-actions">
-        <button class="btn btn-xs btn-icon mark-read-btn" data-id="{$id}" title="علامت خوانده‌شده" style="display:<?= !$notif->is_read ? 'inline-flex' : 'none' ?>">
-            <i class="fas fa-check"></i>
-        </button>
-        <button class="btn btn-xs btn-icon archive-btn" data-id="{$id}" title="آرشیو">
-            <i class="fas fa-archive"></i>
-        </button>
-        <button class="btn btn-xs btn-icon delete-btn" data-id="{$id}" title="حذف">
-            <i class="fas fa-trash"></i>
-        </button>
-    </div>
-</div>
-HTML;
-}
-?>
-
-<script>
-(function () {
-    'use strict';
-
-    const notyf      = new Notyf({ duration: 2500, position: { x: 'right', y: 'top' } });
-    const LIST       = document.getElementById('notificationsList');
-    const BADGE      = document.getElementById('unreadCountBadge');
-    const INDICATOR  = document.getElementById('pollingIndicator');
-    const CSRF       = '<?= csrf_token() ?>';
-
-    // ── آخرین ID برای long polling ───────────────────────────────────────────
-    let lastId = <?= !empty($notifications) ? (int)$notifications[0]->id : 0 ?>;
-
-    // ── فیلتر ────────────────────────────────────────────────────────────────
-    let currentFilter = 'all';
-
-    document.querySelectorAll('.filter-btn').forEach(btn => {
-        btn.addEventListener('click', function () {
-            document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active', 'btn-primary'));
-            document.querySelectorAll('.filter-btn').forEach(b => b.classList.add('btn-outline-secondary'));
-            this.classList.remove('btn-outline-secondary');
-            this.classList.add('active', 'btn-primary');
-
-            currentFilter = this.dataset.filter;
-            document.querySelectorAll('.notification-item').forEach(item => {
-                item.style.display = (currentFilter === 'unread' && item.classList.contains('read'))
-                    ? 'none' : '';
-            });
-        });
-    });
-
-    // ── Long Polling ─────────────────────────────────────────────────────────
-    let pollingActive = true;
-
-    async function startPolling() {
-        if (!pollingActive) return;
-
-        // فقط اگر last_id داریم polling معنا دارد
-        try {
-            INDICATOR.style.display = 'flex';
-
-            const res  = await fetch(`<?= url('/notifications/poll') ?>?last_id=${lastId}`, {
-                signal: AbortSignal.timeout(35000)   // کمی بیشتر از timeout سرور
-            });
-
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-
-            const data = await res.json();
-
-            INDICATOR.style.display = 'none';
-            updateBadge(data.unread_count ?? 0);
-
-            if (data.notifications && data.notifications.length > 0) {
-                prependNotifications(data.notifications);
-                lastId = data.last_id || lastId;
-                notyf.success(`${data.notifications.length} اعلان جدید دریافت شد`);
-            }
-
-        } catch (err) {
-            INDICATOR.style.display = 'none';
-            // قطع شدن connection یا timeout — normal
-        }
-
-        // ── reconnect با تأخیر ۱–۲ ثانیه ────────────────────────────────────
-        if (pollingActive) {
-            setTimeout(startPolling, 1500);
-        }
-    }
-
-    function prependNotifications(notifications) {
-        const empty = document.getElementById('emptyState');
-        if (empty) empty.remove();
-
-        notifications.forEach(n => {
-            const html = buildNotifHTML(n);
-            LIST.insertAdjacentHTML('afterbegin', html);
-        });
-
-        // اعمال فیلتر فعلی
-        if (currentFilter === 'unread') {
-            document.querySelectorAll('.notification-item.read').forEach(i => i.style.display = 'none');
-        }
-    }
-
-    function buildNotifHTML(n) {
-        const icons = {
-            system: 'fa-info-circle text-secondary', task: 'fa-tasks text-info',
-            deposit: 'fa-arrow-down text-success', withdrawal: 'fa-arrow-up text-danger',
-            investment: 'fa-chart-line text-warning', lottery: 'fa-gift',
-            referral: 'fa-users text-teal', kyc: 'fa-id-card text-primary',
-            security: 'fa-shield-alt text-danger', info: 'fa-bell text-info',
-        };
-        const icon     = icons[n.type] || 'fa-bell text-secondary';
-        const priority = n.priority === 'urgent' ? '<span class="badge bg-danger ms-1">فوری</span>'
-                       : n.priority === 'high'   ? '<span class="badge bg-warning ms-1">مهم</span>' : '';
-        const actionBtn = n.action_url
-            ? `<a href="/notifications/click?notification_id=${n.id}" class="notif-action-link">${n.action_text || 'مشاهده'} <i class="fas fa-arrow-left fa-xs"></i></a>`
-            : '';
-
-        return `
-        <div class="notification-item unread priority-${n.priority}" data-id="${n.id}" data-type="${n.type}">
-            <div class="notif-icon ${n.type}"><i class="fas ${icon}"></i></div>
-            <div class="notif-content">
-                <div class="notif-title">${n.title} ${priority}</div>
-                <p class="notif-message">${n.message}</p>
-                ${actionBtn}
-                <div class="notif-meta"><small><i class="far fa-clock"></i> همین الان</small></div>
-            </div>
-            <div class="notif-actions">
-                <button class="btn btn-xs btn-icon mark-read-btn" data-id="${n.id}" title="خوانده‌شده">
-                    <i class="fas fa-check"></i>
-                </button>
-                <button class="btn btn-xs btn-icon archive-btn" data-id="${n.id}" title="آرشیو">
-                    <i class="fas fa-archive"></i>
-                </button>
-                <button class="btn btn-xs btn-icon delete-btn" data-id="${n.id}" title="حذف">
-                    <i class="fas fa-trash"></i>
-                </button>
-            </div>
-        </div>`;
-    }
-
-    // ── Event delegation برای همه action buttons ─────────────────────────────
-    LIST.addEventListener('click', async function (e) {
-        const btn = e.target.closest('button[data-id]');
-        if (!btn) return;
-        const id = btn.dataset.id;
-
-        if (btn.classList.contains('mark-read-btn')) {
-            await markRead(id, btn);
-        } else if (btn.classList.contains('archive-btn')) {
-            await archiveNotif(id);
-        } else if (btn.classList.contains('delete-btn')) {
-            await deleteNotif(id);
-        }
-    });
-
-    async function markRead(id, btn) {
-        const res  = await postJSON('/notifications/mark-read', { notification_id: id });
-        const data = await res.json();
-        if (data.success) {
-            const item = LIST.querySelector(`.notification-item[data-id="${id}"]`);
-            if (item) {
-                item.classList.remove('unread');
-                item.classList.add('read');
-            }
-            btn.style.display = 'none';
-            updateBadge(data.unread_count ?? 0);
-        }
-    }
-
-    async function archiveNotif(id) {
-        const res  = await postJSON('/notifications/archive', { notification_id: id });
-        const data = await res.json();
-        if (data.success) {
-            removeItem(id);
-            notyf.success('آرشیو شد');
-        }
-    }
-
-    async function deleteNotif(id) {
-        const res  = await postJSON('/notifications/delete', { notification_id: id });
-        const data = await res.json();
-        if (data.success) {
-            removeItem(id);
-            notyf.success('حذف شد');
-        }
-    }
-
-    // ── خواندن همه ───────────────────────────────────────────────────────────
-    document.getElementById('markAllReadBtn')?.addEventListener('click', async function () {
-        confirmAction({
-            type: 'confirm',
-            title: 'خواندن همه اعلان‌ها',
-            text: 'همه اعلان‌ها به عنوان خوانده شده علامت‌گذاری شوند؟',
-            confirmButtonText: 'بله',
-            onConfirm: async () => {
-                const res  = await postJSON('/notifications/mark-all-read', {});
-                const data = await res.json();
-                if (data.success) {
-                    LIST.querySelectorAll('.notification-item.unread').forEach(item => {
-                        item.classList.remove('unread');
-                        item.classList.add('read');
-                        item.querySelector('.mark-read-btn')?.style.setProperty('display', 'none');
-                    });
-                    updateBadge(0);
-                    notyf.success(data.message);
-                }
-            }
-        });
-    });
-
-    // ── helpers ───────────────────────────────────────────────────────────────
-    function updateBadge(count) {
-        if (BADGE) {
-            BADGE.textContent = count;
-            BADGE.className   = count > 0 ? 'badge bg-danger' : 'badge bg-secondary';
-        }
-        // navbar badge
-        document.querySelectorAll('.notif-navbar-badge').forEach(el => {
-            el.textContent = count;
-            el.style.display = count > 0 ? 'inline' : 'none';
-        });
-    }
-
-    function removeItem(id) {
-        const item = LIST.querySelector(`.notification-item[data-id="${id}"]`);
-        if (item) {
-            item.style.transition = 'opacity .25s';
-            item.style.opacity    = '0';
-            setTimeout(() => item.remove(), 250);
-        }
-    }
-
-    function postJSON(path, body) {
-        return fetch(`<?= rtrim(url('/'), '/') ?>${path}`, {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF },
-            body:    JSON.stringify(body),
-        });
-    }
-
-    // ── شروع polling ─────────────────────────────────────────────────────────
-    // فقط وقتی tab فعال است
-    document.addEventListener('visibilitychange', () => {
-        pollingActive = !document.hidden;
-        if (pollingActive) startPolling();
-    });
-
-    startPolling();
-
-})();
-</script>
 <?php
 $content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usersupport.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/usernotificationsindex.js') . '"></script>';
 include view_path('layouts.user');
 ?>

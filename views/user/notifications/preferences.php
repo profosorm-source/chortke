@@ -1,308 +1,190 @@
 <?php
 $title = 'تنظیمات اعلان‌ها';
+$hideSidebar = true;
+$preferences = $preferences ?? (object)[];
+
+$channels = [
+    'in_app' => ['label' => 'داخل سایت', 'icon' => 'notifications', 'master' => 'in_app_enabled', 'default' => true,  'stat' => 'sup-stat--gold'],
+    'email'  => ['label' => 'ایمیل',      'icon' => 'mail',          'master' => 'email_enabled',  'default' => true,  'stat' => 'sup-stat--blue'],
+    'push'   => ['label' => 'Push',       'icon' => 'phone_iphone',  'master' => 'push_enabled',   'default' => true,  'stat' => 'sup-stat--green'],
+    'sms'    => ['label' => 'SMS',        'icon' => 'sms',           'master' => 'sms_enabled',    'default' => false, 'stat' => 'sup-stat--red'],
+];
+
+$types = [
+    'deposit'    => ['label' => 'واریز و پرداخت',      'icon' => 'south_west',    'desc' => 'شارژ کیف پول، پرداخت‌ها و واریزها'],
+    'withdrawal' => ['label' => 'برداشت',              'icon' => 'north_east',    'desc' => 'درخواست برداشت و وضعیت تسویه'],
+    'task'       => ['label' => 'تسک‌ها',              'icon' => 'assignment',    'desc' => 'تسک‌ها، اجراها و پاداش‌ها'],
+    'investment' => ['label' => 'سرمایه‌گذاری',        'icon' => 'trending_up',   'desc' => 'پلن‌ها، سود/زیان و برداشت سرمایه‌گذاری'],
+    'lottery'    => ['label' => 'قرعه‌کشی',            'icon' => 'redeem',        'desc' => 'دوره‌ها، شانس‌ها و نتایج'],
+    'referral'   => ['label' => 'معرفی و کمیسیون',     'icon' => 'group_add',     'desc' => 'دعوت دوستان و کمیسیون‌ها'],
+    'security'   => ['label' => 'هشدارهای امنیتی',     'icon' => 'shield',        'desc' => 'ورود جدید، فعالیت مشکوک و ریسک'],
+    'kyc'        => ['label' => 'احراز هویت',          'icon' => 'badge',         'desc' => 'ثبت، بررسی، تأیید یا رد KYC'],
+    'system'     => ['label' => 'اطلاعیه‌های سیستمی',  'icon' => 'settings',      'desc' => 'پیام‌های عمومی و سیستمی'],
+    'marketing'  => ['label' => 'تبلیغاتی / مارکتینگ', 'icon' => 'campaign',      'desc' => 'پیشنهادها و پیام‌های تبلیغاتی'],
+];
+
+$defaultFor = static function (string $channel, string $type): bool {
+    if ($type === 'marketing') return false;
+    if ($channel === 'sms') return in_array($type, ['security', 'withdrawal', 'kyc'], true);
+    return true;
+};
+
+$dndEnabled = (bool)($preferences->dnd_enabled ?? false);
+$dndStart = substr((string)($preferences->dnd_start ?? '23:00:00'), 0, 5);
+$dndEnd = substr((string)($preferences->dnd_end ?? '07:00:00'), 0, 5);
+
+// 🛡️ FIX-T29-02: انواع حیاتی (امنیتی/برداشت/احراز هویت) در سرور همیشه فعال
+// اعمال می‌شوند (NotificationPreference::CRITICAL_TYPES) — UI هم باید همین را
+// صادقانه نشان دهد: سوییچ‌های قفل‌شده بدون امکان خاموش‌کردن.
+$criticalTypes = \App\Models\NotificationPreference::CRITICAL_TYPES;
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/user-notifications.css') ?>">
 
-<div class="notifications-prefs-page">
+<div id="supportNotificationPrefsRoot"
+     class="sup-wrap"
+     data-update-url="<?= e(url('/settings/notifications/update')) ?>"
+     data-csrf="<?= e(csrf_token()) ?>">
 
-    <div class="page-header mb-4">
-        <div>
-            <h4><i class="fas fa-cog"></i> تنظیمات اعلان‌ها</h4>
-            <p class="text-muted mb-0">کنترل کنید چه نوتیفیکیشن‌هایی و از چه کانالی دریافت کنید</p>
-        </div>
-        <a href="<?= url('/notifications') ?>" class="btn btn-outline-secondary">
-            <i class="fas fa-arrow-right"></i> بازگشت
-        </a>
-    </div>
-
-    <form id="prefsForm">
-        <?= csrf_field() ?>
-
-        <div class="row g-4">
-
-            <!-- In-App -->
-            <div class="col-md-6">
-                <div class="card h-100">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="fas fa-bell text-primary"></i>
-                        <h6 class="mb-0">اعلان‌های داخل سایت</h6>
-                        <div class="form-check form-switch ms-auto mb-0">
-                            <input class="form-check-input master-toggle" type="checkbox"
-                                   id="in_app_enabled" name="in_app_enabled"
-                                   data-group="in_app"
-                                   <?= !empty($preferences->in_app_enabled) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="in_app_enabled">فعال</label>
-                        </div>
-                    </div>
-                    <div class="card-body pref-group" data-group="in_app">
-                        <?php
-                        $inAppFields = [
-                            'in_app_deposit'    => ['label' => 'واریز و پرداخت',       'icon' => 'fa-arrow-down text-success'],
-                            'in_app_withdrawal' => ['label' => 'برداشت',               'icon' => 'fa-arrow-up text-danger'],
-                            'in_app_task'       => ['label' => 'تسک‌ها',               'icon' => 'fa-tasks text-info'],
-                            'in_app_investment' => ['label' => 'سرمایه‌گذاری',         'icon' => 'fa-chart-line text-warning'],
-                            'in_app_lottery'    => ['label' => 'قرعه‌کشی',             'icon' => 'fa-gift text-purple'],
-                            'in_app_referral'   => ['label' => 'معرفی و کمیسیون',      'icon' => 'fa-users text-teal'],
-                            'in_app_security'   => ['label' => 'هشدارهای امنیتی',      'icon' => 'fa-shield-alt text-danger'],
-                            'in_app_kyc'        => ['label' => 'احراز هویت',           'icon' => 'fa-id-card text-primary'],
-                            'in_app_system'     => ['label' => 'اطلاعیه‌های سیستمی',   'icon' => 'fa-info-circle text-secondary'],
-                        ];
-                        ?>
-                        <?php foreach ($inAppFields as $key => $info): ?>
-                        <div class="pref-item d-flex align-items-center justify-content-between py-2 border-bottom">
-                            <label class="d-flex align-items-center gap-2 mb-0" for="<?= e($key) ?>">
-                                <i class="fas <?= e($info['icon']) ?>"></i>
-                                <?= e($info['label']) ?>
-                            </label>
-                            <div class="form-check form-switch mb-0">
-                                <input class="form-check-input pref-child" type="checkbox"
-                                       id="<?= e($key) ?>" name="<?= e($key) ?>"
-                                       <?= !empty($preferences->$key) ? 'checked' : '' ?>>
-                            </div>
-                        </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Email -->
-            <div class="col-md-6">
-                <div class="card h-100">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="fas fa-envelope text-warning"></i>
-                        <h6 class="mb-0">ایمیل</h6>
-                        <div class="form-check form-switch ms-auto mb-0">
-                            <input class="form-check-input master-toggle" type="checkbox"
-                                   id="email_enabled" name="email_enabled"
-                                   data-group="email"
-                                   <?= !empty($preferences->email_enabled) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="email_enabled">فعال</label>
-                        </div>
-                    </div>
-                    <div class="card-body pref-group" data-group="email">
-                        <?php
-                        $emailFields = [
-                            'email_deposit'    => ['label' => 'واریز و پرداخت',     'icon' => 'fa-arrow-down text-success'],
-                            'email_withdrawal' => ['label' => 'برداشت',             'icon' => 'fa-arrow-up text-danger'],
-                            'email_kyc'        => ['label' => 'احراز هویت',         'icon' => 'fa-id-card text-primary'],
-                            'email_investment' => ['label' => 'سرمایه‌گذاری',       'icon' => 'fa-chart-line text-warning'],
-                            'email_lottery'    => ['label' => 'قرعه‌کشی',           'icon' => 'fa-gift text-purple'],
-                            'email_security'   => ['label' => 'هشدارهای امنیتی',    'icon' => 'fa-shield-alt text-danger'],
-                            'email_system'     => ['label' => 'اطلاعیه‌های سیستمی', 'icon' => 'fa-info-circle text-secondary'],
-                            'email_marketing'  => ['label' => 'تبلیغاتی/بازاریابی','icon' => 'fa-bullhorn text-muted'],
-                        ];
-                        ?>
-                        <?php foreach ($emailFields as $key => $info): ?>
-                        <div class="pref-item d-flex align-items-center justify-content-between py-2 border-bottom">
-                            <label class="d-flex align-items-center gap-2 mb-0" for="<?= e($key) ?>">
-                                <i class="fas <?= e($info['icon']) ?>"></i>
-                                <?= e($info['label']) ?>
-                            </label>
-                            <div class="form-check form-switch mb-0">
-                                <input class="form-check-input pref-child" type="checkbox"
-                                       id="<?= e($key) ?>" name="<?= e($key) ?>"
-                                       <?= !empty($preferences->$key) ? 'checked' : '' ?>>
-                            </div>
-                        </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Push -->
-            <div class="col-md-6">
-                <div class="card h-100">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="fas fa-mobile-alt text-success"></i>
-                        <h6 class="mb-0">Push Notification (اپ موبایل)</h6>
-                        <div class="form-check form-switch ms-auto mb-0">
-                            <input class="form-check-input master-toggle" type="checkbox"
-                                   id="push_enabled" name="push_enabled"
-                                   data-group="push"
-                                   <?= !empty($preferences->push_enabled) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="push_enabled">فعال</label>
-                        </div>
-                    </div>
-                    <div class="card-body pref-group" data-group="push">
-                        <?php
-                        $pushFields = [
-                            'push_deposit'    => ['label' => 'واریز',              'icon' => 'fa-arrow-down text-success'],
-                            'push_withdrawal' => ['label' => 'برداشت',             'icon' => 'fa-arrow-up text-danger'],
-                            'push_task'       => ['label' => 'تسک‌ها',             'icon' => 'fa-tasks text-info'],
-                            'push_security'   => ['label' => 'هشدارهای امنیتی',   'icon' => 'fa-shield-alt text-danger'],
-                            'push_lottery'    => ['label' => 'قرعه‌کشی',          'icon' => 'fa-gift text-purple'],
-                            'push_system'     => ['label' => 'سیستمی',            'icon' => 'fa-info-circle text-secondary'],
-                        ];
-                        ?>
-                        <?php foreach ($pushFields as $key => $info): ?>
-                        <div class="pref-item d-flex align-items-center justify-content-between py-2 border-bottom">
-                            <label class="d-flex align-items-center gap-2 mb-0" for="<?= e($key) ?>">
-                                <i class="fas <?= e($info['icon']) ?>"></i>
-                                <?= e($info['label']) ?>
-                            </label>
-                            <div class="form-check form-switch mb-0">
-                                <input class="form-check-input pref-child" type="checkbox"
-                                       id="<?= e($key) ?>" name="<?= e($key) ?>"
-                                       <?= !empty($preferences->$key) ? 'checked' : '' ?>>
-                            </div>
-                        </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            </div>
-
-            <!-- SMS + DND -->
-            <div class="col-md-6 d-flex flex-column gap-4">
-
-                <!-- SMS -->
-                <div class="card">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="fas fa-sms text-info"></i>
-                        <h6 class="mb-0">پیامک</h6>
-                        <div class="form-check form-switch ms-auto mb-0">
-                            <input class="form-check-input master-toggle" type="checkbox"
-                                   id="sms_enabled" name="sms_enabled"
-                                   data-group="sms"
-                                   <?= !empty($preferences->sms_enabled) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="sms_enabled">فعال</label>
-                        </div>
-                    </div>
-                    <div class="card-body pref-group" data-group="sms">
-                        <?php
-                        $smsFields = [
-                            'sms_security'   => ['label' => 'هشدارهای امنیتی', 'icon' => 'fa-shield-alt text-danger'],
-                            'sms_withdrawal' => ['label' => 'برداشت',          'icon' => 'fa-arrow-up text-danger'],
-                        ];
-                        ?>
-                        <?php foreach ($smsFields as $key => $info): ?>
-                        <div class="pref-item d-flex align-items-center justify-content-between py-2 border-bottom">
-                            <label class="d-flex align-items-center gap-2 mb-0" for="<?= e($key) ?>">
-                                <i class="fas <?= e($info['icon']) ?>"></i>
-                                <?= e($info['label']) ?>
-                            </label>
-                            <div class="form-check form-switch mb-0">
-                                <input class="form-check-input pref-child" type="checkbox"
-                                       id="<?= e($key) ?>" name="<?= e($key) ?>"
-                                       <?= !empty($preferences->$key) ? 'checked' : '' ?>>
-                            </div>
-                        </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-
-                <!-- Do Not Disturb -->
-                <div class="card">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="fas fa-moon text-primary"></i>
-                        <h6 class="mb-0">مزاحم نشوید (DND)</h6>
-                        <div class="form-check form-switch ms-auto mb-0">
-                            <input class="form-check-input" type="checkbox"
-                                   id="dnd_enabled" name="dnd_enabled"
-                                   <?= !empty($preferences->dnd_enabled) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="dnd_enabled">فعال</label>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <p class="text-muted small mb-3">
-                            در این بازه فقط نوتیفیکیشن‌های <strong>فوری</strong> ارسال می‌شوند.
-                            بقیه تا پایان بازه به تأخیر می‌افتند.
-                        </p>
-                        <div class="row g-2 align-items-center">
-                            <div class="col-5">
-                                <label class="form-label small">از ساعت</label>
-                                <input type="time" class="form-control" id="dnd_start" name="dnd_start"
-                                       value="<?= e(substr($preferences->dnd_start ?? '23:00:00', 0, 5)) ?>">
-                            </div>
-                            <div class="col-2 text-center pt-4">
-                                <i class="fas fa-arrow-left text-muted"></i>
-                            </div>
-                            <div class="col-5">
-                                <label class="form-label small">تا ساعت</label>
-                                <input type="time" class="form-control" id="dnd_end" name="dnd_end"
-                                       value="<?= e(substr($preferences->dnd_end ?? '07:00:00', 0, 5)) ?>">
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
+    <section class="sup-hero">
+        <div class="sup-hero__main">
+            <div class="sup-hero__icon"><i class="material-icons">tune</i></div>
+            <div>
+                <div class="sup-hero__eyebrow">Notification Settings</div>
+                <h1 class="sup-hero__title">تنظیمات اعلان‌ها</h1>
+                <p class="sup-hero__sub">تنظیم دقیق دریافت اعلان‌ها بر اساس کانال و نوع پیام. اعلان‌ها مستقل از پشتیبانی و از آیکن زنگوله Navbar در دسترس هستند.</p>
             </div>
         </div>
-
-        <div class="mt-4 d-flex gap-2">
-            <button type="submit" class="btn btn-primary">
-                <i class="fas fa-save"></i> ذخیره تنظیمات
-            </button>
-            <a href="<?= url('/notifications') ?>" class="btn btn-outline-secondary">
-                انصراف
-            </a>
+        <div class="sup-hero__side">
+            <a href="<?= url('/notifications') ?>" class="sup-btn sup-btn-panel"><i class="material-icons">arrow_forward</i> بازگشت به اعلان‌ها</a>
+            <a href="<?= url('/settings') ?>" class="sup-btn sup-btn-ghost"><i class="material-icons">apps</i> مرکز تنظیمات</a>
+            <button type="submit" form="prefsForm" class="sup-btn sup-btn-primary"><i class="material-icons">save</i> ذخیره تنظیمات</button>
         </div>
-    </form>
+    </section>
+
+    <main class="sup-hub-main">
+        <form id="prefsForm">
+            <?= csrf_field() ?>
+
+            <section class="sup-stats">
+                <?php foreach ($channels as $channel => $info): ?>
+                    <?php $enabled = (bool)($preferences->{$info['master']} ?? $info['default']); ?>
+                    <div class="sup-stat <?= e($info['stat']) ?>">
+                        <div class="sup-stat__icon"><i class="material-icons"><?= e($info['icon']) ?></i></div>
+                        <div>
+                            <span class="sup-stat__lbl"><?= e($info['label']) ?></span>
+                            <span class="sup-stat__val"><?= $enabled ? 'فعال' : 'غیرفعال' ?></span>
+                            <span class="sup-stat__unit">کل کانال <?= e($info['label']) ?></span>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </section>
+
+            <section class="sup-section">
+                <div class="sup-section__header">
+                    <div class="sup-section__title"><i class="material-icons">power_settings_new</i> فعال‌سازی کانال‌ها</div>
+                    <span class="sup-badge sup-badge--info">Master Switches</span>
+                </div>
+                <div class="sup-section__body">
+                    <div class="sup-spoke-grid" style="margin-bottom:0;">
+                        <?php foreach ($channels as $channel => $info): ?>
+                            <?php $enabled = (bool)($preferences->{$info['master']} ?? $info['default']); ?>
+                            <label class="sup-spoke-card" style="cursor:pointer;">
+                                <span class="sup-spoke-card__icon"><i class="material-icons"><?= e($info['icon']) ?></i></span>
+                                <span class="sup-spoke-card__body"><strong><?= e($info['label']) ?></strong><small>روشن/خاموش کردن کل کانال</small></span>
+                                <input type="checkbox" class="notif-master-toggle" name="<?= e($info['master']) ?>" data-channel="<?= e($channel) ?>" <?= $enabled ? 'checked' : '' ?> style="width:20px;height:20px;accent-color:#F0B90B;">
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                    <p style="color:var(--sup-text-dim);font-size:12px;line-height:1.8;margin:10px 0 0;">
+                        🔒 توجه: انواع حیاتی (هشدارهای امنیتی، برداشت و احراز هویت) مستقل از این کلیدها و از سوییچ‌های ریز، همیشه در همهٔ کانال‌ها فعال می‌مانند تا تصاحب حساب هرگز بی‌هشدار نباشد.
+                    </p>
+                </div>
+            </section>
+
+            <section class="sup-section" style="margin-top:16px;">
+                <div class="sup-section__header">
+                    <div class="sup-section__title"><i class="material-icons">tune</i> تنظیمات ریز اعلان‌ها</div>
+                    <span class="sup-badge sup-badge--warning">Channel × Type</span>
+                </div>
+                <div class="sup-table-wrap">
+                    <table class="sup-table">
+                        <thead>
+                            <tr>
+                                <th>نوع اعلان</th>
+                                <?php foreach ($channels as $channel => $info): ?>
+                                    <th><?= e($info['label']) ?></th>
+                                <?php endforeach; ?>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($types as $type => $typeInfo): ?>
+                                <tr>
+                                    <td>
+                                        <div style="display:flex;align-items:center;gap:8px;">
+                                            <span class="sup-spoke-card__icon" style="width:34px;height:34px;border-radius:10px;"><i class="material-icons" style="font-size:17px;"><?= e($typeInfo['icon']) ?></i></span>
+                                            <div>
+                                                <strong style="color:var(--sup-text);"><?= e($typeInfo['label']) ?></strong><br>
+                                                <small style="color:var(--sup-text-faint);"><?= e($typeInfo['desc']) ?></small>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <?php foreach ($channels as $channel => $info): ?>
+                                        <?php
+                                            $field = $channel . '_' . $type;
+                                            $isCriticalType = in_array($type, $criticalTypes, true);
+                                            $checked = $isCriticalType || (bool)($preferences->{$field} ?? $defaultFor($channel, $type));
+                                        ?>
+                                        <td>
+                                            <?php if ($isCriticalType): ?>
+                                                <label class="sup-badge sup-badge--success" style="cursor:not-allowed;opacity:.85;" title="این نوع حیاتی است و برای محافظت از حساب، قابل خاموش‌شدن نیست">
+                                                    <input type="checkbox" class="notif-type-toggle" data-channel="<?= e($channel) ?>" data-critical="1" name="<?= e($field) ?>" checked disabled>
+                                                    🔒 همیشه فعال
+                                                </label>
+                                            <?php else: ?>
+                                                <label class="sup-badge <?= $checked ? 'sup-badge--success' : 'sup-badge--muted' ?>" style="cursor:pointer;">
+                                                    <input type="checkbox" class="notif-type-toggle" data-channel="<?= e($channel) ?>" name="<?= e($field) ?>" <?= $checked ? 'checked' : '' ?>>
+                                                    <?= $checked ? 'فعال' : 'خاموش' ?>
+                                                </label>
+                                            <?php endif; ?>
+                                        </td>
+                                    <?php endforeach; ?>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="sup-section" style="margin-top:16px;">
+                <div class="sup-section__header">
+                    <div class="sup-section__title"><i class="material-icons">bedtime</i> مزاحم نشوید</div>
+                    <label class="sup-badge <?= $dndEnabled ? 'sup-badge--success' : 'sup-badge--muted' ?>" style="cursor:pointer;">
+                        <input type="checkbox" id="dnd_enabled" name="dnd_enabled" <?= $dndEnabled ? 'checked' : '' ?>> فعال
+                    </label>
+                </div>
+                <div class="sup-section__body">
+                    <p style="color:var(--sup-text-dim);font-size:12.5px;line-height:1.8;margin-top:0;">
+                        در بازه مزاحم نشوید، اعلان‌های غیر فوری به بعد از پایان بازه موکول می‌شوند.
+                    </p>
+                    <div class="sup-form-row">
+                        <div class="sup-form-group"><label>از ساعت</label><input type="time" id="dnd_start" name="dnd_start" class="sup-input" value="<?= e($dndStart) ?>"></div>
+                        <div class="sup-form-group"><label>تا ساعت</label><input type="time" id="dnd_end" name="dnd_end" class="sup-input" value="<?= e($dndEnd) ?>"></div>
+                    </div>
+                </div>
+            </section>
+
+            <div class="sup-actions">
+                <button type="submit" class="sup-btn sup-btn-primary"><i class="material-icons">save</i> ذخیره تنظیمات</button>
+                <a href="<?= url('/notifications') ?>" class="sup-btn sup-btn-secondary">انصراف</a>
+            </div>
+        </form>
+    </main>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-    const notyf = new Notyf({ duration: 2500, position: { x: 'right', y: 'top' } });
-
-    // master toggle — غیرفعال/فعال کردن گروه
-    document.querySelectorAll('.master-toggle').forEach(master => {
-        const groupName = master.dataset.group;
-
-        const updateGroup = () => {
-            const group = document.querySelector(`.pref-group[data-group="${groupName}"]`);
-            if (!group) return;
-            group.querySelectorAll('.pref-child').forEach(child => {
-                child.disabled = !master.checked;
-            });
-        };
-
-        master.addEventListener('change', updateGroup);
-        updateGroup(); // اعمال اولیه
-    });
-
-    // ذخیره
-    document.getElementById('prefsForm').addEventListener('submit', async function (e) {
-        e.preventDefault();
-
-        const formData = new FormData(this);
-        const payload  = {};
-
-        // checkbox‌های تیک‌نخورده در FormData نیستند → باید صفر بشوند
-        const allCheckboxes = this.querySelectorAll('input[type="checkbox"]');
-        allCheckboxes.forEach(cb => {
-            if (cb.name) payload[cb.name] = 0;
-        });
-
-        formData.forEach((v, k) => {
-            payload[k] = (v === 'on') ? 1 : v;
-        });
-
-        // time fields
-        const dndStart = document.getElementById('dnd_start')?.value;
-        const dndEnd   = document.getElementById('dnd_end')?.value;
-        if (dndStart) payload['dnd_start'] = dndStart + ':00';
-        if (dndEnd)   payload['dnd_end']   = dndEnd   + ':00';
-
-        try {
-            const res  = await fetch('<?= url('/notifications/preferences/update') ?>', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': payload.csrf_token || '<?= csrf_token() ?>'
-                },
-                body: JSON.stringify(payload)
-            });
-
-            const data = await res.json();
-            data.success ? notyf.success(data.message) : notyf.error(data.message || 'خطا در ذخیره');
-
-        } catch {
-            notyf.error('خطا در ارتباط با سرور');
-        }
-    });
-});
-</script>
 <?php
 $content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usersupport.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/usernotificationspreferences.js') . '"></script>';
 include view_path('layouts.user');
 ?>

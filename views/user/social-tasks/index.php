@@ -1,144 +1,82 @@
 <?php
-$title  = $title  ?? 'تسک‌های شبکه اجتماعی';
-$layout = 'user';
+$title = 'تسک‌های شبکه اجتماعی';
+$hideSidebar = true;
 ob_start();
-$tasks       = $tasks       ?? [];
-$trust_score = $trust_score ?? 50;
-$filters     = $filters     ?? [];
-$platforms   = $platforms   ?? [];
-$task_types  = $task_types  ?? [];
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/user-ad-tasks.css') ?>">
 
-<div class="page-header d-flex justify-content-between align-items-center mb-3">
-    <h4 class="mb-0"><i class="material-icons align-middle me-1">share</i> تسک‌های اجتماعی</h4>
-    <div class="d-flex align-items-center gap-2">
-        <span class="badge bg-primary fs-6" title="امتیاز اعتماد شما">
-            <i class="material-icons" style="font-size:14px;vertical-align:middle;">verified_user</i>
-            Trust: <?= number_format($trust_score, 0) ?>
-        </span>
-        <a href="<?= url('/social-tasks/dashboard') ?>" class="btn btn-outline-secondary btn-sm">داشبورد من</a>
+<div class="earn-wrap task-market-wrap">
+    <section class="earn-hero task-market-hero">
+        <div class="earn-hero__main">
+            <div class="earn-hero__icon"><i class="material-icons">groups</i></div>
+            <div>
+                <div class="earn-hero__eyebrow">Social Tasks</div>
+                <h1 class="earn-hero__title">تسک‌های شبکه اجتماعی</h1>
+                <p class="earn-hero__sub">این بخش در بازار یکپارچه تسک‌ها نمایش داده می‌شود. با فیلتر Social می‌توانید فقط همین تسک‌ها را ببینید.</p>
+            </div>
+        </div>
+        <div class="earn-hero__side">
+            <a href="<?= url('/tasks?type=social') ?>" class="earn-btn earn-btn-primary"><i class="material-icons">dynamic_feed</i> مشاهده در بازار تسک‌ها</a>
+            <a href="<?= url('/social-tasks/dashboard') ?>" class="earn-btn earn-btn-ghost"><i class="material-icons">dashboard</i> داشبورد من</a>
+        </div>
+    </section>
+
+    <div class="earn-hub-layout">
+        <?php $activeSpoke = 'social'; include view_path('user.tasks._earn-nav'); ?>
+        <main class="earn-hub-main">
+            <div class="earn-alert earn-alert-info"><i class="material-icons">info</i><div>برای تجربه بهتر، تسک‌های اجتماعی همراه با تسک‌های SEO و سفارشی در صفحه یکپارچه بازار تسک‌ها قرار گرفته‌اند.</div></div>
+
+            <?php
+            /* 🛡️ FIX-T30-40-R4 (نشان «اولویت فعال» — هم‌الگوی فرم تیکت دور R3):
+               پاپ‌آپ ویدیو در لحظهٔ موفقیت وعدهٔ «اولویت بررسی و تأیید اجراها» می‌دهد؛
+               این نشان وعده را روی صفحهٔ میزبانِ پاپ‌آپ زنده نگه می‌دارد (اجرای تسک
+               در بازار تسک‌ها ثبت می‌شود و مصرف‌کنندهٔ بوست صف ادمین است — قرارداد
+               FIX-X117). فقط وقتی بوست واقعاً فعال است رندر می‌شود؛ مهلت از مرز داده:
+               boost_active/boost_remaining؛ متن زمان از منبع واحد boost_validity_text(). */
+            $socialBoostUid = (int) (user_id() ?? 0);
+            $socialBoostRemainingSec = ($socialBoostUid > 0 && boost_active('social', $socialBoostUid)) ? boost_remaining('social', $socialBoostUid) : 0;
+            ?>
+            <?php if ($socialBoostRemainingSec > 0): ?>
+                <div class="earn-alert earn-alert-success"><i class="material-icons">bolt</i><div><strong>اولویت بررسی و تأیید تسک‌های اجتماعی (پاداش ویدیو) فعال است.</strong> اجراهای تسک اجتماعی شما که در انتظار بررسی است، تا پایان اعتبار پاداش در اولویت بررسی و تأیید قرار می‌گیرد — اعتبار پاداش: <?= e(boost_validity_text($socialBoostRemainingSec)) ?>.</div></div>
+            <?php endif; ?>
+            
+            <!-- 🛡️ OPT-IN REWARD VIDEO BANNER (نمایش تسک‌های اختصاصی با درآمد بالاتر) -->
+            <!-- 🛡️ FIX-X146 (راند 37): متغیر مردهٔ vipTaskMultiplier حذف شد — تنظیم
+                 vip_task_multiplier هیچ مصرف‌کننده‌ای نداشت (جانشین واقعی‌اش در
+                 X137: xp_level_multiplier برای XP سراسری کاربران سطح‌بالا). -->
+            
+
+            <!-- 🛡️ مودال امنیتی و شبیه‌ساز S2S تسک‌ها -->
+            
+            <?php /* U1/Round24-Wave3: بلوک FIX-X109 به views/partials/reward-video-popup.php منتقل شد — ids/markup/JS یکسان */
+            /* 🛡️ FIX-T30-40-R4 (هم‌الگوی گزینهٔ A کارفرما برای T30-40 — دور T30R4):
+               پیام‌های موفقیت پاپ‌آپ دیگر «اجراهای شما به صدر صف ... منتقل شد» نمی‌گویند
+               (زمان-گذشته + ادعای مطلقِ صدر صف). وعدهٔ واقعی (مصرف‌کننده: boost_queue_order
+               در Admin/SocialTaskController): «تا پایان اعتبار بوست، اجراهای تسک اجتماعیِ
+               در انتظار بررسی شما در اولویت بررسی و تأیید قرار می‌گیرند». پنجره از boost_ttl()
+               (منبع واحد helpers) می‌آید نه عدد هاردکد ویو.
+               ریدایرکت «ورود به فید VIP» هم حذف شد — پارامتر vip بدون هیچ مصرف‌کننده‌ای
+               در کل کد است (جستجوی سراسری: صفر خواننده) و «فید VIP» وجود ندارد؛ دکمهٔ بستن
+               هم‌الگوی سایر میزبان‌ها «متوجه شدم» + alert صادقانه است. */
+            $socialBoostWindowHours = (int) round(boost_ttl('social') / 3600);
+            $rvPrefix = 'social'; $rvArea = 'social'; $rvModalToken = 'task'; $rvStartFn = 'startTaskRewardedVideo'; $rvHideFn = 'hideSocialBoostPopupLocal';
+            $rvAccent = '#d4af37'; $rvAccentRgb = '212,175,55'; $rvHeading = '⭐ اولویت بررسی و تأیید تسک‌های اجتماعی'; $rvBadge = 'کاملاً اختیاری و هدیه';
+            $rvCopyChunk = '<p style="font-size: 1.02rem; color: #cbd5e1; line-height: 1.8; margin-bottom: 30px;">آیا می‌خواهید با تماشای یک ویدیوی تبلیغاتی کوتاه، اجراهای تسک اجتماعی شما در اولویت بررسی و تأیید ادمین قرار بگیرند؟ پاداش تا ' . (e(fa_digits((string) $socialBoostWindowHours))) . ' ساعت پس از تماشا معتبر است.</p>';
+            $rvPlayingTitle = 'در حال پخش ویدیوی تبلیغاتی...'; $rvDoneBody = 'نمایش ویدیو کامل و پاداش شما ثبت شد: تا ' . (e(fa_digits((string) $socialBoostWindowHours))) . ' ساعت، اجراهای تسک اجتماعی شما در اولویت بررسی و تأیید ادمین قرار می‌گیرند.'; $rvCloseLabel = 'متوجه شدم';
+            $rvCloseJs = 'alert(\'پاداش شما ثبت شد: تا ' . fa_digits((string) $socialBoostWindowHours) . ' ساعت، اجراهای تسک اجتماعی شما در اولویت بررسی و تأیید قرار می‌گیرند.\');';
+            include view_path('partials.reward-video-popup');
+            ?>
+
+            <section class="earn-spoke-grid">
+                <a href="<?= url('/tasks?type=social&platform=instagram') ?>" class="earn-spoke-card"><span class="earn-spoke-card__icon"><i class="material-icons">photo_camera</i></span><span class="earn-spoke-card__body"><strong>Instagram</strong><small>فالو، لایک و تعامل</small></span></a>
+                <a href="<?= url('/tasks?type=social&platform=telegram') ?>" class="earn-spoke-card"><span class="earn-spoke-card__icon"><i class="material-icons">send</i></span><span class="earn-spoke-card__body"><strong>Telegram</strong><small>عضویت و تعامل کانال</small></span></a>
+                <a href="<?= url('/tasks?type=social&sort=highest_price') ?>" class="earn-spoke-card"><span class="earn-spoke-card__icon"><i class="material-icons">payments</i></span><span class="earn-spoke-card__body"><strong>پاداش بالا</strong><small>مرتب‌سازی بر اساس درآمد</small></span></a>
+            </section>
+        </main>
     </div>
 </div>
 
-<form method="GET" action="<?= url('/social-tasks') ?>" class="card card-body mb-3 p-3">
-    <div class="row g-2 align-items-end">
-        <div class="col-md-3">
-            <label class="form-label form-label-sm mb-1">پلتفرم</label>
-            <select name="platform" class="form-select form-select-sm">
-                <option value="">همه</option>
-                <?php foreach ($platforms as $key => $label): ?>
-                    <option value="<?= e($key) ?>" <?= ($filters['platform'] ?? '') === $key ? 'selected' : '' ?>>
-                        <?= e($label) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label form-label-sm mb-1">نوع تسک</label>
-            <select name="task_type" class="form-select form-select-sm">
-                <option value="">همه</option>
-                <?php foreach ($task_types as $key => $label): ?>
-                    <option value="<?= e($key) ?>" <?= ($filters['task_type'] ?? '') === $key ? 'selected' : '' ?>>
-                        <?= e($label) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label form-label-sm mb-1">مرتب‌سازی</label>
-            <select name="sort" class="form-select form-select-sm">
-                <option value="random"     <?= ($filters['sort'] ?? 'random') === 'random'    ? 'selected' : '' ?>>تصادفی</option>
-                <option value="price_desc" <?= ($filters['sort'] ?? '') === 'price_desc'      ? 'selected' : '' ?>>بیشترین پاداش</option>
-                <option value="price_asc"  <?= ($filters['sort'] ?? '') === 'price_asc'       ? 'selected' : '' ?>>کمترین پاداش</option>
-                <option value="newest"     <?= ($filters['sort'] ?? '') === 'newest'          ? 'selected' : '' ?>>جدیدترین</option>
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label form-label-sm mb-1">جستجو</label>
-            <input type="text" name="q" class="form-control form-control-sm"
-                   placeholder="عنوان تسک..." value="<?= e($filters['search'] ?? '') ?>">
-        </div>
-        <div class="col-md-1">
-            <button type="submit" class="btn btn-primary btn-sm w-100">
-                <i class="material-icons" style="font-size:16px;">search</i>
-            </button>
-        </div>
-    </div>
-</form>
-
-<?php if (empty($tasks)): ?>
-    <div class="empty-state text-center py-5">
-        <i class="material-icons text-muted" style="font-size:48px;">inbox</i>
-        <h5 class="mt-2">تسک فعالی یافت نشد</h5>
-        <p class="text-muted">لطفاً بعداً مراجعه کنید یا فیلترها را تغییر دهید.</p>
-    </div>
-<?php else: ?>
-    <div class="row g-3">
-        <?php foreach ($tasks as $task): ?>
-            <div class="col-md-6 col-lg-4">
-                <div class="card h-100">
-                    <div class="card-body">
-                        <div class="d-flex justify-content-between align-items-start mb-2">
-                            <span class="badge bg-info text-dark"><?= e($task->platform ?? '') ?></span>
-                            <span class="badge bg-secondary"><?= e($task->task_type ?? '') ?></span>
-                        </div>
-                        <h6 class="card-title"><?= e(mb_substr($task->title ?? '', 0, 60)) ?></h6>
-                        <?php if (!empty($task->description)): ?>
-                            <p class="card-text text-muted small"><?= e(mb_substr($task->description, 0, 80)) ?>...</p>
-                        <?php endif; ?>
-                        <?php if (!empty($task->target_username)): ?>
-                            <div class="text-muted small mb-2">
-                                <i class="material-icons align-middle" style="font-size:14px;">person</i>
-                                @<?= e($task->target_username) ?>
-                            </div>
-                        <?php endif; ?>
-                        <div class="d-flex justify-content-between align-items-center mt-3">
-                            <div>
-                                <div class="fw-bold text-success">
-                                    <?= number_format($task->display_reward ?? $task->reward ?? 0) ?> تومان
-                                </div>
-                                <small class="text-muted">
-                                    امتیاز تبلیغ‌دهنده: <?= number_format($task->advertiser_trust ?? 50, 0) ?>
-                                </small>
-                            </div>
-                            <button class="btn btn-primary btn-sm btn-start-task"
-                                    data-ad-id="<?= (int)$task->id ?>">
-                                شروع
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        <?php endforeach; ?>
-    </div>
-<?php endif; ?>
-
-<script>
-document.querySelectorAll('.btn-start-task').forEach(btn => {
-    btn.addEventListener('click', async function () {
-        this.disabled = true;
-        this.textContent = '...';
-        try {
-            const res = await fetch('<?= url('/social-tasks/start') ?>', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': '<?= csrf_token() ?>'},
-                body: JSON.stringify({ad_id: parseInt(this.dataset.adId)})
-            });
-            const data = await res.json();
-            if (data.success) {
-                window.location.href = '<?= url('/social-tasks') ?>/' + data.execution_id + '/execute';
-            } else {
-                alert(data.message || 'خطا در شروع تسک');
-                this.disabled = false;
-                this.textContent = 'شروع';
-            }
-        } catch (e) {
-            alert('خطای اتصال');
-            this.disabled = false;
-            this.textContent = 'شروع';
-        }
-    });
-});
-</script>
-<?php $content = ob_get_clean(); include view_path('layouts.user');?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/userearn.css') . '">';
+include view_path('layouts.user');
+?>

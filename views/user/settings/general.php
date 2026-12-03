@@ -1,36 +1,21 @@
-<?php view('layouts.header', ['title' => $title]) ?>
+<?php
+$title = $title ?? 'تنظیمات عمومی';
+$hideSidebar = true;
+ob_start();
+?>
 
 <div class="container py-4">
     <div class="row">
-        <!-- Sidebar -->
+        <!-- Sidebar — FIX-X82: ناوبری مشترک تنظیمات (مرکز + ۶ بخش، حالت فعال) -->
         <div class="col-md-3 mb-4">
-            <div class="list-group">
-                <a href="<?= url('/settings/general') ?>" class="list-group-item list-group-item-action active">
-                    <i class="fas fa-cog me-2"></i> تنظیمات عمومی
-                </a>
-                <a href="<?= url('/settings/privacy') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-lock me-2"></i> حریم خصوصی
-                </a>
-                <a href="<?= url('/settings/security') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-shield-alt me-2"></i> امنیتی
-                </a>
-                <a href="<?= url('/settings/notifications') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-bell me-2"></i> اعلان‌ها
-                </a>
-                <a href="<?= url('/settings/data-export') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-download me-2"></i> صادر کردن داده‌ها
-                </a>
-                <a href="<?= url('/settings/account-deletion') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-trash me-2"></i> حذف حساب
-                </a>
-            </div>
+            <?php $settingsNavActive = 'general'; include __DIR__ . '/_settings-nav.php'; ?>
         </div>
 
         <!-- Content -->
         <div class="col-md-9">
             <div class="card shadow-sm">
                 <div class="card-header bg-light">
-                    <h4 class="m-0"><?= h($title) ?></h4>
+                    <h4 class="m-0"><?= e($title) ?></h4>
                 </div>
                 <div class="card-body">
                     <form method="POST" action="<?= url('/settings/general/update') ?>">
@@ -41,8 +26,8 @@
                             <label for="language" class="form-label">زبان</label>
                             <select id="language" name="language" class="form-select">
                                 <?php foreach ($languages as $code => $name): ?>
-                                    <option value="<?= h($code) ?>" <?= $settings['language'] === $code ? 'selected' : '' ?>>
-                                        <?= h($name) ?>
+                                    <option value="<?= e($code) ?>" <?= $settings['language'] === $code ? 'selected' : '' ?>>
+                                        <?= e($name) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -52,10 +37,10 @@
                         <!-- Timezone -->
                         <div class="mb-3">
                             <label for="timezone" class="form-label">منطقه زمانی</label>
-                            <select id="timezone" name="timezone" class="form-select" style="max-height: 300px;">
+                            <select id="timezone" name="timezone" class="form-select max-h-300">
                                 <?php foreach ($timezones as $tz): ?>
-                                    <option value="<?= h($tz) ?>" <?= $settings['timezone'] === $tz ? 'selected' : '' ?>>
-                                        <?= h($tz) ?>
+                                    <option value="<?= e($tz) ?>" <?= $settings['timezone'] === $tz ? 'selected' : '' ?>>
+                                        <?= e($tz) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -67,8 +52,8 @@
                             <label for="theme" class="form-label">تم</label>
                             <select id="theme" name="theme" class="form-select">
                                 <?php foreach ($themes as $code => $name): ?>
-                                    <option value="<?= h($code) ?>" <?= $settings['theme'] === $code ? 'selected' : '' ?>>
-                                        <?= h($name) ?>
+                                    <option value="<?= e($code) ?>" <?= $settings['theme'] === $code ? 'selected' : '' ?>>
+                                        <?= e($name) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -80,8 +65,8 @@
                             <label for="date_format" class="form-label">قالب تاریخ</label>
                             <select id="date_format" name="date_format" class="form-select">
                                 <?php foreach ($date_formats as $code => $name): ?>
-                                    <option value="<?= h($code) ?>" <?= $settings['date_format'] === $code ? 'selected' : '' ?>>
-                                        <?= h($name) ?>
+                                    <option value="<?= e($code) ?>" <?= $settings['date_format'] === $code ? 'selected' : '' ?>>
+                                        <?= e($name) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -99,10 +84,10 @@
 
                         <div class="d-flex gap-2">
                             <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save me-2"></i> ذخیره تنظیمات
+                                <i class="material-icons me-2">save</i> ذخیره تنظیمات
                             </button>
                             <a href="<?= url('/dashboard') ?>" class="btn btn-outline-secondary">
-                                <i class="fas fa-times me-2"></i> انصراف
+                                <i class="material-icons me-2">close</i> انصراف
                             </a>
                         </div>
                     </form>
@@ -112,4 +97,7 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.user');
+?>

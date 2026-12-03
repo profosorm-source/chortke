@@ -1,36 +1,21 @@
-<?php view('layouts.header', ['title' => $title]) ?>
+<?php
+$title = $title ?? 'تنظیمات حریم خصوصی';
+$hideSidebar = true;
+ob_start();
+?>
 
 <div class="container py-4">
     <div class="row">
-        <!-- Sidebar -->
+        <!-- Sidebar — FIX-X82: ناوبری مشترک تنظیمات (مرکز + ۶ بخش، حالت فعال) -->
         <div class="col-md-3 mb-4">
-            <div class="list-group">
-                <a href="<?= url('/settings/general') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-cog me-2"></i> تنظیمات عمومی
-                </a>
-                <a href="<?= url('/settings/privacy') ?>" class="list-group-item list-group-item-action active">
-                    <i class="fas fa-lock me-2"></i> حریم خصوصی
-                </a>
-                <a href="<?= url('/settings/security') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-shield-alt me-2"></i> امنیتی
-                </a>
-                <a href="<?= url('/settings/notifications') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-bell me-2"></i> اعلان‌ها
-                </a>
-                <a href="<?= url('/settings/data-export') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-download me-2"></i> صادر کردن داده‌ها
-                </a>
-                <a href="<?= url('/settings/account-deletion') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-trash me-2"></i> حذف حساب
-                </a>
-            </div>
+            <?php $settingsNavActive = 'privacy'; include __DIR__ . '/_settings-nav.php'; ?>
         </div>
 
         <!-- Content -->
         <div class="col-md-9">
             <div class="card shadow-sm">
                 <div class="card-header bg-light">
-                    <h4 class="m-0"><?= h($title) ?></h4>
+                    <h4 class="m-0"><?= e($title) ?></h4>
                 </div>
                 <div class="card-body">
                     <form method="POST" action="<?= url('/settings/privacy/update') ?>">
@@ -43,8 +28,8 @@
                                 <label for="profile_visibility" class="form-label">دید پروفایل</label>
                                 <select id="profile_visibility" name="profile_visibility" class="form-select">
                                     <?php foreach ($visibility_options as $code => $name): ?>
-                                        <option value="<?= h($code) ?>" <?= $settings['profile_visibility'] === $code ? 'selected' : '' ?>>
-                                            <?= h($name) ?>
+                                        <option value="<?= e($code) ?>" <?= $settings['profile_visibility'] === $code ? 'selected' : '' ?>>
+                                            <?= e($name) ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
@@ -100,10 +85,10 @@
 
                         <div class="d-flex gap-2">
                             <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save me-2"></i> ذخیره تنظیمات
+                                <i class="material-icons me-2">save</i> ذخیره تنظیمات
                             </button>
                             <a href="<?= url('/dashboard') ?>" class="btn btn-outline-secondary">
-                                <i class="fas fa-times me-2"></i> انصراف
+                                <i class="material-icons me-2">close</i> انصراف
                             </a>
                         </div>
                     </form>
@@ -113,4 +98,7 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.user');
+?>

@@ -1,138 +1,136 @@
-<?php view('layouts.header', ['title' => $title]) ?>
+<?php
+$title = 'تنظیمات امنیتی';
+$hideSidebar = true;
+$settings = $settings ?? [];
+$user = $user ?? auth();
 
-<div class="container py-4">
-    <div class="row">
-        <!-- Sidebar -->
-        <div class="col-md-3 mb-4">
-            <div class="list-group">
-                <a href="<?= url('/settings/general') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-cog me-2"></i> تنظیمات عمومی
-                </a>
-                <a href="<?= url('/settings/privacy') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-lock me-2"></i> حریم خصوصی
-                </a>
-                <a href="<?= url('/settings/security') ?>" class="list-group-item list-group-item-action active">
-                    <i class="fas fa-shield-alt me-2"></i> امنیتی
-                </a>
-                <a href="<?= url('/settings/notifications') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-bell me-2"></i> اعلان‌ها
-                </a>
-                <a href="<?= url('/settings/data-export') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-download me-2"></i> صادر کردن داده‌ها
-                </a>
-                <a href="<?= url('/settings/account-deletion') ?>" class="list-group-item list-group-item-action">
-                    <i class="fas fa-trash me-2"></i> حذف حساب
-                </a>
+$sessionTimeout = (int)($settings['session_timeout'] ?? 30);
+$loginAlerts = (bool)($settings['login_alerts'] ?? true);
+$suspiciousAlerts = (bool)($settings['suspicious_activity_alerts'] ?? true);
+$emailVerified = !empty($user->email_verified_at);
+$kycStatus = strtolower((string)($user->kyc_status ?? 'unverified'));
+$kycLevel = (int)($user->kyc_level ?? 0);
+$isKycComplete = ($kycStatus === 'verified') || ($kycLevel > 0);
+
+ob_start();
+?>
+
+<div id="accountSecurityRoot" class="acc-wrap" data-update-url="<?= e(url('/settings/security/update')) ?>" data-csrf="<?= e(csrf_token()) ?>">
+    <section class="acc-hero">
+        <div class="acc-hero__main">
+            <div class="acc-hero__icon"><i class="material-icons">security</i></div>
+            <div>
+                <div class="acc-hero__eyebrow">Security Spoke</div>
+                <h1 class="acc-hero__title">تنظیمات امنیتی</h1>
+                <p class="acc-hero__sub">مدیریت هشدارهای امنیتی، خروج خودکار، نشست‌ها، رمز عبور و احراز دو مرحله‌ای.</p>
             </div>
         </div>
+        <div class="acc-hero__side">
+            <a href="<?= url('/profile') ?>" class="acc-btn acc-btn-panel"><i class="material-icons">arrow_forward</i> بازگشت به مرکز حساب</a>
+            <a href="<?= url('/settings') ?>" class="acc-btn acc-btn-ghost"><i class="material-icons">apps</i> مرکز تنظیمات</a>
+            <a href="<?= url('/sessions') ?>" class="acc-btn acc-btn-ghost"><i class="material-icons">devices</i> جلسات فعال</a>
+        </div>
+    </section>
 
-        <!-- Content -->
-        <div class="col-md-9">
-            <div class="card shadow-sm mb-4">
-                <div class="card-header bg-light">
-                    <h5 class="m-0">تنظیمات امنیتی</h5>
+    <div class="acc-hub-layout">
+        <?php $settingsNavActive = 'security'; include __DIR__ . '/_settings-nav.php'; ?>
+
+        <main class="acc-hub-main">
+            <section class="acc-stats">
+                <div class="acc-stat <?= $emailVerified ? 'acc-stat--green' : 'acc-stat--gold' ?>">
+                    <div class="acc-stat__icon"><i class="material-icons"><?= $emailVerified ? 'mark_email_read' : 'mark_email_unread' ?></i></div>
+                    <div><span class="acc-stat__lbl">ایمیل</span><span class="acc-stat__val"><?= $emailVerified ? 'تأیید شده' : 'تأیید نشده' ?></span><span class="acc-stat__unit">هشدارهای امنیتی</span></div>
                 </div>
-                <div class="card-body">
-                    <form method="POST" action="<?= url('/settings/security/update') ?>">
+                <div class="acc-stat <?= $isKycComplete ? 'acc-stat--green' : 'acc-stat--red' ?>">
+                    <div class="acc-stat__icon"><i class="material-icons">verified_user</i></div>
+                    <div><span class="acc-stat__lbl">KYC</span><span class="acc-stat__val"><?= $isKycComplete ? 'تأیید شده' : 'نیازمند تکمیل' ?></span><span class="acc-stat__unit">سطح <?= e((string)$kycLevel) ?></span></div>
+                </div>
+                <div class="acc-stat acc-stat--blue">
+                    <div class="acc-stat__icon"><i class="material-icons">timer</i></div>
+                    <div><span class="acc-stat__lbl">خروج خودکار</span><span class="acc-stat__val acc-num"><?= fa_number(number_format($sessionTimeout)) ?></span><span class="acc-stat__unit">دقیقه</span></div>
+                </div>
+                <div class="acc-stat <?= $suspiciousAlerts ? 'acc-stat--green' : 'acc-stat--gold' ?>">
+                    <div class="acc-stat__icon"><i class="material-icons">notifications_active</i></div>
+                    <div><span class="acc-stat__lbl">هشدار فعالیت مشکوک</span><span class="acc-stat__val"><?= $suspiciousAlerts ? 'فعال' : 'غیرفعال' ?></span><span class="acc-stat__unit">پایش رفتار غیرعادی</span></div>
+                </div>
+            </section>
+
+            <section class="acc-form-card">
+                <div class="acc-form-card__head">
+                    <div class="acc-form-card__title"><i class="material-icons">shield</i> تنظیمات امنیتی حساب</div>
+                </div>
+                <div class="acc-form-card__body">
+                    <form method="POST" action="<?= url('/settings/security/update') ?>" id="securitySettingsForm">
                         <?= csrf_field() ?>
 
-                        <!-- Session Timeout -->
-                        <div class="mb-4">
-                            <h5 class="mb-3">جلسه و خروج خودکار</h5>
-                            <div class="mb-3">
-                                <label for="session_timeout" class="form-label">زمان انتظار خروج خودکار (دقیقه)</label>
-                                <input type="number" id="session_timeout" name="session_timeout" 
-                                       class="form-control" min="5" max="480"
-                                       value="<?= (int)$settings['session_timeout'] ?>">
-                                <small class="text-muted">اگر برای این مدت غیرفعال باشید، خروج خودکار خواهید شد</small>
+                        <div class="acc-form-row one">
+                            <div class="acc-form-group">
+                                <label for="session_timeout">زمان خروج خودکار پس از عدم فعالیت</label>
+                                <input type="number" id="session_timeout" name="session_timeout" min="5" max="480" value="<?= e((string)$sessionTimeout) ?>">
+                                <small class="acc-form-text">اگر برای این مدت غیرفعال باشید، نشست شما به‌صورت خودکار منقضی می‌شود.</small>
                             </div>
                         </div>
 
-                        <!-- Alerts -->
-                        <div class="mb-4">
-                            <h5 class="mb-3">هشدارهای امنیتی</h5>
-
-                            <div class="form-check form-switch mb-3">
-                                <input class="form-check-input" type="checkbox" id="login_alerts" 
-                                       name="login_alerts" <?= $settings['login_alerts'] ? 'checked' : '' ?>>
-                                <label class="form-check-label" for="login_alerts">
-                                    هشدار برای ورود جدید
-                                </label>
-                                <small class="text-muted d-block">دریافت اعلان هنگام ورود از دستگاه جدید</small>
-                            </div>
-
-                            <div class="form-check form-switch mb-3">
-                                <input class="form-check-input" type="checkbox" id="suspicious_activity_alerts" 
-                                       name="suspicious_activity_alerts" <?= $settings['suspicious_activity_alerts'] ? 'checked' : '' ?>>
-                                <label class="form-check-label" for="suspicious_activity_alerts">
-                                    هشدار برای فعالیت مریب
-                                </label>
-                                <small class="text-muted d-block">دریافت اعلان برای رفتار غیرعادی</small>
-                            </div>
+                        <div class="acc-form-row">
+                            <label class="acc-alert acc-alert-info" style="cursor:pointer;margin:0;">
+                                <input type="checkbox" id="login_alerts" name="login_alerts" <?= $loginAlerts ? 'checked' : '' ?> style="margin-top:6px;">
+                                <span><strong>هشدار ورود جدید</strong><br>هنگام ورود از دستگاه یا مرورگر جدید اعلان دریافت کنید.</span>
+                            </label>
+                            <label class="acc-alert acc-alert-warning" style="cursor:pointer;margin:0;">
+                                <input type="checkbox" id="suspicious_activity_alerts" name="suspicious_activity_alerts" <?= $suspiciousAlerts ? 'checked' : '' ?> style="margin-top:6px;">
+                                <span><strong>هشدار فعالیت مشکوک</strong><br>برای رفتارهای غیرعادی و ریسک بالا اعلان دریافت کنید.</span>
+                            </label>
                         </div>
 
-                        <!-- Active Sessions -->
-                        <div class="mb-4">
-                            <h5 class="mb-3">جلسات فعال</h5>
-                            <p class="text-muted">برای مدیریت جلسات فعال خود به <a href="<?= url('/sessions') ?>">صفحه جلسات</a> بروید</p>
-                        </div>
-
-                        <!-- Password Change -->
-                        <div class="mb-4">
-                            <h5 class="mb-3">تغییر رمزعبور</h5>
-                            <p class="text-muted">برای تغییر رمزعبور به <a href="<?= url('/profile') ?>">صفحه پروفایل</a> بروید</p>
-                        </div>
-
-                        <!-- Two-Factor Authentication -->
-                        <div class="mb-4">
-                            <h5 class="mb-3">احراز هویت دو مرحله‌ای</h5>
-                            <p class="text-muted">برای فعال‌سازی احراز هویت دو مرحله‌ای به <a href="<?= url('/two-factor') ?>">صفحه احراز هویت</a> بروید</p>
-                        </div>
-
-                        <div class="d-flex gap-2">
-                            <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save me-2"></i> ذخیره تنظیمات
-                            </button>
-                            <a href="<?= url('/dashboard') ?>" class="btn btn-outline-secondary">
-                                <i class="fas fa-times me-2"></i> انصراف
-                            </a>
+                        <div class="acc-actions">
+                            <button type="submit" class="acc-btn acc-btn-primary"><i class="material-icons">save</i> ذخیره تنظیمات امنیتی</button>
+                            <a href="<?= url('/profile') ?>" class="acc-btn acc-btn-secondary">انصراف</a>
                         </div>
                     </form>
                 </div>
-            </div>
+            </section>
 
-            <!-- Security Tips -->
-            <div class="card shadow-sm">
-                <div class="card-header bg-warning bg-opacity-10">
-                    <h5 class="m-0"><i class="fas fa-lightbulb me-2"></i> نکات امنیتی</h5>
+            <section class="acc-spoke-grid" style="margin-top:16px;">
+                <a href="<?= url('/sessions') ?>" class="acc-spoke-card">
+                    <span class="acc-spoke-card__icon"><i class="material-icons">devices</i></span>
+                    <span class="acc-spoke-card__body"><strong>جلسات فعال</strong><small>خروج از دستگاه‌های ناشناس</small></span>
+                    <i class="material-icons">chevron_left</i>
+                </a>
+                <a href="<?= url('/profile') ?>" class="acc-spoke-card">
+                    <span class="acc-spoke-card__icon"><i class="material-icons">password</i></span>
+                    <span class="acc-spoke-card__body"><strong>تغییر رمز عبور</strong><small>از فرم مرکز حساب کاربری</small></span>
+                    <i class="material-icons">chevron_left</i>
+                </a>
+                <a href="<?= url('/two-factor') ?>" class="acc-spoke-card">
+                    <span class="acc-spoke-card__icon"><i class="material-icons">phonelink_lock</i></span>
+                    <span class="acc-spoke-card__body"><strong>احراز دو مرحله‌ای</strong><small>افزایش امنیت ورود</small></span>
+                    <i class="material-icons">chevron_left</i>
+                </a>
+                <a href="<?= url('/api-tokens') ?>" class="acc-spoke-card">
+                    <span class="acc-spoke-card__icon"><i class="material-icons">vpn_key</i></span>
+                    <span class="acc-spoke-card__body"><strong>توکن‌های API</strong><small>ابطال دسترسی‌های مشکوک</small></span>
+                    <i class="material-icons">chevron_left</i>
+                </a>
+            </section>
+
+            <section class="acc-section" style="margin-top:16px;">
+                <div class="acc-section__header"><div class="acc-section__title"><i class="material-icons">tips_and_updates</i> نکات امنیتی</div></div>
+                <div class="acc-section__body">
+                    <div class="acc-spoke-grid" style="margin-bottom:0;">
+                        <div class="acc-spoke-card"><span class="acc-spoke-card__icon"><i class="material-icons">check_circle</i></span><span class="acc-spoke-card__body"><strong>رمز قوی</strong><small>حروف بزرگ، کوچک، عدد و نماد</small></span></div>
+                        <div class="acc-spoke-card"><span class="acc-spoke-card__icon"><i class="material-icons">sync_lock</i></span><span class="acc-spoke-card__body"><strong>تعویض دوره‌ای</strong><small>حداقل هر سه ماه یک‌بار</small></span></div>
+                        <div class="acc-spoke-card"><span class="acc-spoke-card__icon"><i class="material-icons">devices_other</i></span><span class="acc-spoke-card__body"><strong>کنترل نشست‌ها</strong><small>دستگاه ناشناس را خارج کنید</small></span></div>
+                        <div class="acc-spoke-card"><span class="acc-spoke-card__icon"><i class="material-icons">wifi_off</i></span><span class="acc-spoke-card__body"><strong>شبکه امن</strong><small>از وای‌فای عمومی برای امور حساس استفاده نکنید</small></span></div>
+                    </div>
                 </div>
-                <div class="card-body">
-                    <ul class="list-unstyled">
-                        <li class="mb-2">
-                            <i class="fas fa-check-circle text-success me-2"></i>
-                            رمزعبور خود را حداقل هر سه ماه یک بار تغییر دهید
-                        </li>
-                        <li class="mb-2">
-                            <i class="fas fa-check-circle text-success me-2"></i>
-                            از رمزعبور قوی استفاده کنید (حروف، اعداد، نمادها)
-                        </li>
-                        <li class="mb-2">
-                            <i class="fas fa-check-circle text-success me-2"></i>
-                            احراز هویت دو مرحله‌ای را فعال کنید
-                        </li>
-                        <li class="mb-2">
-                            <i class="fas fa-check-circle text-success me-2"></i>
-                            جلسات فعال غیرضروری را ببندید
-                        </li>
-                        <li>
-                            <i class="fas fa-check-circle text-success me-2"></i>
-                            از وای‌فای عمومی برای کارهای حساس استفاده نکنید
-                        </li>
-                    </ul>
-                </div>
-            </div>
-        </div>
+            </section>
+        </main>
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/useraccount.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/usersecuritysettings.js') . '"></script>';
+include view_path('layouts.user');
+?>

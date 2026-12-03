@@ -1,245 +1,121 @@
 <?php
-$pageTitle = 'تیکت #' . $ticket->id;
-ob_start();
-
+$title = 'تیکت #' . ($ticket->id ?? '');
+$hideSidebar = true;
 use App\Enums\TicketStatus;
 use App\Enums\TicketPriority;
+$status = (string)($ticket->status ?? 'open');
+$priority = (string)($ticket->priority ?? 'normal');
+$statusClass = in_array($status, ['closed','resolved'], true) ? 'sup-badge--muted' : ($status === 'open' ? 'sup-badge--success' : 'sup-badge--info');
+$priorityClass = match($priority) { 'urgent','critical' => 'sup-badge--danger', 'high' => 'sup-badge--warning', 'low' => 'sup-badge--muted', default => 'sup-badge--info' };
+
+// FIX-X125: شفافیت SLA — وعدهٔ بوست و عملکرد واقعی پشتیبانی (فقط اگر وعده‌ای داده شده باشد)
+$tMetaArr = json_decode((string) ($ticket->metadata ?? ''), true);
+$tMetaArr = is_array($tMetaArr) ? $tMetaArr : [];
+$slaPromised  = (int) ($tMetaArr['boost']['promised_minutes'] ?? 0);
+$slaRespAt    = (string) ($tMetaArr['first_admin_response_at'] ?? '');
+$slaRespMin   = $slaRespAt !== '' ? (int) ($tMetaArr['first_admin_response_minutes'] ?? -1) : -1;
+$slaRemaining = null;
+if ($slaPromised > 0 && $slaRespAt === '' && !empty($ticket->created_at)) {
+    $tsCreated = strtotime((string) $ticket->created_at);
+    if ($tsCreated !== false) {
+        $elapsed      = max(0, (int) floor((time() - $tsCreated) / 60));
+        $slaRemaining = $slaPromised - $elapsed;
+    }
+}
+ob_start();
 ?>
 
-<div class="tkt-show-wrap">
-
-    <!-- BACK + TITLE -->
-    <div class="tkt-show-header">
-        <a href="<?= url('/tickets') ?>" class="tkt-back-btn">
-            <i class="material-icons">arrow_forward</i>
-            بازگشت
-        </a>
-        <div class="tkt-show-title">
-            <h1><?= e($ticket->subject) ?></h1>
-            <span class="tkt-show-id">#<?= e($ticket->id) ?></span>
-        </div>
-    </div>
-
-    <div class="tkt-show-layout">
-
-        <!-- SIDEBAR: ticket info -->
-        <aside class="tkt-show-side">
-            <div class="tkt-info-card">
-                <div class="tkt-info-card__header">
-                    <i class="material-icons">info_outline</i>
-                    جزئیات تیکت
-                </div>
-                <div class="tkt-info-card__body">
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">شماره</span>
-                        <code class="tkt-info-row__val">#<?= e($ticket->id) ?></code>
-                    </div>
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">وضعیت</span>
-                        <span class="tkt-status tkt-status--<?= str_replace('_','-',$ticket->status) ?>">
-                            <?= TicketStatus::label($ticket->status) ?>
-                        </span>
-                    </div>
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">اولویت</span>
-                        <span class="tkt-priority tkt-priority--<?= $ticket->priority ?>">
-                            <?= TicketPriority::label($ticket->priority) ?>
-                        </span>
-                    </div>
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">دسته</span>
-                        <span class="tkt-info-row__val">
-                            <i class="material-icons" style="font-size:13px;vertical-align:middle"><?= e($ticket->category_icon) ?></i>
-                            <?= e($ticket->category_name) ?>
-                        </span>
-                    </div>
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">تاریخ ثبت</span>
-                        <span class="tkt-info-row__val"><?= to_jalali($ticket->created_at) ?></span>
-                    </div>
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">آخرین به‌روزرسانی</span>
-                        <span class="tkt-info-row__val"><?= to_jalali($ticket->updated_at) ?></span>
-                    </div>
-                    <?php if ($ticket->closed_at): ?>
-                    <div class="tkt-info-row">
-                        <span class="tkt-info-row__lbl">تاریخ بسته‌شدن</span>
-                        <span class="tkt-info-row__val"><?= to_jalali($ticket->closed_at) ?></span>
-                    </div>
-                    <?php endif; ?>
-                </div>
+<div id="supportTicketShowRoot" class="sup-wrap" data-reply-url="<?= e(url('/tickets/reply')) ?>" data-close-url="<?= e(url('/tickets/close')) ?>" data-csrf="<?= e(csrf_token()) ?>">
+    <section class="sup-hero">
+        <div class="sup-hero__main">
+            <div class="sup-hero__icon"><i class="material-icons">forum</i></div>
+            <div>
+                <div class="sup-hero__eyebrow">Ticket #<?= e((string)$ticket->id) ?></div>
+                <h1 class="sup-hero__title"><?= e($ticket->subject ?? '') /* 🛡️ FIX-T30-09: خام در ذخیره + e() در خروجی */ ?></h1>
+                <p class="sup-hero__sub">گفتگو و پیگیری رسمی با تیم پشتیبانی.</p>
             </div>
-
-            <?php if ($ticket->status !== 'closed'): ?>
-            <button class="tkt-close-btn" onclick="closeTicket(<?= e($ticket->id) ?>)">
-                <i class="material-icons">lock</i>
-                بستن تیکت
-            </button>
+        </div>
+        <div class="sup-hero__side">
+            <a href="<?= url('/tickets') ?>" class="sup-btn sup-btn-panel"><i class="material-icons">arrow_forward</i> بازگشت به مرکز پشتیبانی</a>
+            <?php if ($status !== 'closed'): ?>
+                <button class="sup-btn sup-btn-danger" data-action="close-ticket" data-ticket-id="<?= e((string)$ticket->id) ?>"><i class="material-icons">lock</i> بستن تیکت</button>
             <?php endif; ?>
-        </aside>
+        </div>
+    </section>
 
-        <!-- MAIN: chat thread -->
-        <main class="tkt-show-main">
-            <div class="tkt-chat-card">
-                <div class="tkt-chat-card__header">
-                    <i class="material-icons">chat_bubble_outline</i>
-                    گفتگو
-                    <span class="tkt-msg-count"><?= count($messages ?? []) ?> پیام</span>
-                </div>
+    <div class="sup-hub-layout">
+        <?php $activeSpoke = 'tickets'; include view_path('user.support._support-nav'); ?>
+        <main class="sup-hub-main">
+            <section class="sup-stats">
+                <div class="sup-stat sup-stat--gold"><div class="sup-stat__icon"><i class="material-icons">tag</i></div><div><span class="sup-stat__lbl">شماره تیکت</span><span class="sup-stat__val sup-num">#<?= e((string)$ticket->id) ?></span><span class="sup-stat__unit">شناسه پیگیری</span></div></div>
+                <div class="sup-stat sup-stat--green"><div class="sup-stat__icon"><i class="material-icons">flag</i></div><div><span class="sup-stat__lbl">وضعیت</span><span class="sup-stat__val"><?= TicketStatus::label($status) ?></span><span class="sup-stat__unit">آخرین وضعیت</span></div></div>
+                <div class="sup-stat sup-stat--blue"><div class="sup-stat__icon"><i class="material-icons">priority_high</i></div><div><span class="sup-stat__lbl">اولویت</span><span class="sup-stat__val"><?= TicketPriority::label($priority) ?></span><span class="sup-stat__unit">سطح رسیدگی</span></div></div>
+                <div class="sup-stat sup-stat--red"><div class="sup-stat__icon"><i class="material-icons">chat</i></div><div><span class="sup-stat__lbl">پیام‌ها</span><span class="sup-stat__val sup-num"><?= fa_number(number_format(count($messages ?? []))) ?></span><span class="sup-stat__unit">در گفتگو</span></div></div>
+            </section>
 
-                <!-- Messages -->
-                <div class="tkt-thread" id="messagesContainer">
-                    <?php foreach ($messages as $message): ?>
-                    <div class="tkt-msg tkt-msg--<?= $message->is_admin ? 'admin' : 'user' ?>">
-                        <div class="tkt-msg__avatar tkt-msg__avatar--<?= $message->is_admin ? 'support' : 'user' ?>">
-                            <?php if ($message->is_admin): ?>
-                            <i class="material-icons">support_agent</i>
-                            <?php else: ?>
-                            <?= mb_substr($message->full_name ?? 'ک', 0, 1, 'UTF-8') ?>
+            <div class="sup-hub-layout" style="grid-template-columns:300px minmax(0,1fr);">
+                <aside class="sup-section">
+                    <div class="sup-section__header"><div class="sup-section__title"><i class="material-icons">info_outline</i> جزئیات تیکت</div></div>
+                    <div class="sup-section__body">
+                        <div class="sup-mini-row"><span>وضعیت</span><strong class="sup-badge <?= e($statusClass) ?>"><?= TicketStatus::label($status) ?></strong></div>
+                        <div class="sup-mini-row"><span>اولویت</span><strong class="sup-badge <?= e($priorityClass) ?>"><?= TicketPriority::label($priority) ?></strong></div>
+                        <div class="sup-mini-row"><span>دسته</span><strong><?= e($ticket->category_name ?? 'عمومی') ?></strong></div>
+                        <div class="sup-mini-row"><span>ثبت</span><strong><?= to_jalali($ticket->created_at ?? '') ?></strong></div>
+                        <div class="sup-mini-row"><span>آخرین بروزرسانی</span><strong><?= to_jalali($ticket->updated_at ?? '') ?></strong></div>
+                        <?php if ($slaPromised > 0): ?>
+                        <?php // FIX-X125: شفافیت SLA — قولی که پاپ‌آپ داده، اینجا قابل ردیابی است ?>
+                        <div class="sup-mini-row"><span>وعدهٔ بوست</span><strong class="sup-badge sup-badge--warning"><i class="material-icons" style="font-size:14px;">bolt</i> پاسخ در کمتر از <?= fa_number($slaPromised) ?> دقیقه</strong></div>
+                            <?php if ($slaRespAt !== ''): ?>
+                                <?php $slaMet = ($slaRespMin >= 0 && $slaRespMin <= $slaPromised); ?>
+                        <div class="sup-mini-row"><span>اولین پاسخ پشتیبانی</span><strong class="sup-badge <?= $slaMet ? 'sup-badge--success' : 'sup-badge--danger' ?>"><?= $slaRespMin >= 0 ? fa_number($slaRespMin) . ' دقیقه ' . ($slaMet ? '✓ در وعده' : '✗ خارج از وعده') : to_jalali($slaRespAt) ?></strong></div>
+                            <?php elseif ($slaRemaining !== null): ?>
+                        <div class="sup-mini-row"><span>مهلت وعده</span><strong class="sup-badge <?= $slaRemaining > 0 ? 'sup-badge--success' : 'sup-badge--danger' ?>"><?= $slaRemaining > 0 ? '⏳ ' . fa_number($slaRemaining) . ' دقیقه باقی‌مانده' : 'گذشته — پیگیری در جریان است' ?></strong></div>
                             <?php endif; ?>
-                        </div>
-                        <div class="tkt-msg__content">
-                            <div class="tkt-msg__meta">
-                                <strong><?= $message->is_admin ? 'تیم پشتیبانی' : e($message->full_name) ?></strong>
-                                <time><?= to_jalali($message->created_at) ?></time>
-                            </div>
-                            <div class="tkt-msg__bubble">
-                                <?= nl2br(e($message->message)) ?>
-                                <?php if ($message->attachments): ?>
-                                    <?php $attachments = json_decode($message->attachments, true); ?>
-                                    <?php if (!empty($attachments)): ?>
-                                    <div class="tkt-attachments">
-                                        <?php foreach ($attachments as $file): ?>
-                                        <a href="<?= url($file['path']) ?>" target="_blank" class="tkt-attach-link">
-                                            <i class="material-icons">attach_file</i>
-                                            <?= e($file['name']) ?>
-                                        </a>
-                                        <?php endforeach; ?>
-                                    </div>
-                                    <?php endif; ?>
-                                <?php endif; ?>
-                            </div>
-                        </div>
+                        <?php endif; ?>
                     </div>
-                    <?php endforeach; ?>
-                </div>
+                </aside>
 
-                <!-- Reply Form -->
-                <?php if ($ticket->status !== 'closed'): ?>
-                <div class="tkt-reply-area">
-                    <div class="tkt-reply-area__label">
-                        <i class="material-icons">reply</i>
-                        پاسخ شما
-                    </div>
-                    <form id="replyForm" enctype="multipart/form-data">
-                        <input type="hidden" name="ticket_id" value="<?= e($ticket->id) ?>">
-                        <textarea name="message" class="tkt-textarea" rows="4"
-                                  placeholder="پیام خود را بنویسید..." required></textarea>
-                        <div class="tkt-reply-footer">
-                            <label class="tkt-attach-btn" for="replyFiles">
-                                <i class="material-icons">attach_file</i>
-                                پیوست
-                                <input type="file" id="replyFiles" name="attachments[]"
-                                       multiple accept="image/*" class="tkt-file-input">
-                            </label>
-                            <span class="tkt-file-names" id="fileNames"></span>
-                            <button type="submit" class="tkt-send-btn" id="sendBtn">
-                                <i class="material-icons">send</i>
-                                ارسال پاسخ
-                            </button>
+                <section class="sup-section">
+                    <div class="sup-section__header"><div class="sup-section__title"><i class="material-icons">chat_bubble_outline</i> گفتگو</div><span class="sup-badge sup-badge--info"><?= count($messages ?? []) ?> پیام</span></div>
+                    <div class="sup-section__body">
+                        <div id="messagesContainer" style="display:grid;gap:12px;max-height:560px;overflow:auto;padding-left:4px;">
+                            <?php foreach ($messages as $message): ?>
+                                <?php $isAdmin = (bool)($message->is_admin ?? false); ?>
+                                <div class="sup-notif-item" style="grid-template-columns:44px minmax(0,1fr);<?= $isAdmin ? 'border-color:rgba(240,185,11,.24);' : '' ?>">
+                                    <div class="sup-notif-icon"><i class="material-icons"><?= $isAdmin ? 'support_agent' : 'person' ?></i></div>
+                                    <div>
+                                        <div class="sup-notif-title"><?= $isAdmin ? 'تیم پشتیبانی' : e($message->full_name ?? 'کاربر') ?> <span class="sup-badge <?= $isAdmin ? 'sup-badge--warning' : 'sup-badge--info' ?>"><?= to_jalali($message->created_at ?? '') ?></span></div>
+                                        <p class="sup-notif-msg"><?= nl2br(e($message->message ?? '')) ?></p>
+                                        <?php if (!empty($message->attachments)): ?>
+                                            <?php $attachments = json_decode($message->attachments, true) ?: []; ?>
+                                            <?php foreach ($attachments as $file): ?><a href="<?= url('/tickets/attachments/' . rawurlencode(basename((string)($file['path'] ?? '')))) ?>" rel="noopener noreferrer" target="_blank" class="sup-badge sup-badge--muted"><i class="material-icons" style="font-size:14px;">attach_file</i><?= e($file['name']) ?></a><?php endforeach; ?>
+                                        <?php endif; ?>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
                         </div>
-                    </form>
-                </div>
-                <?php else: ?>
-                <div class="tkt-closed-notice">
-                    <i class="material-icons">lock</i>
-                    این تیکت بسته شده است و امکان ارسال پاسخ وجود ندارد.
-                </div>
-                <?php endif; ?>
+
+                        <?php if ($status !== 'closed'): ?>
+                            <form id="replyForm" enctype="multipart/form-data" style="margin-top:16px;">
+                                <input type="hidden" name="_csrf_token" value="<?= csrf_token() ?>">
+                                <input type="hidden" name="ticket_id" value="<?= e((string)$ticket->id) ?>">
+                                <input type="hidden" name="idempotency_key" value="<?= e('tickrepl_' . bin2hex(random_bytes(16))) ?>"><?php /* 🛡️ FIX-T30-04: کلید یکتا در هر رندر — دبل‌سابمیت replay، متنِ تکراریِ جدا = پیام جدید */ ?>
+                                <div class="sup-form-row one"><div class="sup-form-group"><label>پاسخ شما</label><textarea name="message" class="sup-textarea" rows="4" placeholder="پیام خود را بنویسید..." required></textarea></div></div>
+                                <div class="sup-actions"><label class="sup-btn sup-btn-secondary" for="replyFiles"><i class="material-icons">attach_file</i> پیوست<input type="file" id="replyFiles" name="attachments[]" multiple accept="image/jpeg,image/png" style="display:none;"></label><span id="fileNames" class="sup-file-preview" style="flex:2;"></span><button type="submit" class="sup-btn sup-btn-primary" id="sendBtn"><i class="material-icons">send</i> ارسال پاسخ</button></div>
+                            </form>
+                        <?php else: ?>
+                            <div class="sup-alert sup-alert-warning" style="margin-top:16px;"><i class="material-icons">lock</i> این تیکت بسته شده است و امکان ارسال پاسخ وجود ندارد.</div>
+                        <?php endif; ?>
+                    </div>
+                </section>
             </div>
         </main>
-
     </div>
 </div>
 
-<script>
-// نمایش نام فایل‌های انتخاب‌شده
-document.getElementById('replyFiles')?.addEventListener('change', function() {
-    const names = Array.from(this.files).map(f => f.name);
-    const el = document.getElementById('fileNames');
-    el.textContent = names.length ? names.join('، ') : '';
-});
-
-// ارسال پاسخ با پشتیبانی از فایل پیوست
-document.getElementById('replyForm')?.addEventListener('submit', function(e) {
-    e.preventDefault();
-    const btn = document.getElementById('sendBtn');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="material-icons" style="animation:spin .8s linear infinite">refresh</i> در حال ارسال...';
-
-    const formData = new FormData(this);
-
-    fetch('<?= url('/tickets/reply') ?>', {
-        method: 'POST',
-        headers: { 'X-CSRF-TOKEN': '<?= csrf_token() ?>' },
-        body: formData
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.success) {
-            notyf.success(data.message);
-            setTimeout(() => location.reload(), 900);
-        } else {
-            notyf.error(data.message);
-            btn.disabled = false;
-            btn.innerHTML = '<i class="material-icons">send</i> ارسال پاسخ';
-        }
-    })
-    .catch(() => {
-        notyf.error('خطا در ارسال پاسخ');
-        btn.disabled = false;
-        btn.innerHTML = '<i class="material-icons">send</i> ارسال پاسخ';
-    });
-});
-
-// بستن تیکت
-function closeTicket(id) {
-    Swal.fire({
-        title: 'بستن تیکت',
-        text: 'آیا مطمئن هستید؟ پس از بستن امکان ارسال پاسخ وجود نخواهد داشت.',
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: 'بله، ببند',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#ef4444'
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch('<?= url('/tickets/close') ?>', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '<?= csrf_token() ?>' },
-                body: JSON.stringify({ id })
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.success) {
-                    Swal.fire('موفق', data.message, 'success').then(() => location.reload());
-                } else {
-                    Swal.fire('خطا', data.message, 'error');
-                }
-            });
-        }
-    });
-}
-
-// اسکرول به آخرین پیام
-window.addEventListener('load', () => {
-    const c = document.getElementById('messagesContainer');
-    if (c) c.scrollTop = c.scrollHeight;
-});
-</script>
-
-<style>
-@keyframes spin { to { transform: rotate(360deg); } }
-</style>
-
-<?php $content = ob_get_clean(); include view_path('layouts.user');?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usersupport.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/userticketsshow.js') . '"></script>';
+include view_path('layouts.user');
+?>

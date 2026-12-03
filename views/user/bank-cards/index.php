@@ -1,498 +1,304 @@
 <?php
-$pageTitle = $pageTitle ?? 'کارت‌های بانکی من';
-$layout = 'user';
+$hideSidebar = true;
+$title = $title ?? 'کارت‌های بانکی من';
 $cards = $cards ?? [];
-$cardCount = $cardCount ?? 0;
+$cardCount = $cardCount ?? count($cards);
 $maxCards = $maxCards ?? 4;
+$old = $old ?? [];
+
+$verifiedCards = array_filter($cards, fn($c) => $c->status === 'verified');
+$pendingCards  = array_filter($cards, fn($c) => $c->status === 'pending');
+$rejectedCards = array_filter($cards, fn($c) => $c->status === 'rejected');
+$otherCards    = array_merge($pendingCards, $rejectedCards);
+
+$statusMap = [
+    'verified' => ['label' => 'تأیید شده',       'icon' => 'check_circle'],
+    'pending'  => ['label' => 'در انتظار تأیید',  'icon' => 'schedule'],
+    'rejected' => ['label' => 'رد شده',           'icon' => 'cancel'],
+];
+
 ob_start();
 ?>
 
-<style>
-.bc-wrap {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 8px 0 32px;
-}
-
-/* ── Header ── */
-.bc-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 28px;
-}
-.bc-header h1 {
-    font-size: 1.35rem;
-    font-weight: 700;
-    color: var(--text);
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-.bc-header h1 i { color: var(--gold); font-size: 1.5rem; }
-
-/* ── Alert ── */
-.bc-alert {
-    background: var(--info-bg);
-    border-right: 4px solid var(--info);
-    border-radius: var(--r-sm);
-    padding: 12px 16px;
-    font-size: .85rem;
-    color: var(--text);
-    margin-bottom: 24px;
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-}
-.bc-alert i { color: var(--info); margin-top: 2px; flex-shrink: 0; }
-
-/* ── Grid ── */
-.bc-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 24px;
-}
-
-/* ── Empty ── */
-.bc-empty {
-    grid-column: 1/-1;
-    text-align: center;
-    padding: 64px 24px;
-    background: var(--surface);
-    border-radius: var(--r);
-    border: 2px dashed var(--border);
-    color: var(--muted);
-}
-.bc-empty i { font-size: 3rem; margin-bottom: 12px; display: block; }
-.bc-empty h3 { margin: 0 0 6px; color: var(--sub); font-size: 1.05rem; }
-.bc-empty p  { margin: 0 0 20px; font-size: .85rem; }
-
-/* ── Card ── */
-.bc-card {
-    border-radius: 20px;
-    overflow: hidden;
-    box-shadow: 0 8px 32px rgba(0,0,0,.12);
-    position: relative;
-    transition: transform .25s, box-shadow .25s;
-}
-.bc-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 16px 40px rgba(0,0,0,.16);
-}
-
-/* رنگ پس‌زمینه بر اساس وضعیت */
-.bc-card.verified  { background: linear-gradient(135deg, #1A1A2E 0%, #16213E 50%, #0F3460 100%); }
-.bc-card.pending   { background: linear-gradient(135deg, #2D2D44 0%, #3D3D5C 50%, #4A4A6A 100%); }
-.bc-card.rejected  { background: linear-gradient(135deg, #3D1515 0%, #5C1E1E 50%, #6B2020 100%); }
-
-/* نقش‌برجسته پشت کارت */
-.bc-card::before {
-    content: '';
-    position: absolute;
-    width: 250px;
-    height: 250px;
-    border-radius: 50%;
-    opacity: .06;
-    top: -80px;
-    left: -60px;
-    background: #fff;
-}
-.bc-card::after {
-    content: '';
-    position: absolute;
-    width: 180px;
-    height: 180px;
-    border-radius: 50%;
-    opacity: .05;
-    bottom: -50px;
-    right: -30px;
-    background: #fff;
-}
-
-/* نوار بالای کارت */
-.bc-card-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    padding: 20px 22px 0;
-    position: relative;
-    z-index: 1;
-}
-
-.bc-status-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: .72rem;
-    font-weight: 700;
-    padding: 4px 10px;
-    border-radius: 20px;
-    letter-spacing: .03em;
-}
-.bc-card.verified  .bc-status-badge { background: rgba(24,185,90,.2);  color: #4ade80; }
-.bc-card.pending   .bc-status-badge { background: rgba(249,115,22,.2); color: #fdba74; }
-.bc-card.rejected  .bc-status-badge { background: rgba(229,62,62,.25); color: #fca5a5; }
-.bc-status-badge i { font-size: .85rem; }
-
-.bc-default-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: .7rem;
-    font-weight: 700;
-    color: var(--gold);
-    background: rgba(245,197,24,.15);
-    border: 1px solid rgba(245,197,24,.3);
-    padding: 3px 8px;
-    border-radius: 20px;
-}
-.bc-default-badge i { font-size: .8rem; }
-
-/* لوگو بانک */
-.bc-bank-logo {
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: rgba(255,255,255,.15);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: rgba(255,255,255,.9);
-    font-size: 1.3rem;
-    font-weight: 700;
-    backdrop-filter: blur(4px);
-    flex-shrink: 0;
-}
-
-/* چیپ */
-.bc-chip {
-    width: 38px;
-    height: 28px;
-    border-radius: 6px;
-    background: linear-gradient(135deg, #d4a800 0%, #f5c518 50%, #d4a800 100%);
-    margin: 18px 22px 12px;
-    position: relative;
-    z-index: 1;
-    box-shadow: 0 2px 6px rgba(0,0,0,.3);
-}
-.bc-chip::before {
-    content: '';
-    position: absolute;
-    top: 6px; left: 6px; right: 6px; bottom: 6px;
-    border: 1px solid rgba(0,0,0,.2);
-    border-radius: 3px;
-}
-.bc-chip::after {
-    content: '';
-    position: absolute;
-    top: 50%; left: 0; right: 0;
-    height: 1px;
-    background: rgba(0,0,0,.2);
-    transform: translateY(-50%);
-}
-
-/* شماره کارت */
-.bc-number {
-    font-size: 1.25rem;
-    font-weight: 600;
-    letter-spacing: .18em;
-    color: rgba(255,255,255,.95);
-    padding: 0 22px 16px;
-    position: relative;
-    z-index: 1;
-    direction: ltr;
-    text-align: left;
-    font-family: 'Courier New', monospace;
-}
-
-/* پایین کارت */
-.bc-card-bottom {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    padding: 0 22px 18px;
-    position: relative;
-    z-index: 1;
-}
-.bc-holder {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-.bc-holder-label {
-    font-size: .62rem;
-    color: rgba(255,255,255,.45);
-    text-transform: uppercase;
-    letter-spacing: .08em;
-}
-.bc-holder-name {
-    font-size: .88rem;
-    font-weight: 600;
-    color: rgba(255,255,255,.9);
-}
-.bc-bank-name {
-    font-size: .78rem;
-    color: rgba(255,255,255,.55);
-    text-align: left;
-}
-
-/* رد شده — علت */
-.bc-rejection {
-    margin: 0 16px 16px;
-    background: rgba(229,62,62,.2);
-    border: 1px solid rgba(229,62,62,.35);
-    border-radius: 10px;
-    padding: 10px 12px;
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
-    position: relative;
-    z-index: 1;
-}
-.bc-rejection i { color: #fca5a5; font-size: 1rem; flex-shrink: 0; margin-top: 1px; }
-.bc-rejection p { margin: 0; font-size: .78rem; color: rgba(255,255,255,.8); line-height: 1.5; }
-.bc-rejection strong { color: #fca5a5; display: block; margin-bottom: 2px; }
-
-/* دکمه‌ها */
-.bc-actions {
-    display: flex;
-    gap: 8px;
-    padding: 12px 16px;
-    background: rgba(0,0,0,.2);
-    position: relative;
-    z-index: 1;
-    border-top: 1px solid rgba(255,255,255,.06);
-}
-.bc-btn {
-    flex: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    font-size: .78rem;
-    font-weight: 600;
-    padding: 8px 12px;
-    border-radius: 8px;
-    border: none;
-    cursor: pointer;
-    transition: all .2s;
-    font-family: inherit;
-}
-.bc-btn i { font-size: .9rem; }
-.bc-btn-star {
-    background: rgba(245,197,24,.15);
-    color: var(--gold);
-    border: 1px solid rgba(245,197,24,.3);
-}
-.bc-btn-star:hover { background: rgba(245,197,24,.25); }
-.bc-btn-del {
-    background: rgba(229,62,62,.15);
-    color: #fca5a5;
-    border: 1px solid rgba(229,62,62,.3);
-}
-.bc-btn-del:hover { background: rgba(229,62,62,.25); }
-
-/* تاریخ ثبت */
-.bc-date {
-    font-size: .7rem;
-    color: rgba(255,255,255,.35);
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0 22px 14px;
-    position: relative;
-    z-index: 1;
-}
-.bc-date i { font-size: .8rem; }
-
-/* Add card */
-.bc-add-card {
-    border-radius: 20px;
-    border: 2px dashed var(--border);
-    background: var(--surface);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    min-height: 220px;
-    color: var(--muted);
-    text-decoration: none;
-    transition: all .2s;
-    cursor: pointer;
-}
-.bc-add-card:hover {
-    border-color: var(--gold);
-    color: var(--gold);
-    background: var(--gold-pale);
-    transform: translateY(-4px);
-    box-shadow: 0 8px 24px rgba(245,197,24,.1);
-}
-.bc-add-card i { font-size: 2.2rem; }
-.bc-add-card span { font-size: .88rem; font-weight: 600; }
-</style>
-
-<div class="bc-wrap">
-
-    <!-- Header -->
-    <div class="bc-header">
-        <h1>
-            <i class="material-icons">credit_card</i>
-            کارت‌های بانکی من
-        </h1>
-        <small style="color:var(--muted);font-size:.8rem"><?= $cardCount ?> از <?= $maxCards ?> کارت</small>
-    </div>
-
-    <!-- Alert -->
-    <div class="bc-alert">
-        <i class="material-icons">info</i>
-        <div>
-            کارت‌ها باید به نام خودتان باشند. پس از تأیید مدیریت می‌توانید برای برداشت و واریز استفاده کنید.
+<div class="fin-wrap">
+    <!-- Hero Header -->
+    <section class="fin-hero">
+        <div class="fin-hero__main">
+            <div class="fin-hero__icon"><i class="material-icons">credit_card</i></div>
+            <div>
+                <div class="fin-hero__eyebrow">Finance Hub</div>
+                <h1 class="fin-hero__title">کارت‌های بانکی من</h1>
+                <p class="fin-hero__sub">مدیریت، بررسی و ثبت کارت‌های بانکی تأییدشده جهت برداشت وجه امن در صرافی چرتکه.</p>
+            </div>
         </div>
-    </div>
-
-    <!-- Grid -->
-    <div class="bc-grid">
-
-        <?php if (empty($cards)): ?>
-        <div class="bc-empty">
-            <i class="material-icons">credit_card_off</i>
-            <h3>کارتی ثبت نشده</h3>
-            <p>اولین کارت بانکی خود را اضافه کنید</p>
-            <a href="<?= url('/bank-cards/create') ?>" class="btn btn-primary">
-                <i class="material-icons">add</i> افزودن کارت
-            </a>
+        <div class="fin-hero__side">
+            <a href="<?= url('/wallet') ?>" class="fin-btn fin-btn-panel"><i class="material-icons">arrow_forward</i> بازگشت به مرکز مالی</a>
+            <a href="<?= url('/dashboard') ?>" class="fin-btn fin-btn-ghost"><i class="material-icons">dashboard</i> پنل کاربری</a>
         </div>
+    </section>
 
-        <?php else: ?>
-        <?php foreach ($cards as $card): ?>
+    <!-- Hub Layout -->
+    <div class="fin-hub-layout">
+        <?php $activeSpoke = 'cards'; include view_path('user.wallet._finance-nav'); ?>
 
-        <?php
-        $statusMap = [
-            'verified' => ['label' => 'تأیید شده',       'icon' => 'check_circle'],
-            'pending'  => ['label' => 'در انتظار تأیید',  'icon' => 'schedule'],
-            'rejected' => ['label' => 'رد شده',           'icon' => 'cancel'],
-        ];
-        $st = $statusMap[$card->status] ?? $statusMap['pending'];
-        $num = preg_replace('/\D/', '', $card->card_number);
-        $formatted = implode('-', str_split($num, 4));
-        $masked = substr($formatted,0,4) . '-****-****-' . substr($num,-4);
-        ?>
-
-        <div class="bc-card <?= e($card->status) ?>">
-
-            <!-- بالای کارت: وضعیت + بانک -->
-            <div class="bc-card-top">
-                <div class="bc-status-badge">
-                    <i class="material-icons"><?= $st['icon'] ?></i>
-                    <?= $st['label'] ?>
-                </div>
-                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
-                    <?php if ($card->is_default): ?>
-                    <div class="bc-default-badge">
-                        <i class="material-icons">star</i> پیش‌فرض
-                    </div>
-                    <?php endif; ?>
-                    <div class="bc-bank-logo">
-                        <?= mb_substr($card->bank_name, 0, 1) ?>
-                    </div>
+        <main class="fin-hub-main">
+            <!-- Alert -->
+            <div class="fin-alert fin-alert-info" style="margin-bottom: 28px;">
+                <i class="material-icons">info</i>
+                <div>
+                    <strong>توجه مهم:</strong> کارت‌ها باید حتماً به نام خودتان باشند. پس از تأیید مدیریت می‌توانید برای برداشت و واریز استفاده کنید. (<?= $cardCount ?> از <?= $maxCards ?> کارت ثبت‌شده)
                 </div>
             </div>
 
-            <!-- چیپ -->
-            <div class="bc-chip"></div>
+            <!-- SECTION 1: Verified Cards -->
+            <div class="fin-section-title">
+                <i class="material-icons" style="color:#0ecb81;">verified_user</i> کارت‌های بانکی تأیید شده (مقصدهای مجاز برداشت)
+            </div>
 
-            <!-- شماره کارت -->
-            <div class="bc-number"><?= $masked ?></div>
-
-            <!-- نام و بانک -->
-            <div class="bc-card-bottom">
-                <div class="bc-holder">
-                    <span class="bc-holder-label">Card Holder</span>
-                    <span class="bc-holder-name"><?= e($card->cardholder_name) ?></span>
+            <?php if (empty($verifiedCards)): ?>
+                <div class="bc-empty" style="text-align:center; padding:36px 20px; background:var(--fin-surface, #11161F); border:1px dashed var(--fin-border-soft, #181F2A); border-radius:18px; margin-bottom:32px;">
+                    <i class="material-icons" style="font-size:48px; opacity:0.5; margin-bottom:10px;">credit_card_off</i>
+                    <h3 style="font-size:1.1rem; font-weight:700; margin:0 0 6px 0;">هیچ کارت تأییدشده‌ای ندارید</h3>
+                    <p style="opacity:0.7; font-size:0.9rem; margin:0;">اولین کارت بانکی خود را از فرم پایین صفحه اضافه کنید.</p>
                 </div>
-                <div class="bc-bank-name"><?= e($card->bank_name) ?></div>
-            </div>
+            <?php else: ?>
+                <div class="bc-grid">
+                    <?php foreach ($verifiedCards as $card): ?>
+                        <?php
+                        $st = $statusMap[$card->status] ?? $statusMap['pending'];
+                        $num = preg_replace('/\D/', '', $card->card_number);
+                        $formatted = implode('-', str_split($num, 4));
+                        $masked = substr($formatted,0,4) . '-****-****-' . substr($num,-4);
+                        ?>
+                        <div class="bc-card <?= e($card->status) ?>">
+                            <div class="bc-card-top">
+                                <div class="bc-status-badge">
+                                    <i class="material-icons"><?= $st['icon'] ?></i>
+                                    <?= $st['label'] ?>
+                                </div>
+                                <div class="d-flex flex-column align-items-end gap-1">
+                                    <?php if ($card->is_default): ?>
+                                    <div class="bc-default-badge">
+                                        <i class="material-icons">star</i> پیش‌فرض
+                                    </div>
+                                    <?php endif; ?>
+                                    <div class="bc-bank-logo">
+                                        <?= e(mb_substr($card->bank_name, 0, 1)) ?>
+                                    </div>
+                                </div>
+                            </div>
 
-            <!-- تاریخ ثبت -->
-            <div class="bc-date">
-                <i class="material-icons">access_time</i>
-                ثبت: <?= to_jalali($card->created_at, 'Y/m/d') ?>
-            </div>
+                            <div class="bc-chip"></div>
+                            <div class="bc-number"><?= $masked ?></div>
 
-            <!-- دلیل رد -->
-            <?php if ($card->status === 'rejected' && !empty($card->rejection_reason)): ?>
-            <div class="bc-rejection">
-                <i class="material-icons">error_outline</i>
-                <p><strong>دلیل رد:</strong><?= e($card->rejection_reason) ?></p>
-            </div>
+                            <div class="bc-card-bottom">
+                                <div class="bc-holder">
+                                    <span class="bc-holder-label">Card Holder</span>
+                                    <span class="bc-holder-name"><?= e(($card->owner_name ?? '')) ?></span>
+                                </div>
+                                <div class="bc-bank-name"><?= e($card->bank_name) ?></div>
+                            </div>
+
+                            <div class="bc-date">
+                                <i class="material-icons">access_time</i>
+                                ثبت: <?= to_jalali($card->created_at, 'Y/m/d') ?>
+                            </div>
+
+                            <div class="bc-actions">
+                                <?php if (!$card->is_default): ?>
+                                <button class="bc-btn bc-btn-star" data-action="set-default-card" data-card-id="<?= (int)$card->id ?>">
+                                    <span class="material-icons">star</span> پیش‌فرض
+                                </button>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
             <?php endif; ?>
 
-            <!-- اکشن‌ها -->
-            <?php if (($card->status === 'verified' && !$card->is_default) || $card->status !== 'verified'): ?>
-            <div class="bc-actions">
-                <?php if ($card->status === 'verified' && !$card->is_default): ?>
-                <button class="bc-btn bc-btn-star" onclick="setDefaultCard(<?= (int)$card->id ?>)">
-                    <i class="material-icons">star</i> پیش‌فرض
-                </button>
-                <?php endif; ?>
-                <?php if ($card->status !== 'verified'): ?>
-                <button class="bc-btn bc-btn-del" onclick="confirmDeleteCard(<?= (int)$card->id ?>)">
-                    <i class="material-icons">delete</i> حذف
-                </button>
-                <?php endif; ?>
-            </div>
+            <!-- SECTION 2: Pending & Rejected Cards -->
+            <?php if (!empty($otherCards)): ?>
+                <div class="fin-section-title" style="margin-top:20px;">
+                    <i class="material-icons" style="color:#F0B90B;">schedule</i> کارت‌های در انتظار بررسی یا رد شده
+                </div>
+                <div class="bc-grid">
+                    <?php foreach ($otherCards as $card): ?>
+                        <?php
+                        $st = $statusMap[$card->status] ?? $statusMap['pending'];
+                        $num = preg_replace('/\D/', '', $card->card_number);
+                        $formatted = implode('-', str_split($num, 4));
+                        $masked = substr($formatted,0,4) . '-****-****-' . substr($num,-4);
+                        ?>
+                        <div class="bc-card <?= e($card->status) ?>">
+                            <div class="bc-card-top">
+                                <div class="bc-status-badge">
+                                    <i class="material-icons"><?= $st['icon'] ?></i>
+                                    <?= $st['label'] ?>
+                                </div>
+                                <div class="bc-bank-logo"><?= e(mb_substr($card->bank_name, 0, 1)) ?></div>
+                            </div>
+
+                            <div class="bc-chip"></div>
+                            <div class="bc-number"><?= $masked ?></div>
+
+                            <div class="bc-card-bottom">
+                                <div class="bc-holder">
+                                    <span class="bc-holder-label">Card Holder</span>
+                                    <span class="bc-holder-name"><?= e(($card->owner_name ?? '')) ?></span>
+                                </div>
+                                <div class="bc-bank-name"><?= e($card->bank_name) ?></div>
+                            </div>
+
+                            <div class="bc-date">
+                                <i class="material-icons">access_time</i>
+                                ثبت: <?= to_jalali($card->created_at, 'Y/m/d') ?>
+                            </div>
+
+                            <?php if ($card->status === 'rejected' && !empty($card->rejection_reason)): ?>
+                            <div class="bc-rejection">
+                                <i class="material-icons">error_outline</i>
+                                <p><strong>دلیل رد:</strong> <?= e($card->rejection_reason) ?></p>
+                            </div>
+                            <?php endif; ?>
+
+                            <div class="bc-actions">
+                                <button class="bc-btn bc-btn-del" data-action="confirm-delete-card" data-card-id="<?= (int)$card->id ?>">
+                                    <span class="material-icons">delete</span> حذف و ثبت مجدد
+                                </button>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
             <?php endif; ?>
 
-        </div>
-        <?php endforeach; ?>
-        <?php endif; ?>
+            <!-- SECTION 3: Add New Card Form (Using original form-card markup) -->
+            <div class="fin-section-title" style="margin-top: 24px;">
+                <i class="material-icons" style="color:#F0B90B;">add_card</i> افزودن کارت بانکی جدید
+            </div>
 
-        <!-- افزودن کارت جدید -->
-        <?php if ($cardCount < $maxCards): ?>
-        <a href="<?= url('/bank-cards/create') ?>" class="bc-add-card">
-            <i class="material-icons">add_card</i>
-            <span>افزودن کارت جدید</span>
-        </a>
-        <?php endif; ?>
+            <?php if ($cardCount >= $maxCards): ?>
+                <div class="bc-empty" style="text-align:center; padding:36px 20px; background:var(--fin-surface, #11161F); border:1px dashed var(--fin-border-soft, #181F2A); border-radius:18px;">
+                    <i class="material-icons" style="font-size:48px; color:#f6465d; margin-bottom:10px;">block</i>
+                    <h3 style="font-size:1.1rem; font-weight:700; margin:0 0 6px 0;">سقف مجاز تکمیل شده است</h3>
+                    <p style="opacity:0.7; font-size:0.9rem; margin:0;">شما حداکثر تعداد مجاز (<?= $maxCards ?> کارت بانکی) را ثبت کرده‌اید. برای ثبت کارت جدید، ابتدا یکی از کارت‌های قبلی را حذف کنید.</p>
+                </div>
+            <?php else: ?>
+                <div class="form-card">
+                    <form method="POST" action="<?= url('/bank-cards/store') ?>" id="bankCardForm"> <?php // FIX-W2G F-A20-02: data-draft حذف شد — PAN/شبا/نام صاحب کارت هرگز در localStorage پیش‌نویس نمی‌شود (فیلتر DRAFT_SECRET_NAME کافی نیست) ?>
+                        <?= csrf_field() ?>
 
+                        <div class="form-row">
+                            <div class="form-group full-width">
+                                <label for="card_number">شماره کارت: <span class="required">*</span></label>
+                                <input type="text" 
+                                       id="card_number" 
+                                       name="card_number" 
+                                       class="form-control ltr" 
+                                       placeholder="1234-5678-9012-3456"
+                                       maxlength="19"
+                                       value="<?= e($old['card_number'] ?? '') ?>"
+                                       required>
+                                <small class="form-text">شماره کارت 16 رقمی خود را وارد کنید</small>
+                            </div>
+                        </div>
+
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="bank_name">نام بانک: <span class="required">*</span></label>
+                                <select id="bank_name" name="bank_name" class="form-control" required>
+                                    <option value="">انتخاب کنید (یا شماره کارت را وارد کنید)</option>
+                                    <option value="ملی" <?= ($old['bank_name'] ?? '') === 'ملی' ? 'selected' : '' ?>>بانک ملی</option>
+                                    <option value="سپه" <?= ($old['bank_name'] ?? '') === 'سپه' ? 'selected' : '' ?>>بانک سپه</option>
+                                    <option value="صنعت و معدن" <?= ($old['bank_name'] ?? '') === 'صنعت و معدن' ? 'selected' : '' ?>>بانک صنعت و معدن</option>
+                                    <option value="کشاورزی" <?= ($old['bank_name'] ?? '') === 'کشاورزی' ? 'selected' : '' ?>>بانک کشاورزی</option>
+                                    <option value="مسکن" <?= ($old['bank_name'] ?? '') === 'مسکن' ? 'selected' : '' ?>>بانک مسکن</option>
+                                    <option value="پست بانک" <?= ($old['bank_name'] ?? '') === 'پست بانک' ? 'selected' : '' ?>>پست بانک</option>
+                                    <option value="توسعه تعاون" <?= ($old['bank_name'] ?? '') === 'توسعه تعاون' ? 'selected' : '' ?>>بانک توسعه تعاون</option>
+                                    <option value="اقتصاد نوین" <?= ($old['bank_name'] ?? '') === 'اقتصاد نوین' ? 'selected' : '' ?>>بانک اقتصاد نوین</option>
+                                    <option value="پارسیان" <?= ($old['bank_name'] ?? '') === 'پارسیان' ? 'selected' : '' ?>>بانک پارسیان</option>
+                                    <option value="پاسارگاد" <?= ($old['bank_name'] ?? '') === 'پاسارگاد' ? 'selected' : '' ?>>بانک پاسارگاد</option>
+                                    <option value="صادرات" <?= ($old['bank_name'] ?? '') === 'صادرات' ? 'selected' : '' ?>>بانک صادرات</option>
+                                    <option value="کارآفرین" <?= ($old['bank_name'] ?? '') === 'کارآفرین' ? 'selected' : '' ?>>بانک کارآفرین</option>
+                                    <option value="سامان" <?= ($old['bank_name'] ?? '') === 'سامان' ? 'selected' : '' ?>>بانک سامان</option>
+                                    <option value="سینا" <?= ($old['bank_name'] ?? '') === 'سینا' ? 'selected' : '' ?>>بانک سینا</option>
+                                    <option value="شهر" <?= ($old['bank_name'] ?? '') === 'شهر' ? 'selected' : '' ?>>بانک شهر</option>
+                                    <option value="آینده" <?= ($old['bank_name'] ?? '') === 'آینده' ? 'selected' : '' ?>>بانک آینده</option>
+                                    <option value="تجارت" <?= ($old['bank_name'] ?? '') === 'تجارت' ? 'selected' : '' ?>>بانک تجارت</option>
+                                    <option value="ملت" <?= ($old['bank_name'] ?? '') === 'ملت' ? 'selected' : '' ?>>بانک ملت</option>
+                                    <option value="رفاه" <?= ($old['bank_name'] ?? '') === 'رفاه' ? 'selected' : '' ?>>بانک رفاه</option>
+                                    <option value="ملل" <?= ($old['bank_name'] ?? '') === 'ملل' ? 'selected' : '' ?>>بانک ملل</option>
+                                    <option value="قوامین" <?= ($old['bank_name'] ?? '') === 'قوامین' ? 'selected' : '' ?>>بانک قوامین</option>
+                                    <option value="گردشگری" <?= ($old['bank_name'] ?? '') === 'گردشگری' ? 'selected' : '' ?>>بانک گردشگری</option>
+                                    <option value="معارف" <?= ($old['bank_name'] ?? '') === 'معارف' ? 'selected' : '' ?>>بانک معارف</option>
+                                    <option value="دی" <?= ($old['bank_name'] ?? '') === 'دی' ? 'selected' : '' ?>>بانک دی</option>
+                                    <option value="خاورمیانه" <?= ($old['bank_name'] ?? '') === 'خاورمیانه' ? 'selected' : '' ?>>بانک خاورمیانه</option>
+                                    <option value="مهر ایران" <?= ($old['bank_name'] ?? '') === 'مهر ایران' ? 'selected' : '' ?>>بانک مهر ایران</option>
+                                    <option value="سایر" <?= ($old['bank_name'] ?? '') === 'سایر' ? 'selected' : '' ?>>سایر</option>
+                                </select>
+                                <!-- FIX-BANK-BIN-UX: سرور نام بانک را از ۶ رقم اول کارت (BIN) تشخیص
+                                     می‌دهد؛ FIX-T2: اگر BIN ناشناخته باشد انتخاب دستی کاربر ثبت می‌شود. -->
+                                <small class="form-text" id="bankHint">نام بانک از ۶ رقم اول شماره کارت (BIN) خودکار تشخیص داده می‌شود؛ اگر شناسایی نشد، انتخاب دستی شما ثبت می‌شود.</small>
+                                <small class="form-text" id="binDetectHint" style="display:none; font-weight:700;"></small>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="cardholder_name">نام صاحب کارت: <span class="required">*</span></label>
+                                <input type="text" 
+                                       id="cardholder_name" 
+                                       name="cardholder_name" 
+                                       class="form-control" 
+                                       placeholder="نام و نام خانوادگی"
+                                       value="<?= e($old['cardholder_name'] ?? '') ?>"
+                                       required>
+                                <small class="form-text">طبق کارت بانکی</small>
+                            </div>
+                        </div>
+
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="account_number">شماره حساب:</label>
+                                <input type="text" 
+                                       id="account_number" 
+                                       name="account_number" 
+                                       class="form-control ltr" 
+                                       placeholder="1234567890"
+                                       value="<?= e($old['account_number'] ?? '') ?>">
+                                <small class="form-text">اختیاری</small>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="sheba">شماره شبا:</label>
+                                <div class="input-with-prefix">
+                                    <span class="prefix">IR</span>
+                                    <input type="text" 
+                                           id="sheba" 
+                                           name="sheba" 
+                                           class="form-control ltr" 
+                                           placeholder="000000000000000000000000"
+                                           maxlength="24"
+                                           value="<?= e($old['sheba'] ?? '') ?>">
+                                </div>
+                                <small class="form-text">24 رقم بدون IR - اختیاری</small>
+                            </div>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="fin-btn fin-btn-primary" style="background:#F0B90B; color:#0b0e11; font-weight:800; border:none;">
+                                <i class="material-icons">check</i>
+                                ثبت کارت بانکی
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            <?php endif; ?>
+        </main>
     </div>
 </div>
 
-<script>
-function setDefaultCard(cardId) {
-    if (!confirm('آیا می‌خواهید این کارت را به عنوان پیش‌فرض تنظیم کنید؟')) return;
-    const fd = new FormData();
-    fd.append('card_id', cardId);
-    fd.append('<?= csrf_token() ?>', '<?= csrf_token() ?>');
-    fetch('<?= url('/bank-cards/set-default') ?>', { method: 'POST', body: fd })
-        .then(r => r.json())
-        .then(d => { d.success ? notyf.success(d.message) : notyf.error(d.message); if(d.success) setTimeout(()=>location.reload(),1000); })
-        .catch(() => notyf.error('خطا در ارتباط با سرور'));
-}
-
-function confirmDeleteCard(cardId) {
-    Swal.fire({
-        title: 'حذف کارت بانکی',
-        text: 'آیا از حذف این کارت اطمینان دارید؟',
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#E53E3E',
-        cancelButtonColor: '#999',
-        confirmButtonText: 'بله، حذف شود',
-        cancelButtonText: 'انصراف'
-    }).then(r => { if (r.isConfirmed) deleteCard(cardId); });
-}
-
-function deleteCard(cardId) {
-    const fd = new FormData();
-    fd.append('card_id', cardId);
-    fd.append('<?= csrf_token() ?>', '<?= csrf_token() ?>');
-    fetch('<?= url('/bank-cards/delete') ?>', { method: 'POST', body: fd })
-        .then(r => r.json())
-        .then(d => { d.success ? notyf.success(d.message) : notyf.error(d.message); if(d.success) setTimeout(()=>location.reload(),1000); })
-        .catch(() => notyf.error('خطا در ارتباط با سرور'));
-}
-</script>
-<?php $content = ob_get_clean(); include view_path('layouts.user');?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/userfinance.css') . '"><link rel="stylesheet" href="' . asset('assets/css/views/userbankcardsindex.css') . '"><link rel="stylesheet" href="' . asset('assets/css/views/userbankcardsform.css') . '">';
+$scripts = '<script nonce="' . e($cspNonce ?? '') . '" src="' . asset('assets/js/views/userbankcardsindex.js') . '" data-set-default-url="' . e(url('/bank-cards/set-default/__ID__')) . '" data-delete-url="' . e(url('/bank-cards/delete/__ID__')) . '"></script>
+<script nonce="' . e($cspNonce ?? '') . '" src="' . asset('assets/js/views/userbankcardscreate.js') . '"></script>';
+include view_path('layouts.user');
+?>

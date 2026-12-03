@@ -1,10 +1,8 @@
 <?php
 // views/user/social-accounts/create.php
 $title = 'ثبت حساب اجتماعی';
-$layout = 'user';
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/user-social-accounts.css') ?>">
 
 
 <div class="page-header">
@@ -102,5 +100,6 @@ ob_start();
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usersocialaccounts.css') . '">';
+include view_path('layouts.user');
 ?>

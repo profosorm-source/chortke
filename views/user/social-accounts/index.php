@@ -1,10 +1,12 @@
 <?php
 // views/user/social-accounts/index.php
 $title = 'حساب‌های اجتماعی';
-$layout = 'user';
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/user-social-accounts.css') ?>">
+<?php
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usersocialaccounts.css') . '">';
+?>
 
 
 <div class="page-header">
@@ -36,7 +38,9 @@ ob_start();
             <div class="social-card" data-id="<?= e($account->id) ?>">
                 <div class="social-card-header">
                     <div class="platform-icon platform-<?= e($account->platform) ?>">
-                        <?= e(getPlatformIcon($account->platform)) ?>
+                        <?php /* FIX-M-VIEW-ESC: خروجی getPlatformIcon مارک‌آپ ثابتِ خودِ ویو است و با e() به‌صورت متن دیده می‌شد.
+                               کلید اول escape می‌شود تا هر مقدار ناشناخته به آیکون پیش‌فرض سقوط کند؛ خروجی همان رشته‌های ثابت بالا است. */ ?>
+                        <?= getPlatformIcon(e($account->platform)) ?>
                     </div>
                     <div class="platform-info">
                         <h5><?= e(social_platform_label($account->platform)) ?></h5>
@@ -50,15 +54,15 @@ ob_start();
                 <div class="social-card-body">
                     <div class="stat-row">
                         <div class="stat-item">
-                            <span class="stat-value"><?= number_format($account->follower_count) ?></span>
+                            <span class="stat-value"><?= fa_number(number_format($account->follower_count)) ?></span>
                             <span class="stat-label">فالوور</span>
                         </div>
                         <div class="stat-item">
-                            <span class="stat-value"><?= number_format($account->following_count) ?></span>
+                            <span class="stat-value"><?= fa_number(number_format($account->following_count)) ?></span>
                             <span class="stat-label">فالووینگ</span>
                         </div>
                         <div class="stat-item">
-                            <span class="stat-value"><?= number_format($account->post_count) ?></span>
+                            <span class="stat-value"><?= fa_number(number_format($account->post_count)) ?></span>
                             <span class="stat-label">پست</span>
                         </div>
                         <div class="stat-item">
@@ -76,9 +80,11 @@ ob_start();
                 </div>
 
                 <div class="social-card-footer">
-                    <a href="<?= e($account->profile_url) ?>" target="_blank" class="btn btn-outline-sm">
-                        <i class="material-icons">open_in_new</i> مشاهده پروفایل
-                    </a>
+                    <?php if (!empty($account->profile_url)): ?>
+                        <a href="<?= sanitize_url($account->profile_url) ?>" rel="noopener noreferrer" target="_blank" class="btn btn-outline-sm">
+                            <i class="material-icons">open_in_new</i> مشاهده پروفایل
+                        </a>
+                    <?php endif; ?>
 
                     <?php if ($account->status !== 'verified'): ?>
                         <a href="<?= url('/social-accounts/' . $account->id . '/edit') ?>" class="btn btn-outline-sm btn-warning-outline">
@@ -95,52 +101,7 @@ ob_start();
             </div>
         <?php endforeach; ?>
     </div>
-<?php endif; ?>
-
-<script>
-document.querySelectorAll('.btn-delete-social').forEach(btn => {
-    btn.addEventListener('click', function() {
-        const id = this.dataset.id;
-        const name = this.dataset.name;
-
-        Swal.fire({
-            title: 'حذف حساب',
-            text: `آیا از حذف حساب @${name} مطمئن هستید؟`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'بله، حذف شود',
-            cancelButtonText: 'انصراف',
-            confirmButtonColor: '#f44336'
-        }).then(result => {
-            if (result.isConfirmed) {
-                fetch(`<?= url('/social-accounts') ?>/${id}/delete`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': '<?= csrf_token() ?>'
-                    },
-                    body: JSON.stringify({ _csrf_token: '<?= csrf_token() ?>' })
-                })
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success) {
-                        notyf.success(data.message);
-                        document.querySelector(`.social-card[data-id="${id}"]`).remove();
-                    } else {
-                        notyf.error(data.message);
-                    }
-                })
-                .catch(() => notyf.error('خطا در ارتباط'));
-            }
-        });
-    });
-});
-</script>
-
-<?php
-$content = ob_get_clean();
-include view_path('layouts.' . $layout);
-
+<?php endif;
 function getPlatformIcon($platform) {
     $icons = [
         'instagram' => '<i class="material-icons">camera_alt</i>',
@@ -151,4 +112,9 @@ function getPlatformIcon($platform) {
     ];
     return $icons[$platform] ?? '<i class="material-icons">share</i>';
 }
+
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usersocialaccounts.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/usersocialaccountsindex.js') . '" data-base-url="' . e(url('/social-accounts')) . '"></script>';
+include view_path('layouts.user');
 ?>

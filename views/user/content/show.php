@@ -1,148 +1,82 @@
-<?php $title = 'جزئیات محتوا'; $layout = 'user'; ob_start(); 
-
-$statusLabels = [
-    'pending' => ['در انتظار بررسی', 'badge-warning', 'hourglass_empty'],
-    'under_review' => ['در حال بررسی', 'badge-info', 'rate_review'],
-    'approved' => ['تأیید شده', 'badge-success', 'check_circle'],
-    'published' => ['منتشر شده', 'badge-primary', 'public'],
-    'rejected' => ['رد شده', 'badge-danger', 'cancel'],
-    'suspended' => ['تعلیق شده', 'badge-dark', 'block'],
-];
-$sl = $statusLabels[$submission->status] ?? ['نامشخص', 'badge-secondary', 'help'];
+<?php
+$title = 'جزئیات محتوا';
+$hideSidebar = true;
+$bodyClass = trim((string)($bodyClass ?? '') . ' content-hub-page');
+$activeSpoke = 'overview';
+$revenues = $revenues ?? [];
+$statusMeta = static function (string $status): array {
+    return match ($status) {
+        'pending' => ['در انتظار بررسی', 'cnt-badge-pending', 'hourglass_empty'],
+        'under_review' => ['در حال بررسی', 'cnt-badge-review', 'rate_review'],
+        'approved' => ['تأیید شده', 'cnt-badge-approved', 'check_circle'],
+        'published' => ['منتشر شده', 'cnt-badge-published', 'public'],
+        'rejected' => ['رد شده', 'cnt-badge-rejected', 'cancel'],
+        'suspended' => ['تعلیق شده', 'cnt-badge-suspended', 'block'],
+        default => ['نامشخص', 'cnt-badge-pending', 'help'],
+    };
+};
+$platformLabel = static fn($p): string => match ((string)$p) {'aparat'=>'آپارات','youtube'=>'یوتیوب','upload_center'=>'آپلود سنتر', default=>(string)$p};
+$meta = $statusMeta((string)($submission->status ?? ''));
+ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/user-content.css') ?>">
-<div class="content-header">
-    <h4><i class="material-icons">movie</i> <?= e($submission->title) ?></h4>
-    <a href="<?= url('/content') ?>" class="btn btn-outline-secondary btn-sm">
-        <i class="material-icons">arrow_back</i> بازگشت
-    </a>
-</div>
-<div class="card">
-    <div class="card-header">
-        <h5>اطلاعات محتوا</h5>
-        <span class="badge <?= e($sl[1]) ?>" style="font-size: 13px;">
-            <i class="material-icons" style="font-size: 14px; vertical-align: middle;"><?= e($sl[2]) ?></i>
-            <?= e($sl[0]) ?>
-        </span>
+<div class="cnt-wrap">
+  <section class="cnt-hero">
+    <div>
+      <div class="cnt-kicker"><span class="material-icons">movie</span> جزئیات محتوا</div>
+      <h1><?= e($submission->title ?? 'محتوا') ?></h1>
+      <p>وضعیت بررسی، اطلاعات انتشار و تاریخچه درآمد این محتوا را اینجا می‌بینید.</p>
     </div>
-    <div class="card-body">
-        <div class="detail-grid">
-            <div class="detail-item">
-                <span class="detail-label">پلتفرم</span>
-                <span class="detail-value">
-                    <?= $submission->platform === 'aparat' ? 'آپارات' : 'یوتیوب' ?>
-                </span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">لینک ویدیو</span>
-                <span class="detail-value">
-                    <a href="<?= e($submission->video_url) ?>" target="_blank" dir="ltr">
-                        <?= e(\mb_substr($submission->video_url, 0, 60)) ?>...
-                    </a>
-                </span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">دسته‌بندی</span>
-                <span class="detail-value"><?= e($submission->category ?? 'تعیین نشده') ?></span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">تاریخ ارسال</span>
-                <span class="detail-value"><?= e(to_jalali($submission->created_at ?? '')) ?></span>
-            </div>
-            <?php if ($submission->approved_at): ?>
-            <div class="detail-item">
-                <span class="detail-label">تاریخ تأیید</span>
-                <span class="detail-value"><?= e(to_jalali($submission->approved_at)) ?></span>
-            </div>
-            <?php endif; ?>
-            <?php if ($submission->published_at): ?>
-            <div class="detail-item">
-                <span class="detail-label">تاریخ انتشار</span>
-                <span class="detail-value"><?= e(to_jalali($submission->published_at)) ?></span>
-            </div>
-            <?php endif; ?>
-            <?php if ($submission->published_url): ?>
-            <div class="detail-item">
-                <span class="detail-label">لینک انتشار</span>
-                <span class="detail-value">
-                    <a href="<?= e($submission->published_url) ?>" target="_blank">مشاهده در کانال مجموعه</a>
-                </span>
-            </div>
-            <?php endif; ?>
+    <div class="cnt-actions">
+      <?php /* 🛡️ FIX-MOD24-06: ویرایش کامل — برای همهٔ وضعیت‌ها به‌جز تعلیق (قفل ادمین) */ ?>
+      <?php if (!in_array(($submission->status ?? ''), ['suspended'], true)): ?>
+        <a href="<?= e(url('/content/' . (int)$submission->id . '/edit')) ?>" class="cnt-btn cnt-btn-primary"><span class="material-icons">edit</span> <?= ($submission->status ?? '') === 'rejected' ? 'اصلاح و ارسال مجدد' : 'ویرایش محتوا' ?></a>
+      <?php endif; ?>
+      <a href="<?= e(url('/content')) ?>" class="cnt-btn cnt-btn-ghost"><span class="material-icons">arrow_forward</span> بازگشت</a>
+    </div>
+  </section>
+  <div class="cnt-hub-layout">
+    <?php include view_path('user.content._content-nav'); ?>
+    <main class="cnt-hub-main">
+      <section class="cnt-card cnt-section p-0">
+        <div class="cnt-form-card__head"><h2><span class="material-icons">info</span> اطلاعات محتوا</h2><span class="cnt-badge <?= e($meta[1]) ?>"><i class="material-icons icon-xs"><?= e($meta[2]) ?></i><?= e($meta[0]) ?></span></div>
+        <div class="cnt-form-card__body">
+          <div class="cnt-detail-grid">
+            <div><small>پلتفرم</small><strong><?= e($platformLabel($submission->platform ?? '')) ?></strong></div>
+            <div><small>دسته‌بندی</small><strong><?= e($submission->category ?? 'تعیین نشده') ?></strong></div>
+            <div><small>تاریخ ارسال</small><strong><?= e(!empty($submission->created_at) ? to_jalali($submission->created_at) : '—') ?></strong></div>
+            <?php if (!empty($submission->approved_at)): ?><div><small>تاریخ تأیید</small><strong><?= e(to_jalali($submission->approved_at)) ?></strong></div><?php endif; ?>
+            <?php if (!empty($submission->published_at)): ?><div><small>تاریخ انتشار</small><strong><?= e(to_jalali($submission->published_at)) ?></strong></div><?php endif; ?>
+            <?php if (!empty($submission->channel_name)): ?><div><small>نام کانال</small><strong><?= e($submission->channel_name) ?></strong></div><?php endif; ?>
+          </div>
+          <div class="cnt-url-box"><small>لینک ویدیو</small><a href="<?= sanitize_url($submission->video_url ?? $submission->url ?? '#') ?>" target="_blank" rel="noopener" dir="ltr"><?= e($submission->video_url ?? $submission->url ?? '—') ?></a></div>
+          <?php if (!empty($submission->published_url)): ?><div class="cnt-url-box"><small>لینک انتشار</small><a href="<?= sanitize_url($submission->published_url) ?>" target="_blank" rel="noopener" dir="ltr"><?= e($submission->published_url) ?></a></div><?php endif; ?>
+          <?php if (!empty($submission->description)): ?><div class="cnt-desc"><strong>توضیحات</strong><p><?= nl2br(e($submission->description)) ?></p></div><?php endif; ?>
+          <?php if (in_array(($submission->status ?? ''), ['rejected', 'suspended'], true) && !empty($submission->rejection_reason)): ?><div class="alert alert-danger mt-3"><strong>دلیل رد/تعلیق:</strong><p><?= nl2br(e($submission->rejection_reason)) ?></p></div><?php endif; ?>
+          <?php /* 🛡️ FIX-MOD24-06: راهنمای مسیر اصلاح برای محتوای ردشده */ ?>
+          <?php if (($submission->status ?? '') === 'rejected'): ?>
+            <div class="alert alert-info mt-2"><strong>اقدام لازم:</strong> برای اصلاح این محتوا، دکمهٔ «اصلاح و ارسال مجدد» را بزنید؛ پس از ثبت اصلاحات، محتوا دوباره در صف بررسی قرار می‌گیرد.</div>
+          <?php endif; ?>
         </div>
+      </section>
 
-        <?php if ($submission->description): ?>
-        <div class="mt-3">
-            <strong>توضیحات:</strong>
-            <p style="margin-top: 5px; color: #666;"><?= \nl2br(e($submission->description)) ?></p>
-        </div>
+      <section class="cnt-card cnt-section mt-3">
+        <div class="cnt-section-head"><h2><span class="material-icons">payments</span> درآمدهای این محتوا</h2></div>
+        <?php if (empty($revenues)): ?>
+          <div class="cnt-empty"><span class="material-icons">schedule</span><h2>هنوز درآمدی ثبت نشده</h2><p>درآمد بعد از انتشار و ثبت دوره توسط مدیریت نمایش داده می‌شود.</p></div>
+        <?php else: ?>
+          <div class="cnt-list">
+            <?php foreach ($revenues as $rev): ?>
+              <!-- FIX-CYB (بچ تومان): درآمد محتوا با ارز خودِ رکورد (content_revenues.currency) -->
+              <div class="cnt-mini-row"><span>دوره <?= e($rev->period ?? '—') ?></span><strong><?= fa_number(number_format((float)($rev->net_user_amount ?? $rev->amount ?? 0))) ?> <?= function_exists('currency_label') ? currency_label(strtolower(trim((string)($rev->currency ?? 'irt')))) : 'تومان' ?></strong></div>
+            <?php endforeach; ?>
+          </div>
         <?php endif; ?>
-
-        <?php if ($submission->status === 'rejected' && $submission->rejection_reason): ?>
-        <div class="alert alert-danger mt-3">
-            <i class="material-icons">error</i>
-            <div>
-                <strong>دلیل رد:</strong>
-                <p style="margin: 5px 0 0;"><?= \nl2br(e($submission->rejection_reason)) ?></p>
-            </div>
-        </div>
-        <?php endif; ?>
-    </div>
+      </section>
+    </main>
+  </div>
 </div>
-
-<!-- لیست درآمدها -->
-<?php if (!empty($revenues)): ?>
-<div class="card mt-4">
-    <div class="card-header">
-        <h5><i class="material-icons">monetization_on</i> تاریخچه درآمد</h5>
-    </div>
-    <div class="card-body">
-        <div class="table-responsive">
-            <table class="table">
-                <thead>
-                    <tr>
-                        <th>دوره</th>
-                        <th>بازدید</th>
-                        <th>درآمد کل</th>
-                        <th>سهم شما</th>
-                        <th>مالیات</th>
-                        <th>خالص دریافتی</th>
-                        <th>وضعیت</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($revenues as $rev): ?>
-                    <tr>
-                        <td><?= e($rev->period) ?></td>
-                        <td><?= number_format($rev->views) ?></td>
-                        <td><?= number_format($rev->total_revenue) ?></td>
-                        <td><?= number_format($rev->user_share_amount) ?> (<?= e($rev->user_share_percent) ?>%)</td>
-                        <td><?= number_format($rev->tax_amount) ?></td>
-                        <td><strong><?= number_format($rev->net_user_amount) ?></strong></td>
-                        <td>
-                            <?php
-                            $revStatusLabels = [
-                                'pending' => ['در انتظار', 'badge-warning'],
-                                'approved' => ['تأیید شده', 'badge-info'],
-                                'paid' => ['پرداخت شده', 'badge-success'],
-                                'cancelled' => ['لغو شده', 'badge-danger'],
-                            ];
-                            $rsl = $revStatusLabels[$rev->status] ?? ['نامشخص', 'badge-secondary'];
-                            ?>
-                            <span class="badge <?= e($rsl[1]) ?>"><?= e($rsl[0]) ?></span>
-                        </td>
-                    </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-    </div>
-</div>
-<?php elseif ($submission->status === 'published'): ?>
-<div class="alert alert-info mt-4">
-    <i class="material-icons">schedule</i>
-    <span>درآمد شما پس از گذشت ۲ ماه از تاریخ تأیید محاسبه و ثبت خواهد شد.</span>
-</div>
-<?php endif; ?>
-
-<?php $content = ob_get_clean(); include view_path('layouts.user');?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/usercontenthub.css') . '">';
+include view_path('layouts.user');
+?>

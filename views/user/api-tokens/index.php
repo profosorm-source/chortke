@@ -1,212 +1,125 @@
 <?php
-$title = $title ?? 'توکن‌های API';
- $layout='user';
- ob_start();
+$title = 'توکن‌های API';
+$hideSidebar = true;
+$tokens = $tokens ?? [];
+$newToken = $newToken ?? null;
+
+ob_start();
 ?>
 
-<div class="container-fluid py-4">
-
-    <!-- Header -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h4 class="mb-1">🔑 توکن‌های API</h4>
-            <p class="text-muted mb-0">با توکن API می‌توانید به داده‌های حسابتان از طریق برنامه‌های خارجی دسترسی داشته باشید.</p>
-        </div>
-        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createTokenModal">
-            <span class="material-icons align-middle">add</span>
-            توکن جدید
-        </button>
-    </div>
-
-    <!-- نمایش توکن جدید (یک بار) -->
-    <?php if (!empty($newToken)): ?>
-    <div class="alert alert-warning border-warning mb-4">
-        <div class="d-flex align-items-start gap-3">
-            <span class="material-icons text-warning fs-4">warning</span>
-            <div class="flex-grow-1">
-                <h6 class="alert-heading">توکن شما ساخته شد - یک بار نمایش داده می‌شود!</h6>
-                <p class="mb-2 small">این توکن را در جای امنی ذخیره کنید. بعد از بستن این صفحه دیگر قابل مشاهده نیست.</p>
-                <div class="input-group">
-                    <input type="text" class="form-control font-monospace" id="newTokenInput"
-                           value="<?= e($newToken) ?>" readonly>
-                    <button class="btn btn-outline-secondary" type="button" onclick="copyToken()">
-                        <span class="material-icons align-middle" style="font-size:18px">content_copy</span>
-                        کپی
-                    </button>
-                </div>
+<div id="accountApiTokensRoot" class="acc-wrap" data-revoke-base="<?= e(url('/api-tokens')) ?>" data-csrf="<?= e(csrf_token()) ?>">
+    <section class="acc-hero">
+        <div class="acc-hero__main">
+            <div class="acc-hero__icon"><i class="material-icons">vpn_key</i></div>
+            <div>
+                <div class="acc-hero__eyebrow">API Access</div>
+                <h1 class="acc-hero__title">توکن‌های API</h1>
+                <p class="acc-hero__sub">برای اتصال برنامه‌های خارجی به داده‌های حساب، توکن‌های امن بسازید و دسترسی‌ها را مدیریت کنید.</p>
             </div>
         </div>
-    </div>
-    <?php endif; ?>
-
-    <!-- راهنمای استفاده -->
-    <div class="card border-0 bg-light mb-4">
-        <div class="card-body">
-            <h6 class="mb-3">📖 نحوه استفاده</h6>
-            <div class="row g-3">
-                <div class="col-md-6">
-                    <p class="small mb-1 text-muted">ارسال در Header:</p>
-                    <code class="d-block bg-dark text-light p-2 rounded small">
-                        Authorization: Bearer &lt;token&gt;
-                    </code>
-                </div>
-                <div class="col-md-6">
-                    <p class="small mb-1 text-muted">نمونه endpoint:</p>
-                    <code class="d-block bg-dark text-light p-2 rounded small">
-                        GET <?= url('/api/v1/wallet') ?>
-                    </code>
-                </div>
-            </div>
-            <p class="small text-muted mt-2 mb-0">
-                مستندات کامل API:
-                <a href="<?= url('/api/v1/docs') ?>" target="_blank">مشاهده مستندات</a>
-            </p>
+        <div class="acc-hero__side">
+            <a href="<?= url('/profile') ?>" class="acc-btn acc-btn-panel"><i class="material-icons">arrow_forward</i> بازگشت به مرکز حساب</a>
+            <button class="acc-btn acc-btn-primary" data-bs-toggle="modal" data-bs-target="#createTokenModal"><i class="material-icons">add</i> توکن جدید</button>
         </div>
-    </div>
+    </section>
 
-    <!-- لیست توکن‌ها -->
-    <div class="card border-0 shadow-sm">
-        <div class="card-header bg-white border-bottom">
-            <h6 class="mb-0">توکن‌های فعال</h6>
-        </div>
-        <div class="card-body p-0">
-            <?php if (empty($tokens)): ?>
-                <div class="text-center py-5 text-muted">
-                    <span class="material-icons fs-1">vpn_key_off</span>
-                    <p class="mt-2">هنوز توکنی نساخته‌اید.</p>
-                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#createTokenModal">
-                        اولین توکن را بسازید
-                    </button>
-                </div>
-            <?php else: ?>
-                <div class="table-responsive">
-                    <table class="table table-hover mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th>نام</th>
-                                <th>دسترسی‌ها</th>
-                                <th>آخرین استفاده</th>
-                                <th>تعداد استفاده</th>
-                                <th>انقضا</th>
-                                <th>ساخته شده</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($tokens as $token): ?>
-                            <?php $token = (object)$token; ?>
-                            <tr>
-                                <td>
-                                    <span class="fw-semibold"><?= e($token->name) ?></span>
-                                </td>
-                                <td>
-                                    <?php foreach (explode(',', $token->scopes ?? 'read') as $scope): ?>
-                                        <span class="badge bg-secondary me-1"><?= e(trim($scope)) ?></span>
-                                    <?php endforeach; ?>
-                                </td>
-                                <td class="text-muted small">
-                                    <?= $token->last_used_at ? to_jalali($token->last_used_at) : 'هرگز' ?>
-                                </td>
-                                <td class="text-muted small">
-                                    <?= number_format((int)($token->use_count ?? 0)) ?> بار
-                                </td>
-                                <td class="small">
-                                    <?php if ($token->expires_at): ?>
-                                        <?php $expired = strtotime($token->expires_at) < time(); ?>
-                                        <span class="<?= $expired ? 'text-danger' : 'text-success' ?>">
-                                            <?= to_jalali($token->expires_at) ?>
-                                            <?= $expired ? '(منقضی)' : '' ?>
-                                        </span>
-                                    <?php else: ?>
-                                        <span class="text-muted">بدون انقضا</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td class="text-muted small">
-                                    <?= to_jalali($token->created_at) ?>
-                                </td>
-                                <td>
-                                    <button class="btn btn-sm btn-outline-danger"
-                                            onclick="revokeToken(<?= (int)$token->id ?>, '<?= e($token->name) ?>')">
-                                        <span class="material-icons" style="font-size:16px">delete</span>
-                                    </button>
-                                </td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
+    <div class="acc-hub-layout">
+        <?php $activeSpoke = 'api'; include view_path('user.account._account-nav'); ?>
+        <main class="acc-hub-main">
+            <?php if (!empty($newToken)): ?>
+                <div class="acc-alert acc-alert-warning">
+                    <i class="material-icons">warning</i>
+                    <div style="width:100%;">
+                        <strong>توکن شما ساخته شد — فقط یک‌بار نمایش داده می‌شود.</strong>
+                        <p style="margin:6px 0 10px;color:var(--acc-text-dim);">این توکن را در جای امن ذخیره کنید. پس از خروج از صفحه دیگر قابل مشاهده نیست.</p>
+                        <div style="display:flex;gap:8px;">
+                            <input type="text" id="newTokenInput" class="acc-input acc-num" value="<?= e($newToken) ?>" readonly>
+                            <button type="button" class="acc-btn acc-btn-secondary" data-action="copy-token"><i class="material-icons">content_copy</i> کپی</button>
+                        </div>
+                    </div>
                 </div>
             <?php endif; ?>
-        </div>
+
+            <section class="acc-stats">
+                <!-- FIX-M11-TOK-04 (گزارش دوم): شمارنده با predicate کانونی فعال —
+                     توکنهای منقضی دیگر در «فعال» نمیشمارند -->
+                <div class="acc-stat acc-stat--gold"><div class="acc-stat__icon"><i class="material-icons">vpn_key</i></div><div><span class="acc-stat__lbl">توکن‌های فعال</span><span class="acc-stat__val acc-num"><?= fa_number(number_format((int)($activeCount ?? 0))) ?></span><span class="acc-stat__unit">حداکثر ۱۰ توکن</span></div></div>
+                <div class="acc-stat acc-stat--blue"><div class="acc-stat__icon"><i class="material-icons">api</i></div><div><span class="acc-stat__lbl">Header استفاده</span><span class="acc-stat__val">Bearer</span><span class="acc-stat__unit">Authorization Header</span></div></div>
+                <div class="acc-stat acc-stat--green"><div class="acc-stat__icon"><i class="material-icons">visibility</i></div><div><span class="acc-stat__lbl">سطح پیش‌فرض</span><span class="acc-stat__val">user.read</span><span class="acc-stat__unit">فقط پروفایل کاربر</span></div></div><!-- FIX-M11-R22-23: برچسب با پیش‌فرضِ واقعیِ سرویس (user.read) هم‌تراز شد -->
+                <div class="acc-stat acc-stat--red"><div class="acc-stat__icon"><i class="material-icons">security</i></div><div><span class="acc-stat__lbl">امنیت</span><span class="acc-stat__val">محرمانه</span><span class="acc-stat__unit">عدم اشتراک توکن</span></div></div>
+            </section>
+
+            <section class="acc-section">
+                <div class="acc-section__header"><div class="acc-section__title"><i class="material-icons">integration_instructions</i> نحوه استفاده</div><a href="<?= url('/help') /* FIX-M-VIEW-LINK: /api/v1/docs وجود نداشت (404) → صفحهٔ راهنمای موجود */ ?>" rel="noopener noreferrer" target="_blank" class="acc-btn acc-btn-ghost"><i class="material-icons">open_in_new</i> مستندات API</a></div>
+                <div class="acc-section__body">
+                    <div class="acc-form-row">
+                        <div><small style="color:var(--acc-text-faint);">ارسال در Header</small><code class="acc-code">Authorization: Bearer &lt;token&gt;</code></div>
+                        <div><small style="color:var(--acc-text-faint);">نمونه endpoint</small><code class="acc-code">GET <?= e(url('/api/v1/wallet')) ?></code></div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="acc-section" style="margin-top:16px;">
+                <div class="acc-section__header"><div class="acc-section__title"><i class="material-icons">table_rows</i> توکن‌ها (فعال و منقضی — وضعیت هر ردیف جدا مشخص است)</div><button class="acc-btn acc-btn-primary" data-bs-toggle="modal" data-bs-target="#createTokenModal"><i class="material-icons">add</i> ساخت توکن</button></div>
+                <?php if (empty($tokens)): ?>
+                    <div class="acc-empty"><i class="material-icons">vpn_key_off</i><h3>هنوز توکنی نساخته‌اید</h3><p>برای اتصال برنامه خارجی، اولین توکن API خود را بسازید.</p><button class="acc-btn acc-btn-primary" data-bs-toggle="modal" data-bs-target="#createTokenModal">اولین توکن را بسازید</button></div>
+                <?php else: ?>
+                    <div class="acc-table-wrap">
+                        <table class="acc-table">
+                            <thead><tr><th>نام</th><th>دسترسی‌ها</th><th>وضعیت</th><th>آخرین استفاده</th><th>تعداد استفاده</th><th>انقضا</th><th>ساخته شده</th><th>عملیات</th></tr></thead>
+                            <tbody>
+                                <?php foreach ($tokens as $token): ?>
+                                    <?php $expired = !empty($token->expires_at) && strtotime($token->expires_at) < time(); ?>
+                                    <tr>
+                                        <td><strong><?= e($token->name ?? '—') ?></strong></td>
+                                        <td><?php foreach (explode(',', $token->scopes ?? 'read') as $scope): ?><span class="acc-badge acc-badge--muted"><?= e(trim($scope)) ?></span> <?php endforeach; ?></td>
+                                        <!-- FIX-M11-L1 (گزارش ماژول ۱۱): ستون صریح وضعیت — توکن منقضی دیگر در لیست «فعال» مبهم نیست -->
+                                        <td><span class="acc-badge <?= $expired ? 'acc-badge--danger' : 'acc-badge--success' ?>"><?= $expired ? 'منقضی' : 'فعال' ?></span></td>
+                                        <td><?= !empty($token->last_used_at) ? to_jalali($token->last_used_at) : 'هرگز' ?></td>
+                                        <td class="acc-num"><?= fa_number(number_format((int)($token->use_count ?? 0))) ?></td>
+                                        <td><span class="acc-badge <?= $expired ? 'acc-badge--danger' : 'acc-badge--success' ?>"><?= !empty($token->expires_at) ? to_jalali($token->expires_at) . ($expired ? ' (منقضی)' : '') : 'بدون انقضا' ?></span></td>
+                                        <td><?= to_jalali($token->created_at ?? '') ?></td>
+                                        <td><button class="acc-btn acc-btn-danger" data-action="revoke-token" data-token-id="<?= (int)($token->id ?? 0) ?>" data-token-name="<?= e($token->name ?? '') ?>"><i class="material-icons">delete</i> ابطال</button></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </section>
+        </main>
     </div>
-
-</div>
 </div>
 
-<!-- Modal: ساخت توکن جدید -->
-<div class="modal fade" id="createTokenModal" tabindex="-1">
+<div class="modal fade acc-modal" id="createTokenModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
             <form method="POST" action="<?= url('/api-tokens/create') ?>">
                 <?= csrf_field() ?>
-                <div class="modal-header">
-                    <h5 class="modal-title">ساخت توکن جدید</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
+                <div class="modal-header"><h5 class="modal-title">ساخت توکن جدید</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
                 <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label">نام توکن <span class="text-danger">*</span></label>
-                        <input type="text" name="name" class="form-control"
-                               placeholder="مثلاً: اپلیکیشن موبایل" required maxlength="100">
-                        <div class="form-text">نامی توصیفی که بتوانید این توکن را از سایرین تشخیص دهید.</div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">انقضا</label>
-                        <select name="expires_in" class="form-select">
-                            <option value="30">۳۰ روز</option>
-                            <option value="90">۹۰ روز</option>
-                            <option value="365">یک سال</option>
-                            <option value="0">بدون انقضا</option>
-                        </select>
-                    </div>
+                    <!-- FIX-M11-R22-6: سقف واحد ۸۰ کاراکتر (سرویس/validator/مدل هم‌تراز؛ قبلاً 100 بود) -->
+                    <div class="mb-3"><label class="form-label">نام توکن</label><input type="text" name="name" class="form-control" placeholder="مثلاً: اپلیکیشن موبایل" required maxlength="80"><div class="form-text">نامی توصیفی برای تشخیص توکن (حداکثر ۸۰ کاراکتر).</div></div>
+                    <!-- FIX-M11-R22-23: step-up امنیتی — رمز فعلی الزامی است تا سشن ربوده‌شده نتواند توکن پایدار بسازد -->
+                    <div class="mb-3"><label class="form-label">رمز عبور فعلی</label><input type="password" name="current_password" class="form-control" required autocomplete="current-password"><div class="form-text">برای تأیید هویت، رمز عبور فعلی خود را وارد کنید.</div></div>
+                    <!-- FIX-R36-W3 (F-A7-06): گزینهٔ «بدون انقضا» حذف شد — سرویس expires_in را به [1,365] کلمپ می‌کند و توکن همیشه تاریخ انقضا دارد. -->
+                    <div class="mb-3"><label class="form-label">انقضا</label><select name="expires_in" class="form-select"><option value="30">۳۰ روز</option><option value="90">۹۰ روز</option><option value="365">یک سال</option></select></div>
+                    <!-- FIX-M11-H4 (گزارش ماژول ۱۱): پیش‌فرض least-privilege — اسکوپ پیش‌فرض دیگر read سراسری نیست بلکه user.read منبع‌محور است؛
+                         گزینه‌های سراسری فقط با انتخاب صریح و برچسب روشن در دسترس‌اند (سلسله‌مراتب read/write در middleware مستند و پین‌شده باقی می‌ماند). -->
+                    <div class="mb-3"><label class="form-label">دسترسی</label><select name="scope" class="form-select"><option value="user.read">user.read — فقط پروفایل کاربر (پیش‌فرض کم‌ریسک)</option><option value="wallet.read">wallet.read — فقط خواندن کیف پول</option><option value="read">read — خواندن همهٔ بخش‌ها (سراسری — آگاهانه انتخاب کنید)</option><!-- FIX-M11-R22-23: گزینهٔ تکراری read,wallet.read حذف شد — read خودش wallet.read را پوشش می‌دهد --><!-- FIX-M23-R1 (یادآوری ①): اسکوپ‌های exact-only تغییر breaking برای کلاینت موبایل —
+                         write/wallet.write دیگر برداشت و امنیت حساب را نمی‌پوشانند؛ کلاینت موبایل باید این اسکوپ‌ها را
+                         صریح درخواست کند. برچسب ریسکِ صریح چون exact-only هستند (هیچ hierarchyای جایگزین‌شان نمی‌کند). --><option value="wallet.withdraw">wallet.withdraw — ایجاد درخواست برداشت (پرریسک — فقط با انتخاب آگاهانه)</option><option value="account.security">account.security — غیرفعال‌سازی 2FA و درخواست حذف حساب (پرریسک — فقط با انتخاب آگاهانه)</option></select>
+                        <div class="form-text">اسکوپ‌های «برداشت» و «امنیت حساب» exact-only هستند: توکن‌های write/read عمومی آن‌ها را پوشش نمی‌دهند. کاتالوگ کامل: <code>GET /api/v1/auth/scopes</code></div></div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">انصراف</button>
-                    <button type="submit" class="btn btn-primary">ساخت توکن</button>
-                </div>
+                <div class="modal-footer"><button type="button" class="acc-btn acc-btn-secondary" data-bs-dismiss="modal">انصراف</button><button type="submit" class="acc-btn acc-btn-primary">ساخت توکن</button></div>
             </form>
         </div>
     </div>
 </div>
 
-<script>
-function copyToken() {
-    const input = document.getElementById('newTokenInput');
-    input.select();
-    navigator.clipboard.writeText(input.value).then(() => {
-        notyf.success('توکن کپی شد');
-    });
-}
-
-function revokeToken(id, name) {
-    if (!confirm(`آیا مطمئنید که توکن "${name}" را باطل کنید؟\nبعد از این عمل، اتصالاتی که از این توکن استفاده می‌کنند قطع خواهند شد.`)) return;
-
-    fetch(`<?= url('/api-tokens') ?>/${id}/revoke`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-TOKEN': '<?= csrf_token() ?>'
-        }
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.success) {
-            notyf.success('توکن باطل شد');
-            setTimeout(() => location.reload(), 1000);
-        } else {
-            notyf.error(data.message || 'خطا');
-        }
-    });
-}
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.user');?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/useraccount.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/userapitokensindex.js') . '"></script>';
+include view_path('layouts.user');
+?>
