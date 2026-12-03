@@ -1,9 +1,20 @@
+<?php
+$title = '۵۰۰ - خطای سرور | چرتکه';
+/* FIX-R13B: دکمهٔ data-action="__reload" هرگز کار نمی‌کرد (صفحات خطا لایوت/event-delegation.js ندارند؛
+   اسکریپت inline هم به‌دلیل نانس متفاوت CSP در مسیر استثنا بلاک می‌شود) — لینک واقعی به همان نشانی */
+$reloadUrl = (isset($_SERVER['REQUEST_URI']) && str_starts_with((string)$_SERVER['REQUEST_URI'], '/'))
+    ? (string)$_SERVER['REQUEST_URI'] : url('/');
+ob_start();
+?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>۵۰۰ - خطای سرور | چرتکه</title>
+    <title><?= e($title) ?></title>
+        <link rel="stylesheet" href="<?= asset('assets/vendor/materialicons/materialicons.css') ?>?v=<?= asset_ver() ?>">
+    <link rel="stylesheet" href="<?= asset('assets/vendor/vazirmatn/vazirmatn.css') ?>?v=<?= asset_ver() ?>">
+    <link rel="stylesheet" href="<?= asset('assets/css/tokens.css') ?>">
     <link rel="stylesheet" href="<?= asset('assets/css/pages.css') ?>">
 </head>
 <body>
@@ -23,12 +34,17 @@
                 <span class="material-icons">home</span>
                 صفحه اصلی
             </a>
-            <button onclick="location.reload()" class="error-btn error-btn-outline">
+            <a href="<?= e($reloadUrl) ?>" class="error-btn error-btn-outline">
                 <span class="material-icons">refresh</span>
                 تلاش مجدد
-            </button>
+            </a>
         </div>
     </div>
 </div>
 </body>
 </html>
+
+<?php
+$content = ob_get_clean();
+echo $content;
+?>

@@ -80,13 +80,17 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
         </div>
 
         <!-- آمار زنده -->
+        <!-- FIX-QA5-1b: عدد واقعی سمت سرور رندر می‌شود (قبلاً «0» هاردکد بود و هیچ
+             JS شمارنده‌ای data-target را مصرف نمی‌کرد → بازدیدکننده همیشه صفر می‌دید،
+             حتی با دادهٔ واقعی). data-countup برای انیمیشن شمارش به سمت بالا است؛
+             با prefers-reduced-motion یا بدون JS همان مقدار SSR نمایش داده می‌شود. -->
         <div class="ch-hero-stats" data-animate="fadeInUp" data-delay="800">
             <div class="ch-stat-card" data-target="<?= e((int)($stats->users ?? 0)) ?>">
                 <div class="ch-stat-icon ch-stat-blue">
                     <span class="material-icons">groups</span>
                 </div>
                 <div class="ch-stat-info">
-                    <span class="ch-stat-number">0</span>
+                    <span class="ch-stat-number" data-countup><?= fa_number((int)($stats->users ?? 0)) ?></span>
                     <span class="ch-stat-label">کاربر فعال</span>
                 </div>
             </div>
@@ -95,7 +99,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                     <span class="material-icons">task_alt</span>
                 </div>
                 <div class="ch-stat-info">
-                    <span class="ch-stat-number">0</span>
+                    <span class="ch-stat-number" data-countup><?= fa_number((int)($stats->tasks ?? 0)) ?></span>
                     <span class="ch-stat-label">تسک انجام‌شده</span>
                 </div>
             </div>
@@ -104,7 +108,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                     <span class="material-icons">receipt_long</span>
                 </div>
                 <div class="ch-stat-info">
-                    <span class="ch-stat-number">0</span>
+                    <span class="ch-stat-number" data-countup><?= fa_number((int)($stats->transactions ?? 0)) ?></span>
                     <span class="ch-stat-label">تراکنش موفق</span>
                 </div>
             </div>
@@ -113,7 +117,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                     <span class="material-icons">emoji_events</span>
                 </div>
                 <div class="ch-stat-info">
-                    <span class="ch-stat-number">0</span>
+                    <span class="ch-stat-number" data-countup><?= fa_number((int)($stats->winners ?? 0)) ?></span>
                     <span class="ch-stat-label">برنده قرعه‌کشی</span>
                 </div>
             </div>
@@ -143,7 +147,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                             <div class="ch-slide-inner">
                                 <div class="ch-slide-media">
                                     <?php if (!empty($banner->image_path)): ?>
-                                        <img src="<?= asset($banner->image_path) ?>"
+                                        <img src="<?= e(asset($banner->image_path)) ?>"
                                              alt="<?= e($banner->title ?? '') ?>"
                                              loading="lazy">
                                     <?php else: ?>
@@ -177,10 +181,10 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                 </div>
 
                 <?php if (count($banners) > 1): ?>
-                    <button class="ch-slider-arrow ch-slider-prev" id="sliderPrev">
+                    <button class="ch-slider-arrow ch-slider-prev" id="sliderPrev" aria-label="راست">
                         <span class="material-icons">chevron_right</span>
                     </button>
-                    <button class="ch-slider-arrow ch-slider-next" id="sliderNext">
+                    <button class="ch-slider-arrow ch-slider-next" id="sliderNext" aria-label="چپ">
                         <span class="material-icons">chevron_left</span>
                     </button>
                     <div class="ch-slider-dots" id="sliderDots"></div>
@@ -262,7 +266,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                     'title' => 'سفارش استوری و پست',
                     'desc' => 'تبلیغ در صفحات بزرگ اینستاگرام با قیمت مناسب',
                     'features' => ['صفحات معتبر', 'قیمت‌گذاری آزاد', 'سیستم ضد تقلب', 'گزارش بازدید'],
-                    'link' => $isLoggedIn ? '/story-orders' : '/register',
+                    'link' => $isLoggedIn ? '/influencer/ads' : '/register',
                     'btn' => $isLoggedIn ? 'سفارش دهید' : 'ثبت‌نام کنید',
                 ],
                 [
@@ -271,15 +275,15 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                     'title' => 'افزایش رتبه سئو',
                     'desc' => 'جستجوی کلمات کلیدی در گوگل و کمک به رشد سایت‌ها',
                     'features' => ['جستجوی واقعی', 'اسکرول هوشمند', 'رفتار طبیعی', 'ضد ربات'],
-                    'link' => $isLoggedIn ? '/seo-tasks' : '/register',
+                    'link' => $isLoggedIn ? '/seo' : '/register',
                     'btn' => $isLoggedIn ? 'شروع کنید' : 'ثبت‌نام کنید',
                 ],
             ];
 
             foreach ($earningCards as $i => $card):
             ?>
-                <div class="ch-earn-card" style="animation-delay: <?= $i * 100 ?>ms">
-                    <div class="ch-earn-card-top" style="background: <?= e($card['gradient']) ?>">
+                <div class="ch-earn-card" data-delay="<?= $i * 100 ?>">
+                    <div class="ch-earn-card-top" data-bg="<?= e($card['gradient']) ?>">
                         <span class="material-icons"><?= e($card['icon']) ?></span>
                     </div>
                     <div class="ch-earn-card-body">
@@ -323,7 +327,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
 
         <?php if (!empty($influencers)): ?>
             <div class="ch-inf-wrapper">
-                <button class="ch-inf-arrow ch-inf-prev" id="infPrev">
+                <button class="ch-inf-arrow ch-inf-prev" id="infPrev" aria-label="راست">
                     <span class="material-icons">chevron_right</span>
                 </button>
 
@@ -333,7 +337,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                             <div class="ch-inf-avatar-wrapper">
                                 <div class="ch-inf-avatar-ring">
                                     <?php if (!empty($inf->avatar)): ?>
-                                        <img src="<?= asset($inf->avatar) ?>"
+                                        <img src="<?= e(asset($inf->avatar)) ?>"
                                              alt="<?= e($inf->instagram_username ?? '') ?>">
                                     <?php else: ?>
                                         <span class="material-icons">person</span>
@@ -346,20 +350,20 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                             <h4 class="ch-inf-username">@<?= e($inf->instagram_username ?? '') ?></h4>
                             <div class="ch-inf-followers">
                                 <span class="material-icons">groups</span>
-                                <?= number_format((int)($inf->follower_count ?? 0)) ?> فالوور
+                                <?= fa_number(number_format((int)($inf->follower_count ?? 0))) ?> فالوور
                             </div>
                             <div class="ch-inf-price">
                                 <?php
                                 $price = (float)($inf->story_price ?? 0);
                                 if ($currencyMode === 'usdt') {
-                                    echo number_format($price, 2) . ' USDT';
+                                    echo fa_number(number_format($price, 2)) . ' USDT';
                                 } else {
-                                    echo number_format($price) . ' تومان';
+                                    echo fa_number(number_format($price)) . ' تومان';
                                 }
                                 ?>
                                 <small>/ استوری</small>
                             </div>
-                            <a href="<?= url($isLoggedIn ? '/story-orders/create?influencer=' . (int)($inf->id ?? 0) : '/register') ?>"
+                            <a href="<?= url($isLoggedIn ? '/influencer/ads/create?influencer=' . (int)($inf->id ?? 0) : '/register') ?>"
                                class="ch-inf-btn">
                                 <span class="material-icons">shopping_cart</span>
                                 سفارش تبلیغ
@@ -368,13 +372,13 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                     <?php endforeach; ?>
                 </div>
 
-                <button class="ch-inf-arrow ch-inf-next" id="infNext">
+                <button class="ch-inf-arrow ch-inf-next" id="infNext" aria-label="چپ">
                     <span class="material-icons">chevron_left</span>
                 </button>
             </div>
 
             <div class="ch-center-cta">
-                <a href="<?= url($isLoggedIn ? '/story-orders' : '/register') ?>" class="ch-btn ch-btn-outline">
+                <a href="<?= url($isLoggedIn ? '/influencer/ads' : '/register') ?>" class="ch-btn ch-btn-outline">
                     مشاهده همه پیج‌ها
                     <span class="material-icons">arrow_back</span>
                 </a>
@@ -413,8 +417,8 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
             ];
             foreach ($whyCards as $i => $w):
             ?>
-                <div class="ch-why-card" style="animation-delay: <?= $i * 100 ?>ms">
-                    <div class="ch-why-icon" style="background: <?= e($w['color']) ?>15; color: <?= e($w['color']) ?>">
+                <div class="ch-why-card" data-delay="<?= $i * 100 ?>">
+                    <div class="ch-why-icon">
                         <span class="material-icons"><?= e($w['icon']) ?></span>
                     </div>
                     <h3><?= e($w['title']) ?></h3>
@@ -513,9 +517,9 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
                             <?php
                             $prize = (float)($w->prize_amount ?? 0);
                             if ($currencyMode === 'usdt') {
-                                echo number_format($prize, 2) . ' <small>USDT</small>';
+                                echo fa_number(number_format($prize, 2)) . ' <small>USDT</small>';
                             } else {
-                                echo number_format($prize) . ' <small>تومان</small>';
+                                echo fa_number(number_format($prize)) . ' <small>تومان</small>';
                             }
                             ?>
                         </div>
@@ -645,7 +649,7 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
             <div class="ch-cta-content">
                 <span class="material-icons ch-cta-icon">rocket_launch</span>
                 <h2>همین الان به چرتکه بپیوندید!</h2>
-                <p>بیش از <strong><?= number_format((int)($stats->users ?? 0)) ?></strong> کاربر فعال به ما اعتماد کرده‌اند</p>
+                <p>بیش از <strong><?= fa_number(number_format((int)($stats->users ?? 0))) ?></strong> کاربر فعال به ما اعتماد کرده‌اند</p>
                 <?php if ($isLoggedIn): ?>
                     <a href="<?= url('/dashboard') ?>" class="ch-btn ch-btn-white ch-btn-xl">
                         <span class="material-icons">dashboard</span>
@@ -665,6 +669,6 @@ $currencyLabel = ($currencyMode === 'usdt') ? 'USDT' : 'تومان';
 <?php
 $content = ob_get_clean();
 $extra_css = '<link rel="stylesheet" href="' . asset('assets/css/home.css') . '">';
-$extra_js = '<script src="' . asset('assets/js/home.js') . '"></script>';
+$extra_js = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/home.js') . '"></script>';
 include view_path('layouts.guest');
 ?>

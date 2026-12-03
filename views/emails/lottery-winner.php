@@ -2,53 +2,52 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; background: #f4f4f4; margin: 0; padding: 0; }
-        .container { max-width: 600px; margin: 20px auto; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white; padding: 45px 20px; text-align: center; }
-        .header .icon { font-size: 64px; margin-bottom: 10px; }
-        .header h1 { margin: 0 0 8px; font-size: 26px; }
-        .header p { margin: 0; opacity: 0.9; font-size: 15px; }
-        .content { padding: 35px 30px; line-height: 1.9; color: #333; }
-        .prize-box { background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border: 2px solid #fcd34d; border-radius: 12px; padding: 25px; margin: 20px 0; text-align: center; }
-        .prize-box .label { font-size: 14px; color: #92400e; margin-bottom: 8px; }
-        .prize-box .prize { font-size: 36px; font-weight: 700; color: #d97706; }
-        .confetti { font-size: 28px; letter-spacing: 8px; margin: 12px 0; }
-        .info-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f5f5f5; font-size: 14px; }
-        .info-row:last-child { border-bottom: none; }
-        .button { display: block; width: fit-content; margin: 25px auto 0; background: linear-gradient(135deg, #f59e0b, #d97706); color: white !important; padding: 14px 40px; text-decoration: none; border-radius: 8px; font-size: 15px; font-weight: 600; }
-        .footer { background: #f9f9f9; padding: 20px; text-align: center; color: #999; font-size: 12px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🏆 تبریک! شما برنده شدید!</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #f59e0b 0%, #d97706 100%)"; $headerTitle="🏆 تبریک! شما برنده شدید!"; include __DIR__ . "/_header.php"; ?>
-        <div class="content">
-            <p>اخبار فوق‌العاده! شما در قرعه‌کشی امروز چرتکه <strong>برنده</strong> شدید. 🎉</p>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
 
-            <div class="prize-box">
-                <div class="confetti">🎊 🎉 🎊</div>
-                <div class="label">جایزه شما</div>
-                <div class="prize"><?= e($prize ?? '—') ?> تومان</div>
-                <div class="confetti">🎊 🎉 🎊</div>
-            </div>
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">🏆 تبریک! شما برنده شدید!</h1>
+    <p style="margin:0 0 22px;font-size:14px;color:#5E6673;line-height:2">
+        اخبار فوق‌العاده! شما در قرعه‌کشی امروز چرتکه <b style="color:#181A20">برنده</b> شدید. 🎉
+    </p>
 
-            <div class="info-row">
-                <span style="color:#666">تاریخ قرعه‌کشی:</span>
-                <span style="font-weight:600"><?= e($date ?? to_jalali(date('Y-m-d'))) ?></span>
-            </div>
-            <div class="info-row">
-                <span style="color:#666">وضعیت جایزه:</span>
-                <span style="font-weight:600; color:#10b981">واریز شده به کیف پول</span>
-            </div>
+    <!-- کارت جایزه -->
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FFF9E6;border:1px solid #FCD535;border-radius:12px;margin-bottom:22px">
+        <tr>
+            <td style="padding:20px 24px;text-align:center;direction:rtl">
+                <div style="font-size:18px;margin-bottom:4px">🎊 🎉 🎊</div>
+                <div style="font-size:12px;color:#8A7410;margin-bottom:6px">جایزه شما</div>
+                <!-- FIX-CYB (بچ تومان): برچسب ارز = ارز خودِ دوره (دیفالت ارز فعال) -->
+                <div style="font-size:28px;font-weight:800;color:#181A20"><?= e($prize ?? '—') ?> <?= function_exists('currency_label') ? currency_label($currency ?? null) : 'تومان' ?></div>
+                <div style="font-size:18px;margin-top:4px">🎊 🎉 🎊</div>
+            </td>
+        </tr>
+    </table>
 
-            <p style="margin-top:20px; color:#666; font-size:14px;">
-                جایزه شما به کیف پول تومانی‌تان اضافه شده و می‌توانید همین الان از آن استفاده کنید.
-            </p>
+    <!-- جدول جزئیات -->
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #EAECEF;border-radius:12px;overflow:hidden;margin-bottom:22px;font-size:13.5px">
+        <tr>
+            <td style="padding:12px 18px;background:#F8F9FA;color:#5E6673;width:38%;border-bottom:1px solid #EAECEF">تاریخ قرعه‌کشی:</td>
+            <td style="padding:12px 18px;color:#181A20;font-weight:600;border-bottom:1px solid #EAECEF"><?= e($date ?? to_jalali(date('Y-m-d'))) ?></td>
+        </tr>
+        <tr>
+            <td style="padding:12px 18px;background:#F8F9FA;color:#5E6673">وضعیت جایزه:</td>
+            <td style="padding:12px 18px"><span style="background:rgba(14,203,129,.12);color:#0ECB81;font-size:12px;font-weight:700;padding:4px 12px;border-radius:6px">واریز شده به کیف پول</span></td>
+        </tr>
+    </table>
 
-            <a href="<?= e($wallet_url ?? '') ?>" class="button">مشاهده کیف پول</a>
-        </div>
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        جایزه شما به کیف پول <?= function_exists('currency_label') ? currency_label($currency ?? null) : 'تومانی' ?>‌تان اضافه شده و می‌توانید همین الان از آن استفاده کنید.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= e($wallet_url ?? url('/wallet')) ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">مشاهده کیف پول</a>
+        </td></tr>
+    </table>
+
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

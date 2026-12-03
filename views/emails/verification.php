@@ -2,58 +2,54 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; background-color: #f4f4f4; margin: 0; padding: 0; }
-        .container { max-width: 600px; margin: 20px auto; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 40px 20px; text-align: center; }
-        .header h1 { margin: 0; font-size: 28px; }
-        .content { padding: 40px 30px; line-height: 1.8; }
-        .button { display: inline-block; background: #667eea; color: white !important; padding: 15px 40px; text-decoration: none; border-radius: 8px; margin: 20px 0; font-weight: bold; font-size: 16px; }
-        .code-box { background: #f8f9ff; border: 2px dashed #667eea; border-radius: 12px; padding: 20px; text-align: center; margin: 24px 0; }
-        .code-box .label { font-size: 13px; color: #888; margin-bottom: 8px; }
-        .code-box .code { font-size: 36px; font-weight: bold; letter-spacing: 10px; color: #667eea; font-family: monospace; direction: ltr; }
-        .divider { text-align: center; margin: 24px 0; color: #ccc; font-size: 13px; }
-        .divider::before { content: ''; display: inline-block; width: 80px; height: 1px; background: #eee; vertical-align: middle; margin-left: 10px; }
-        .divider::after  { content: ''; display: inline-block; width: 80px; height: 1px; background: #eee; vertical-align: middle; margin-right: 10px; }
-        .warning { background: #fff3cd; border-right: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 5px; font-size: 13px; }
-        .link-box { background: #f8f8f8; border-radius: 8px; padding: 10px 14px; font-size: 11px; color: #999; word-break: break-all; direction: ltr; text-align: left; }
-        .footer { background: #f9f9f9; padding: 20px; text-align: center; color: #999; font-size: 12px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>تأیید ایمیل</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #667eea 0%, #764ba2 100%)"; $headerTitle="تأیید ایمیل"; include __DIR__ . "/_header.php"; ?>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
 
-        <div class="content">
-            <h2>سلام <?= e($name) ?>! 👋</h2>
-            <p>از اینکه به جمع چرتکه پیوستید خوشحالیم 🎉</p>
-            <p>برای فعال‌سازی حساب کاربری خود، از یکی از دو روش زیر استفاده کنید:</p>
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">تأیید ایمیل</h1>
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        سلام <b style="color:#181A20"><?= e($name ?? 'کاربر گرامی') ?></b>! 👋
+        از اینکه به جمع چرتکه پیوستید خوشحالیم 🎉
+        برای فعال‌سازی حساب کاربری خود، از یکی از دو روش زیر استفاده کنید:
+    </p>
 
-            <!-- روش اول: دکمه لینک -->
-            <p><strong>روش اول — کلیک روی دکمه:</strong></p>
-            <div style="text-align:center;">
-                <a href="<?= e($verify_url) ?>" class="button">✅ تأیید ایمیل</a>
-            </div>
+    <!-- روش اول: دکمه لینک -->
+    <p style="margin:0 0 12px;font-size:14px;color:#181A20;font-weight:800">روش اول — کلیک روی دکمه:</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= e($verify_url ?? '') ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">✅ تأیید ایمیل</a>
+        </td></tr>
+    </table>
 
-            <div class="divider">یا</div>
+    <p style="margin:0 0 24px;text-align:center;font-size:13px;color:#B7BEC6">یا</p>
 
-            <!-- روش دوم: کد ۶ رقمی -->
-            <p><strong>روش دوم — وارد کردن کد:</strong></p>
-            <p style="font-size:13px;color:#666;">اگر دکمه بالا کار نکرد، این کد را در صفحه تأیید ایمیل وارد کنید:</p>
-            <div class="code-box">
-                <div class="label">کد تأیید شما</div>
-                <div class="code"><?= e($verify_code) ?></div>
-            </div>
+    <!-- روش دوم: کد ۶ رقمی -->
+    <p style="margin:0 0 12px;font-size:14px;color:#181A20;font-weight:800">روش دوم — وارد کردن کد:</p>
+    <p style="margin:0 0 14px;font-size:13px;color:#5E6673;line-height:2">اگر دکمه بالا کار نکرد، این کد را در صفحه تأیید ایمیل وارد کنید:</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px">
+        <tr>
+            <td style="text-align:center;padding-bottom:10px;font-size:12px;color:#8A7410">کد تأیید شما</td>
+        </tr>
+        <tr>
+            <td style="text-align:center">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto">
+                    <tr><td style="background:#0B0E11;border-radius:12px;padding:18px 36px">
+                        <span dir="ltr" style="font-size:34px;font-weight:800;color:#FCD535;letter-spacing:14px;font-family:'Courier New',monospace"><?= e($verify_code ?? '') ?></span>
+                    </td></tr>
+                </table>
+            </td>
+        </tr>
+    </table>
 
-            <p style="font-size:12px; color:#aaa;">لینک مستقیم:</p>
-            <div class="link-box"><?= e($verify_url) ?></div>
+    <p style="margin:0 0 8px;font-size:12px;color:#848E9C">لینک مستقیم:</p>
+    <div dir="ltr" style="background:#F8F9FA;border-radius:10px;padding:12px 16px;font-size:12px;color:#5E6673;word-break:break-all;margin-bottom:22px"><?= e($verify_url ?? '') ?></div>
 
-            <div class="warning">
-                <strong>⚠️ توجه:</strong> اگر شما این درخواست را نداده‌اید، این ایمیل را نادیده بگیرید.
-            </div>
-        </div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:rgba(246,70,93,.08);border:1px solid rgba(246,70,93,.3);border-radius:10px;margin-bottom:8px">
+        <tr><td style="padding:12px 18px;font-size:12.5px;color:#F6465D;line-height:2">⚠️ <b>توجه:</b> اگر شما این درخواست را نداده‌اید، این ایمیل را نادیده بگیرید.</td></tr>
+    </table>
 
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

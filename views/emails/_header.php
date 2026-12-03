@@ -1,46 +1,34 @@
 <?php
 /**
- * Email Header Partial
- * در همه email templates include می‌شود
- * $headerColor: رنگ پس‌زمینه (پیش‌فرض gradient بنفش)
- * $headerTitle: عنوان ایمیل
- * $headerSubtitle: زیرعنوان (اختیاری)
+ * Email Header Partial — اسکلت مصوب Round 24 (پالت چرتکه: مشکی #0B0E11 / طلایی #FCD535 / سفید #EAECEF)
+ * ساختار جدول‌محور + استایل کامل inline + dir=rtl (سازگار Gmail/Outlook/موبایل)
+ * این partial هدر مشکی (لوگو + زیرعنوان + چیپ تاریخ)، نوار طلایی ۴px را رندر و سلول بدنه را باز می‌کند؛
+ * سلول بدنه و جدول کل در _footer.php بسته می‌شود.
+ * FIX R24 (P1): کلاس‌های قدیمی (.container/.content/…) که هیچ‌جا تعریف نشده بودند حذف شدند.
  */
-$headerColor = $headerColor ?? 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)';
-// FIX B-12: فقط رنگ‌های مجاز از لیست سفید پذیرفته می‌شوند تا از CSS injection جلوگیری شود
-$allowedColors = [
-    'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-    'linear-gradient(135deg, #2ecc71 0%, #27ae60 100%)',
-    'linear-gradient(135deg, #e74c3c 0%, #c0392b 100%)',
-    'linear-gradient(135deg, #3498db 0%, #2980b9 100%)',
-    'linear-gradient(135deg, #f39c12 0%, #e67e22 100%)',
-    '#667eea', '#764ba2', '#2ecc71', '#e74c3c', '#3498db', '#f39c12',
-];
-if (!in_array($headerColor, $allowedColors, true)) {
-    // اگر مقدار در لیست سفید نبود، رنگ پیش‌فرض استفاده می‌شود
-    $headerColor = 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)';
-}
-$headerTitle = $headerTitle ?? setting('site_name', 'چرتکه');
-$headerSubtitle = $headerSubtitle ?? '';
-
-$__logo = site_logo('main');
 $__siteName = setting('site_name', 'چرتکه');
-$__siteUrl = url('/');
+$__siteUrl  = url('/');
+$__dateChip = to_jalali(date('Y-m-d'), 'Y/m/d');
 ?>
-        <div class="header" style="background: <?= $headerColor ?>; color: white; padding: 32px 20px; text-align: center;">
-            <?php if ($__logo): ?>
-                <a href="<?= $__siteUrl ?>" style="display:inline-block; margin-bottom: 12px;">
-                    <img src="<?= $__logo ?>" alt="<?= e($__siteName) ?>"
-                         style="max-height: 55px; max-width: 180px; object-fit: contain;"
-                         onerror="this.style.display='none'">
-                </a>
-            <?php else: ?>
-                <div style="font-size:22px; font-weight:900; letter-spacing:1px; margin-bottom:12px;">
-                    <?= e($__siteName) ?>
-                </div>
-            <?php endif; ?>
-            <h1 style="margin: 0; font-size: 22px; font-weight: bold;"><?= e($headerTitle) ?></h1>
-            <?php if ($headerSubtitle): ?>
-                <p style="margin: 8px 0 0; opacity: .85; font-size: 14px;"><?= e($headerSubtitle) ?></p>
-            <?php endif; ?>
-        </div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;margin:0 auto;background:#FFFFFF;border-radius:14px;overflow:hidden;box-shadow:0 4px 24px rgba(16,24,40,.08);font-family:'Vazirmatn',Tahoma,Arial,sans-serif;direction:rtl">
+    <!-- هدر مشکی -->
+    <tr>
+        <td style="background:#0B0E11;padding:22px 32px;direction:rtl;text-align:right">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                    <td style="text-align:right">
+                        <a href="<?= e($__siteUrl) ?>" style="text-decoration:none;"><span style="font-size:22px;font-weight:800;color:#FCD535;letter-spacing:.5px"><?= e($__siteName) ?></span></a>
+                        <span style="font-size:11px;color:#848E9C;display:block;margin-top:2px">پلتفرم سرمایه‌گذاری و درآمد</span>
+                    </td>
+                    <td style="text-align:left;vertical-align:top">
+                        <span style="display:inline-block;background:#1E2329;color:#EAECEF;font-size:11px;padding:5px 12px;border-radius:99px"><?= e($__dateChip) ?></span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    <!-- نوار وضعیت طلایی -->
+    <tr><td style="background:#FCD535;height:4px;line-height:4px;font-size:0">&nbsp;</td></tr>
+    <!-- بدنه (بسته‌شدن در _footer.php) -->
+    <tr>
+        <td style="padding:32px 32px 8px;direction:rtl;text-align:right;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">

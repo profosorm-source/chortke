@@ -1,8 +1,7 @@
 <?php
-// views/auth/forgot-password.php
+$title = 'بازیابی رمز عبور';
 ob_start();
 ?>
-
 <div class="auth-card">
     <div class="auth-header">
         <h3>🎯 <?= e(setting('site_name', 'چرتکه')) ?></h3>
@@ -20,7 +19,7 @@ ob_start();
         <?php endif; ?>
 
         <div class="alert alert-info">
-            <span class="material-icons align-middle" style="font-size:16px">info</span>
+            <span class="material-icons align-middle icon-sm">info</span>
             لینک بازیابی رمز عبور به ایمیل شما ارسال خواهد شد.
             این لینک به مدت <strong>۱ ساعت</strong> معتبر است.
         </div>
@@ -29,14 +28,16 @@ ob_start();
             <?= csrf_field() ?>
 
             <div class="form-group">
-                <label class="form-label">
-                    <span class="material-icons align-middle" style="font-size:16px">email</span>
+                <label class="form-label" for="forgot-email">
+                    <span class="material-icons align-middle icon-sm">email</span>
                     آدرس ایمیل
                 </label>
-                <input type="email" name="email" class="form-control"
+                <input type="email" id="forgot-email" name="email" class="form-control"
                        placeholder="example@email.com"
                        value="<?= e($old['email'] ?? '') ?>"
-                       required autofocus>
+                       required autofocus
+                       maxlength="190" autocomplete="email" inputmode="email"
+                       title="ایمیل حساب خود را وارد کنید">
             </div>
 
             <button type="submit" class="btn btn-primary" id="submit-btn">
@@ -49,21 +50,13 @@ ob_start();
 
     <div class="auth-footer">
         <a href="<?= url('/login') ?>">
-            <span class="material-icons align-middle" style="font-size:14px">arrow_back</span>
+            <span class="material-icons align-middle icon-xs">arrow_back</span>
             بازگشت به صفحه ورود
         </a>
     </div>
 </div>
-
-<script>
-document.getElementById('forgot-form').addEventListener('submit', function() {
-    const btn = document.getElementById('submit-btn');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> در حال ارسال...';
-});
-</script>
-
 <?php
 $content = ob_get_clean();
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/views/authforgotpassword.js') . '"></script>';
 include view_path('layouts.auth');
 ?>

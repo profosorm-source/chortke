@@ -1,17 +1,22 @@
 <?php
 /**
  * 🛡️ Sentry Widget - نمایش در داشبورد اصلی
- * 
- * این فایل باید در views/admin/dashboard.php اضافه بشه
+ *
+ * این partial توسط views/admin/dashboard.php include می‌شود (انتهای فایل،
+ * پیش از ob_get_clean — مسیر با BASE_PATH رزولو و is_file گارد شده است).
+ *
+ * 🛡️ FIX-S31-47 (d): منبع داده و پنجرهٔ زمانی هر عدد مستند شد — دیتا از
+ * DashboardService::getOverview() می‌آید؛ error_stats از getErrorStatistics()
+ * که SentryModel::getErrorDistributionByLevel(24) را صدا می‌زند، یعنی هر سه
+ * عدد ویجت (خطا/رویداد/سطح‌ها) پنجرهٔ «۲۴ ساعت اخیر» دارند — برچسب‌ها
+ * صادقانه به همین پنجره اصلاح شدند و بسته‌بندی HTML بلوک امتیاز مرتب شد.
  */
 
 use App\Services\Sentry\Analytics\DashboardService;
-use Core\Database;
 
 try {
-    $db = Database::getInstance();
-    $sentryModel = new \App\Models\SentryModel($db);
-    $sentryDashboard = new DashboardService($sentryModel);
+    // 🔐 Architectural Fix: Purged raw Database access from partial View layer
+    $sentryDashboard = app(DashboardService::class);
     
     // M29 Fix: واکشی یکپارچه از بافر کش ۵ دقیقه‌ای جهت حذف صددرصدی تاخیر در رندر داشبورد اصلی
     $overview = $sentryDashboard->getOverview();
@@ -25,15 +30,9 @@ try {
 }
 ?>
 
-<div class="sentry-widget" style="
-    background: white;
-    border-radius: 12px;
-    padding: 20px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-    margin-bottom: 20px;
-">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-        <h3 style="margin: 0; font-size: 1.1rem; color: #2d3748; display: flex; align-items: center; gap: 8px;">
+<div class="sentry-widget">
+    <div class="sentry-header">
+        <h3 class="sentry-title">
             🛡️ سلامت سیستم
             <?php
                 // M28 Fix: نمایش هوشمند نبض زنده کرون‌جاب سرور با استفاده از چراغ LED داینامیک
@@ -45,156 +44,72 @@ try {
                 };
                 $cronLabel = 'کرون‌جاب: ' . ($cronStatus['message'] ?? 'نامعلوم');
             ?>
-            <span title="<?= e($cronLabel) ?>" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: <?= $cronColor ?>; box-shadow: 0 0 6px <?= $cronColor ?>; cursor: help;"></span>
+            <span title="<?= e($cronLabel) ?>" class="sentry-dot" data-dot="<?= $cronColor ?>" ></span>
         </h3>
-        <a href="/admin/sentry" style="
-            color: #667eea;
-            text-decoration: none;
-            font-size: 0.9rem;
-            font-weight: 500;
-        ">مشاهده کامل →</a>
+<a href="<?= url('/admin/sentry') ?>" class="sentry-link">مشاهده کامل →</a>
     </div>
 
-    <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 20px; align-items: center;">
+    <div class="sentry-grid-main">
         <!-- Health Score Circle -->
-        <div style="text-align: center;">
-            <div style="
-                width: 100px;
-                height: 100px;
-                border-radius: 50%;
-                margin: 0 auto;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                font-size: 2rem;
-                font-weight: bold;
-                color: white;
-                background: <?php
-                    $score = $sentryHealth['score'] ?? 0;
-                    if ($score >= 90) echo 'linear-gradient(135deg, #11998e 0%, #38ef7d 100%)';
-                    elseif ($score >= 80) echo 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)';
-                    elseif ($score >= 70) echo 'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)';
-                    elseif ($score >= 60) echo 'linear-gradient(135deg, #fa709a 0%, #fee140 100%)';
-                    else echo 'linear-gradient(135deg, #eb3349 0%, #f45c43 100%)';
-                ?>;
-                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-            ">
+        <div class="sentry-score">
+            <div class="sentry-score-circle">
                 <?= round($sentryHealth['score'] ?? 0) ?>
             </div>
-            <div style="margin-top: 8px; font-size: 0.85rem; color: #718096;">
-                نمره: <?= $sentryHealth['grade'] ?? 'N/A' ?>
+            <div class="sentry-score-label">
+                نمره: <?= e($sentryHealth['grade'] ?? 'N/A') /* FIX-R36-W3 (F-A5-05) */ ?>
             </div>
         </div>
 
         <!-- Stats -->
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-            <div style="
-                background: #fff5f5;
-                border-radius: 8px;
-                padding: 12px;
-                text-align: center;
-            ">
-                <div style="font-size: 1.5rem; font-weight: bold; color: #c53030;">
-                    <?= number_format($sentryStats['total_issues'] ?? 0) ?>
+        <div class="sentry-stats-grid">
+            <div class="sentry-stat-box sentry-stat-red">
+                <div class="sentry-stat-num">
+                    <?= fa_number(number_format($sentryStats['total_issues'] ?? 0)) ?>
                 </div>
-                <div style="font-size: 0.75rem; color: #718096; margin-top: 4px;">
-                    خطاهای فعال
+                <div class="sentry-stat-label">
+                    خطاهای ۲۴ ساعت اخیر
                 </div>
             </div>
 
-            <div style="
-                background: #f0fff4;
-                border-radius: 8px;
-                padding: 12px;
-                text-align: center;
-            ">
-                <div style="font-size: 1.5rem; font-weight: bold; color: #22543d;">
-                    <?= number_format($sentryStats['total_events'] ?? 0) ?>
+            <div class="sentry-stat-box sentry-stat-green">
+                <div class="sentry-stat-num">
+                    <?= fa_number(number_format($sentryStats['total_events'] ?? 0)) ?>
                 </div>
-                <div style="font-size: 0.75rem; color: #718096; margin-top: 4px;">
-                    رویداد (24 ساعت)
+                <div class="sentry-stat-label">
+                    کل رویدادها (۲۴ ساعت)
                 </div>
             </div>
 
-            <div style="
-                background: #fffaf0;
-                border-radius: 8px;
-                padding: 12px;
-                text-align: center;
-                grid-column: span 2;
-            ">
-                <div style="font-size: 0.85rem; color: #744210;">
+            <div class="sentry-stat-box sentry-levels sentry-stat-warn">
+                <div>
                     <?php
-                    $critical = $sentryStats['by_level']['critical']['events'] ?? 0;
-                    $error = $sentryStats['by_level']['error']['events'] ?? 0;
-                    $warning = $sentryStats['by_level']['warning']['events'] ?? 0;
+                    // 🛡️ FIX-S31-47: هر سه عدد «رویداد در ۲۴ ساعت اخیر» است
+                    // (getErrorDistributionByLevel(24)) — int-cast دفاعی + fa_number.
+                    $critical = (int)($sentryStats['by_level']['critical']['events'] ?? 0);
+                    $error    = (int)($sentryStats['by_level']['error']['events'] ?? 0);
+                    $warning  = (int)($sentryStats['by_level']['warning']['events'] ?? 0);
                     ?>
-                    <span style="color: #c53030; font-weight: 600;">🔴 <?= $critical ?> Critical</span> | 
-                    <span style="color: #c05621; font-weight: 600;">🟠 <?= $error ?> Error</span> | 
-                    <span style="color: #744210; font-weight: 600;">🟡 <?= $warning ?> Warning</span>
+                    <span>🔴 <?= fa_number((string)$critical) ?> Critical</span> |
+                    <span>🟠 <?= fa_number((string)$error) ?> Error</span> |
+                    <span>🟡 <?= fa_number((string)$warning) ?> Warning</span>
                 </div>
+                <div class="sentry-stat-label">توزیع سطح رویدادها (۲۴ ساعت اخیر)</div>
             </div>
         </div>
     </div>
 
     <!-- Quick Links -->
-    <div style="
-        margin-top: 15px;
-        padding-top: 15px;
-        border-top: 1px solid #e2e8f0;
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-    ">
-        <a href="/admin/sentry/issues" style="
-            flex: 1;
-            min-width: 120px;
-            padding: 8px 12px;
-            background: #f7fafc;
-            border-radius: 6px;
-            text-decoration: none;
-            color: #4a5568;
-            font-size: 0.85rem;
-            text-align: center;
-            transition: all 0.2s;
-        " onmouseover="this.style.background='#edf2f7'" onmouseout="this.style.background='#f7fafc'">
+    <div class="sentry-footer">
+        <a href="<?= url('/admin/sentry/issues') ?>" class="sentry-footer-link" data-hover-bg="#edf2f7">
             🐛 خطاها
         </a>
-        <a href="/admin/sentry/performance" style="
-            flex: 1;
-            min-width: 120px;
-            padding: 8px 12px;
-            background: #f7fafc;
-            border-radius: 6px;
-            text-decoration: none;
-            color: #4a5568;
-            font-size: 0.85rem;
-            text-align: center;
-            transition: all 0.2s;
-        " onmouseover="this.style.background='#edf2f7'" onmouseout="this.style.background='#f7fafc'">
+        <a href="<?= url('/admin/sentry/performance') ?>" class="sentry-footer-link" data-hover-bg="#edf2f7">
             🚀 عملکرد
         </a>
-        <a href="/admin/sentry/alerts" style="
-            flex: 1;
-            min-width: 120px;
-            padding: 8px 12px;
-            background: #f7fafc;
-            border-radius: 6px;
-            text-decoration: none;
-            color: #4a5568;
-            font-size: 0.85rem;
-            text-align: center;
-            transition: all 0.2s;
-        " onmouseover="this.style.background='#edf2f7'" onmouseout="this.style.background='#f7fafc'">
+        <a href="<?= url('/admin/sentry/alerts') ?>" class="sentry-footer-link" data-hover-bg="#edf2f7">
             🔔 هشدارها
         </a>
     </div>
 </div>
 
-<style>
-    @media (max-width: 768px) {
-        .sentry-widget > div:first-of-type {
-            grid-template-columns: 1fr !important;
-        }
-    }
-</style>
+

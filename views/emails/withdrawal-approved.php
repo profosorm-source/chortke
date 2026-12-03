@@ -2,52 +2,50 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; background: #f4f4f4; margin: 0; padding: 0; }
-        .container { max-width: 600px; margin: 20px auto; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; padding: 40px 20px; text-align: center; }
-        .header .icon { font-size: 56px; margin-bottom: 10px; }
-        .header h1 { margin: 0; font-size: 22px; }
-        .content { padding: 35px 30px; line-height: 1.9; color: #333; }
-        .amount-box { background: #f0fdf4; border: 2px solid #bbf7d0; border-radius: 10px; padding: 20px 25px; margin: 20px 0; text-align: center; }
-        .amount-box .label { font-size: 14px; color: #666; margin-bottom: 6px; }
-        .amount-box .amount { font-size: 28px; font-weight: 700; color: #059669; }
-        .info-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f5f5f5; font-size: 14px; }
-        .info-row:last-child { border-bottom: none; }
-        .info-label { color: #666; }
-        .info-value { font-weight: 600; color: #333; }
-        .button { display: block; width: fit-content; margin: 25px auto 0; background: #10b981; color: white !important; padding: 12px 35px; text-decoration: none; border-radius: 8px; font-size: 15px; }
-        .footer { background: #f9f9f9; padding: 20px; text-align: center; color: #999; font-size: 12px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>✅ برداشت شما تأیید شد</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #10b981 0%, #059669 100%)"; $headerTitle="✅ برداشت شما تأیید شد"; include __DIR__ . "/_header.php"; ?>
-        <div class="content">
-            <p>درخواست برداشت شما با موفقیت پردازش و مبلغ به حساب شما واریز شد.</p>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
 
-            <div class="amount-box">
-                <div class="label">مبلغ برداشت‌شده</div>
-                <div class="amount"><?= e($amount ?? '—') ?> <?= e($currency === 'usdt' ? 'USDT' : 'تومان') ?></div>
-            </div>
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">✅ برداشت شما تأیید شد</h1>
+    <p style="margin:0 0 22px;font-size:14px;color:#5E6673;line-height:2">
+        درخواست برداشت شما با موفقیت پردازش و مبلغ به حساب شما واریز شد.
+    </p>
 
-            <div class="info-row">
-                <span class="info-label">تاریخ پردازش:</span>
-                <span class="info-value"><?= e($date ?? to_jalali(date('Y-m-d'))) ?></span>
-            </div>
-            <div class="info-row">
-                <span class="info-label">وضعیت:</span>
-                <span class="info-value" style="color:#10b981">تأیید و واریز شده</span>
-            </div>
+    <!-- کارت مبلغ -->
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FFF9E6;border:1px solid #FCD535;border-radius:12px;margin-bottom:22px">
+        <tr>
+            <td style="padding:20px 24px;text-align:center;direction:rtl">
+                <div style="font-size:12px;color:#8A7410;margin-bottom:6px">مبلغ برداشت‌شده</div>
+                <div style="font-size:28px;font-weight:800;color:#181A20"><?= e($amount ?? '—') ?> <?= e(($currency ?? '') === 'usdt' ? 'USDT' : 'تومان') ?></div>
+            </td>
+        </tr>
+    </table>
 
-            <p style="margin-top:20px; color:#666; font-size:14px;">
-                معمولاً وجه ظرف ۱ تا ۳ روز کاری به حساب بانکی شما واریز می‌شود.
-                در صورت عدم دریافت، با پشتیبانی تماس بگیرید.
-            </p>
+    <!-- جدول جزئیات -->
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #EAECEF;border-radius:12px;overflow:hidden;margin-bottom:22px;font-size:13.5px">
+        <tr>
+            <td style="padding:12px 18px;background:#F8F9FA;color:#5E6673;width:38%;border-bottom:1px solid #EAECEF">تاریخ پردازش:</td>
+            <td style="padding:12px 18px;color:#181A20;font-weight:600;border-bottom:1px solid #EAECEF"><?= e($date ?? to_jalali(date('Y-m-d'))) ?></td>
+        </tr>
+        <tr>
+            <td style="padding:12px 18px;background:#F8F9FA;color:#5E6673">وضعیت:</td>
+            <td style="padding:12px 18px"><span style="background:rgba(14,203,129,.12);color:#0ECB81;font-size:12px;font-weight:700;padding:4px 12px;border-radius:6px">تأیید و واریز شده</span></td>
+        </tr>
+    </table>
 
-            <a href="<?= e($wallet_url ?? '') ?>" class="button">مشاهده کیف پول</a>
-        </div>
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        معمولاً وجه ظرف ۱ تا ۳ روز کاری به حساب بانکی شما واریز می‌شود.
+        در صورت عدم دریافت، با پشتیبانی تماس بگیرید.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= e($wallet_url ?? url('/wallet')) ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">مشاهده کیف پول</a>
+        </td></tr>
+    </table>
+
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

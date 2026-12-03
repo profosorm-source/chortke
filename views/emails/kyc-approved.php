@@ -2,108 +2,40 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body {
-            font-family: Tahoma, Arial, sans-serif;
-            direction: rtl;
-            text-align: right;
-            background-color: #f4f4f4;
-            margin: 0;
-            padding: 0;
-        }
-        .container {
-            max-width: 600px;
-            margin: 20px auto;
-            background: white;
-            border-radius: 10px;
-            overflow: hidden;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-        }
-        .header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 40px 20px;
-            text-align: center;
-        }
-        .content {
-            padding: 40px 30px;
-            line-height: 1.8;
-        }
-        .button {
-            display: inline-block;
-            background: #667eea;
-            color: white !important;
-            padding: 15px 40px;
-            text-decoration: none;
-            border-radius: 8px;
-            margin: 20px 0;
-        }
-        .footer {
-            background: #f9f9f9;
-            padding: 20px;
-            text-align: center;
-            color: #999;
-            font-size: 12px;
-        }
-        .feature {
-            background: #f8f9fa;
-            padding: 15px;
-            margin: 10px 0;
-            border-right: 4px solid #667eea;
-            border-radius: 5px;
-        }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>✅ احراز هویت تأیید شد</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #11998e 0%, #38ef7d 100%)"; $headerTitle="خوش آمدید! 🎉"; include __DIR__ . "/_header.php"; ?>
-        
-        <div class="content">
-            <h2>سلام <?= e($name ?? $email ?? 'کاربر گرامی') ?>!</h2>
-            
-            <p>
-                از اینکه به خانواده چرتکه پیوستید خوشحالیم! حساب کاربری شما با موفقیت ایجاد شد.
-            </p>
-            
-            <h3>چه کارهایی می‌توانید انجام دهید؟</h3>
-            
-            <div class="feature">
-                <strong>💼 انجام تسک‌ها</strong><br>
-                با انجام تسک‌های ساده درآمد کسب کنید
-            </div>
-            
-            <div class="feature">
-                <strong>📈 سرمایه‌گذاری</strong><br>
-                سرمایه‌گذاری امن و کسب سود هفتگی
-            </div>
-            
-            <div class="feature">
-                <strong>🎲 قرعه‌کشی روزانه</strong><br>
-                شانس برنده شدن جوایز نقدی
-            </div>
-            
-            <div class="feature">
-                <strong>👥 دعوت دوستان</strong><br>
-                از معرفی دوستان کمیسیون دریافت کنید
-            </div>
-            
-            <div style="text-align: center; margin: 30px 0;">
-                <a href="<?= url('dashboard') ?>" class="button">
-                    شروع کنید
-                </a>
-            </div>
-            
-            <p>
-                <strong>کد معرف شما:</strong> <?= e($referral_code ?? '') ?>
-            </p>
-            
-            <p style="color: #999; font-size: 12px;">
-                این لینک را با دوستان خود به اشتراک بگذارید:<br>
-                <?= url('register?ref=' . ($referral_code ?? '')) ?>
-            </p>
-        </div>
-        
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
+
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">✅ احراز هویت تأیید شد</h1>
+    <p style="margin:0 0 22px;font-size:14px;color:#5E6673;line-height:2">
+        سلام <b style="color:#181A20"><?= e($name ?? 'کاربر گرامی') ?></b>،
+        خبر خوب! مدارک احراز هویت شما پس از بررسی توسط تیم ما <b style="color:#181A20">تأیید شد</b>.
+    </p>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:22px">
+        <tr><td style="padding:14px 18px">
+            <h3 style="margin:0 0 10px;font-size:15px;color:#181A20;font-weight:800">🎉 وضعیت جدید حساب شما:</h3>
+            <ul style="margin:0;padding-inline-start:18px;font-size:13.5px;color:#5E6673;line-height:2.2">
+                <li>سطح احراز هویت حساب شما ارتقا یافت</li>
+                <li>سقف برداشت روزانه شما مطابق سطح جدید افزایش یافت</li>
+                <li>دسترسی شما به همهٔ امکانات پلتفرم باز شد</li>
+            </ul>
+        </td></tr>
+    </table>
+
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        برای مشاهدهٔ جزئیات سطح حساب و سقف‌های جدید، وارد پنل کاربری خود شوید.
+        اگر شما درخواست احراز هویت نداده‌اید، فوراً با پشتیبانی تماس بگیرید.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= e($kyc_url ?? url('/kyc')) ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">مشاهدهٔ وضعیت احراز هویت</a>
+        </td></tr>
+    </table>
+
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

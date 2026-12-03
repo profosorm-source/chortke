@@ -1,179 +1,203 @@
 <?php
-// ─── User Navbar — winner ticker + dropdowns ───
-// متغیرها: $fullName, $tier, $kycLabel, $notifCount, $topNotifications, $avatarUrl, $title
-// $lotteryWinners از layout یا controller پاس می‌شه
-
-$lotteryWinners = $lotteryWinners ?? [];
+// ─── User Navbar (Binance Style) ───
+// متغیرها: $fullName, $tier, $kycLabel, $notifCount, $topNotifications, $avatarUrl, $title, $openTicketCount
 ?>
-<div class="topbar">
+<div class="bn-navbar">
 
-  <!-- Mobile menu btn -->
-  <button class="topbar-icon d-lg-none" id="sidebarToggle" style="border:none;cursor:pointer">
-    <span class="material-icons">menu</span>
-  </button>
+  <!-- Left Side: Page Title -->
+  <div class="bn-nav-left">
+    <h5 class="mb-0 d-none d-md-block" style="color: var(--bn-text-main); font-size: 14px; font-weight: 700; opacity: 0.8;">
+        <?= e($title ?? 'داشبورد') ?>
+    </h5>
+  </div>
 
-  <!-- Page title -->
-  <h4 class="mb-0 d-none d-md-block"><?= e($title ?? 'داشبورد') ?></h4>
+  <!-- Right Side: Actions & User -->
+  <div class="bn-nav-right">
+    
+    <!-- Action Icons -->
+    <div class="bn-nav-actions">
+      <!-- Search Toggle & Bar — کنار سایر آیکن‌های سمت چپ تا زیر سایدبار نیفتد -->
+      <div class="bn-search-container" id="topbarSearch">
+        <button id="searchToggle" class="bn-search-toggle" type="button" title="جستجوی سریع" aria-label="جستجو">
+          <span class="material-icons">search</span>
+        </button>
+        <div id="searchBar" class="bn-search-bar">
+          <input type="text" class="bn-search-input" id="tsInput" placeholder="جستجوی سریع..." autocomplete="off" />
+          <div class="ts-results" id="tsResults"></div>
+        </div>
+      </div>
 
-  <!-- Winner Ticker -->
-  <div class="winner-ticker">
-    <div class="wt-label">
-      <span class="material-icons">emoji_events</span>
-      برندگان:
-    </div>
-    <div class="wt-scroll">
-      <div class="wt-inner" id="winnerTicker">
-        <?php if (!empty($lotteryWinners)): ?>
-          <?php foreach ($lotteryWinners as $w): $w = is_array($w)?((object)$w):$w; ?>
-            <span class="wt-name"><?= e($w->winner_name ?? 'ناشناس') ?></span>
-          <?php endforeach; ?>
-          <?php foreach ($lotteryWinners as $w): $w = is_array($w)?((object)$w):$w; ?>
-            <span class="wt-name"><?= e($w->winner_name ?? 'ناشناس') ?></span>
-          <?php endforeach; ?>
-        <?php else: ?>
-          <span class="wt-name" style="opacity:.6;font-weight:500">نتایج قرعه‌کشی به‌زودی اعلام می‌شود</span>
+      <!-- Support Hub / Tickets -->
+      <a href="<?= url('/tickets') ?>" class="bn-nav-icon" title="مرکز پشتیبانی">
+        <span class="material-icons">support_agent</span>
+        <?php if ((int)($openTicketCount ?? 0) > 0): ?>
+          <span class="bn-nav-badge"></span>
+        <?php endif; ?>
+      </a>
+
+      <!-- Notifications -->
+      <div class="bn-nav-icon" data-dd-toggle="notif" title="اعلان‌ها" role="button" tabindex="0"
+           aria-label="اعلان‌ها" aria-haspopup="true" aria-expanded="false"
+           style="cursor: pointer; position: relative;">
+        <span class="material-icons">notifications</span>
+        <?php if ((int)($notifCount ?? 0) > 0): ?>
+          <span class="bn-nav-badge bn-nav-badge-count"><?= fa_number((int)$notifCount > 99 ? '99+' : (int)$notifCount) ?></span>
         <?php endif; ?>
       </div>
+
+      <!-- Settings / Account Hub: مستقیم وارد مرکز حساب و تنظیمات می‌شود -->
+      <a href="<?= url('/profile') ?>" class="bn-nav-icon" title="مرکز حساب و تنظیمات">
+        <span class="material-icons">settings</span>
+      </a>
+
+      <!-- Logout -->
+      <div class="bn-nav-icon" data-submit-form="lf" title="خروج" role="button" tabindex="0" aria-label="خروج از حساب" style="cursor: pointer;">
+        <span class="material-icons">logout</span>
+      </div>
+      <form id="lf" method="POST" action="<?= url('/logout') ?>" class="d-none"><?= csrf_field() ?></form>
+    </div>
+
+    <!-- User Profile -->
+    <div class="bn-user-profile" id="userProfileDropdown" style="cursor: pointer;">
+      <div class="bn-user-info">
+        <p class="bn-user-name"><?= e($fullName) ?></p>
+        
+        <div class="bn-user-status">
+            <span class="bn-kyc-badge <?= e($kycBadgeClass ?? 'unverified') ?>"><?= e($kycLabel ?? 'احراز نشده') ?></span>
+            <span class="bn-xp-label" style="font-size: 9px; color: var(--bn-text-muted); margin-right: 4px;">
+                <?= e((string)($tierFa ?? '') ?: strtoupper((string)($tier ?? 'SILVER'))) ?>
+            </span>
+        </div>
+
+        <!-- XP Progress Bar — 🛡️ X189: درصدِ واقعی از getProgress (تزریق BaseUserController::view)؛
+             مپ جعلیِ هاردکدِ قبلی (برنز۲۵/نقره۵۰/طلا۷۵/VIP۹۰) حذف شد — کاربر طلاییِ بی‌پیشرفت
+             دیگر ۷۵٪ دروغین نمی‌بیند. -->
+        <div class="bn-xp-container">
+            <div class="bn-xp-bar-bg">
+                <?php $xpPercent = (int)($userXpPercent ?? 0); ?>
+                <div class="bn-xp-bar-fill" style="width: <?= $xpPercent ?>%;"></div>
+            </div>
+            <span class="bn-xp-percent"><?= $xpPercent ?>٪</span>
+        </div>
+      </div>
+      <img src="<?= e($avatarUrl ?? asset('uploads/avatars/default-avatar.png')) ?>" class="bn-user-avatar" alt="آواتار کاربر">
     </div>
   </div>
 
-  <!-- Search Box -->
-  <div class="topbar-search" id="topbarSearch">
-    <span class="material-icons ts-icon">search</span>
-    <input type="text" class="ts-input" id="tsInput" placeholder="جستجو..." autocomplete="off" />
-    <div class="ts-results" id="tsResults"></div>
-  </div>
-
-  <!-- Actions -->
-  <div class="topbar-actions">
-
-    <!-- Ticket -->
-    <a href="<?= url('/tickets') ?>" class="topbar-icon" title="تیکت‌های پشتیبانی">
-      <span class="material-icons">support_agent</span>
-      <?php if ((int)($openTicketCount??0) > 0): ?>
-        <span class="badge"><?= (int)$openTicketCount ?></span>
-      <?php endif; ?>
-    </a>
-
-    <!-- Notifications -->
-    <div class="topbar-icon" data-dd-toggle="notif" title="اعلان‌ها">
-      <span class="material-icons">notifications</span>
-      <?php if ((int)($notifCount??0) > 0): ?>
-        <span class="badge"><?= (int)$notifCount ?></span>
-      <?php endif; ?>
-    </div>
-
-    <!-- Settings -->
-    <div class="topbar-icon" data-dd-toggle="settings" title="تنظیمات">
-      <span class="material-icons">settings</span>
-    </div>
-
-    <!-- Logout -->
-    <div class="topbar-icon" onclick="document.getElementById('lf').submit()" title="خروج" style="cursor:pointer">
-      <span class="material-icons">logout</span>
-    </div>
-    <form id="lf" method="POST" action="<?= url('/logout') ?>" style="display:none"><?= csrf_field() ?></form>
-
-    <!-- User -->
-    <div class="user-info">
-      <div class="user-details">
-        <p class="user-name"><?= e($fullName) ?></p>
-        <p class="user-role"><?= e(strtoupper((string)($tier??'SILVER'))) ?> | <?= e($kycLabel??'در انتظار') ?></p>
-      </div>
-      <div class="user-avatar">
-        <img src="<?= e($avatarUrl ?? asset('uploads/avatars/default-avatar.png')) ?>" alt="">
-      </div>
-    </div>
-
-  </div><!-- /topbar-actions -->
-
+  <!-- Dropdowns -->
   <!-- Notification Dropdown -->
-  <div data-dd-menu="notif">
-    <div class="dd-header">
-      اعلان‌ها
-      <a href="<?= url('/notifications') ?>" class="dd-view-all">مشاهده همه</a>
+  <div class="bn-dropdown" data-dd-menu="notif" style="right: 80px;">
+    <div class="bn-dropdown-header">
+      <span>اعلان‌ها</span>
+      <a href="<?= url('/notifications') ?>" style="font-size: 11px; color: var(--bn-accent); text-decoration: none;">مشاهده همه</a>
     </div>
-    <div class="dd-divider"></div>
-    <?php if (empty($topNotifications)): ?>
-      <div class="dd-empty">اعلان جدیدی ندارید.</div>
-    <?php else: ?>
-      <?php foreach ($topNotifications as $n): $n=is_array($n)?((object)$n):$n; ?>
-        <a href="<?= url('/notifications') ?>" data-dd-item>
-          <span class="material-icons">notifications</span>
-          <span>
-            <div class="dd-title"><?= e($n->title ?? 'اعلان') ?></div>
-            <div class="dd-message"><?= e($n->message ?? '') ?></div>
-            <div class="dd-time"><?= e($n->created_at ? jdate($n->created_at) : '') ?></div>
-          </span>
-        </a>
-      <?php endforeach; ?>
-    <?php endif; ?>
+    <div class="bn-dropdown-content">
+        <?php if (empty($topNotifications)): ?>
+          <div class="p-3 text-center text-muted" style="font-size: 12px; color: var(--bn-text-muted);">اعلان جدیدی ندارید.</div>
+        <?php else: ?>
+          <?php foreach ($topNotifications as $n): ?>
+            <a href="<?= url('/notifications') ?>" class="bn-dropdown-item">
+              <span class="material-icons">notifications</span>
+              <div style="display: flex; flex-direction: column;">
+                <span style="font-weight: 700; font-size: 12px; color: var(--bn-text-main);"><?= e($n->title ?? 'اعلان') ?></span>
+                <span style="font-size: 11px; color: var(--bn-text-muted);"><?= e($n->message ?? '') ?></span>
+                <span style="font-size: 9px; color: var(--bn-text-muted); margin-top: 2px;"><?= e($n->created_at ? jdate($n->created_at) : '') ?></span>
+              </div>
+            </a>
+          <?php endforeach; ?>
+        <?php endif; ?>
+    </div>
   </div>
 
-  <!-- Settings Dropdown -->
-  <div data-dd-menu="settings">
-    <a href="<?= url('/profile') ?>" data-dd-item><span class="material-icons">person</span><span>ویرایش پروفایل</span></a>
-    <a href="<?= url('/kyc') ?>" data-dd-item><span class="material-icons">verified_user</span><span>احراز هویت KYC</span></a>
-    <a href="<?= url('/bank-cards') ?>" data-dd-item><span class="material-icons">credit_card</span><span>کارت‌های بانکی</span></a>
-    <a href="<?= url('/security') ?>" data-dd-item><span class="material-icons">lock</span><span>امنیت</span></a>
-    <a href="<?= url('/sessions') ?>" data-dd-item><span class="material-icons">devices</span><span>نشست‌های فعال</span></a>
-    <a href="<?= url('/api-tokens') ?>" data-dd-item><span class="material-icons">vpn_key</span><span>توکن‌های API</span></a>
-  </div>
+  <!-- Settings icon is a direct link to Account Hub; no dropdown here. -->
 
 </div>
 
-<script>
-(function(){
-  var links = [
-    {label:'داشبورد', icon:'dashboard', url:'/dashboard'},
-    {label:'کیف پول', icon:'account_balance_wallet', url:'/wallet'},
-    {label:'واریز', icon:'add_circle', url:'/wallet/deposit'},
-    {label:'برداشت', icon:'remove_circle', url:'/wallet/withdraw'},
-    {label:'تسک‌ها', icon:'task_alt', url:'/tasks'},
-    {label:'تاریخچه تسک‌ها', icon:'history', url:'/tasks/history'},
-    {label:'تبلیغات', icon:'campaign', url:'/advertiser'},
-    {label:'لاتاری', icon:'casino', url:'/lottery'},
-    {label:'سرمایه‌گذاری', icon:'trending_up', url:'/investment'},
-    {label:'پیج‌های من', icon:'share', url:'/social-accounts'},
-    {label:'تراکنش‌ها', icon:'receipt_long', url:'/wallet/history'},
-    {label:'پروفایل', icon:'person', url:'/profile'},
-    {label:'احراز هویت KYC', icon:'verified_user', url:'/kyc'},
-    {label:'کارت بانکی', icon:'credit_card', url:'/bank-cards'},
-    {label:'امنیت', icon:'lock', url:'/security'},
-    {label:'تیکت‌ها', icon:'support_agent', url:'/tickets'},
-    {label:'اعلان‌ها', icon:'notifications', url:'/notifications'},
-    {label:'زیرمجموعه‌ها', icon:'people', url:'/referrals'},
-  ];
-  var inp = document.getElementById('tsInput');
-  var res = document.getElementById('tsResults');
-  if(!inp) return;
-  inp.addEventListener('input', function(){
-    var q = this.value.trim();
-    if(!q){ res.classList.remove('open'); return; }
-    var filtered = links.filter(function(l){ return l.label.indexOf(q) !== -1; });
-    if(!filtered.length){
-      res.innerHTML = '<div class="ts-result-empty">نتیجه‌ای یافت نشد</div>';
-    } else {
-      res.innerHTML = filtered.slice(0,8).map(function(l){
-        return '<a class="ts-result-item" href="'+l.url+'">' +
-          '<span class="material-icons">'+l.icon+'</span>' +
-          '<span>'+l.label+'</span>' +
-        '</a>';
-      }).join('');
-    }
-    res.classList.add('open');
-  });
-  inp.addEventListener('keydown', function(e){
-    if(e.key==='Escape'){ res.classList.remove('open'); inp.blur(); }
-    if(e.key==='Enter'){
-      var first = res.querySelector('.ts-result-item');
-      if(first) window.location = first.getAttribute('href');
-    }
-  });
-  document.addEventListener('click', function(e){
-    if(!document.getElementById('topbarSearch').contains(e.target)){
-      res.classList.remove('open');
-    }
-  });
-})();
+<script nonce="<?= e($cspNonce) ?>">
+    document.addEventListener('DOMContentLoaded', function() {
+        // --- Search Toggle Logic ---
+        const searchToggle = document.getElementById('searchToggle');
+        const searchBar = document.getElementById('searchBar');
+        if (searchToggle && searchBar) {
+            searchToggle.addEventListener('click', (e) => {
+                e.stopPropagation();
+                searchBar.classList.toggle('open');
+                if (searchBar.classList.contains('open')) {
+                    document.getElementById('tsInput').focus();
+                }
+            });
+        }
+
+        // --- Dropdown Logic ---
+        let notifHoverTimer = null;
+        const notifToggle = document.querySelector('[data-dd-toggle="notif"]');
+        const notifMenu = document.querySelector('[data-dd-menu="notif"]');
+        if (notifToggle && notifMenu) {
+            const showNotifMenu = () => {
+                clearTimeout(notifHoverTimer);
+                document.querySelectorAll('.bn-dropdown').forEach(d => { if (d !== notifMenu) d.classList.remove('show'); });
+                notifMenu.classList.add('show');
+                notifToggle.setAttribute('aria-expanded', 'true');
+            };
+            const hideNotifMenu = () => {
+                notifHoverTimer = setTimeout(() => {
+                    notifMenu.classList.remove('show');
+                    notifToggle.setAttribute('aria-expanded', 'false');
+                }, 350);
+            };
+            notifToggle.addEventListener('mouseenter', showNotifMenu);
+            notifToggle.addEventListener('mouseleave', hideNotifMenu);
+            notifMenu.addEventListener('mouseenter', () => clearTimeout(notifHoverTimer));
+            notifMenu.addEventListener('mouseleave', hideNotifMenu);
+
+            // ── دسترس‌پذیری کیبورد: باز شدن با focus، بسته شدن با خروج focus ──
+            notifToggle.addEventListener('focus', showNotifMenu);
+            notifToggle.addEventListener('focusout', (e) => {
+                if (!notifMenu.contains(e.relatedTarget)) hideNotifMenu();
+            });
+            notifMenu.addEventListener('focusout', (e) => {
+                if (!notifMenu.contains(e.relatedTarget) && e.relatedTarget !== notifToggle) {
+                    notifMenu.classList.remove('show');
+                    notifToggle.setAttribute('aria-expanded', 'false');
+                }
+            });
+            // Escape: بستن منو و برگرداندن focus به toggle
+            notifMenu.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    notifMenu.classList.remove('show');
+                    notifToggle.setAttribute('aria-expanded', 'false');
+                    notifToggle.focus();
+                }
+            });
+        }
+
+        // Enter/Space روی toggleهایی که div هستند (role=button) تا با کیبورد کار کنند
+        document.querySelectorAll('[data-dd-toggle][role="button"]').forEach(toggle => {
+            toggle.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggle.click();
+                }
+            });
+        });
+
+        document.querySelectorAll('[data-dd-toggle]').forEach(toggle => {
+            toggle.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const menuId = toggle.getAttribute('data-dd-toggle');
+                const menu = document.querySelector(`[data-dd-menu="${menuId}"]`);
+                
+                document.querySelectorAll('.bn-dropdown').forEach(d => {
+                    if (d !== menu) d.classList.remove('show');
+                });
+
+                if (menu) menu.classList.toggle('show');
+            });
+        });
+
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.bn-dropdown').forEach(d => d.classList.remove('show'));
+            document.querySelectorAll('[data-dd-toggle]').forEach(t => t.setAttribute('aria-expanded', 'false'));
+        });
+    });
 </script>

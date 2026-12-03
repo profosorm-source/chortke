@@ -2,108 +2,47 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body {
-            font-family: Tahoma, Arial, sans-serif;
-            direction: rtl;
-            text-align: right;
-            background-color: #f4f4f4;
-            margin: 0;
-            padding: 0;
-        }
-        .container {
-            max-width: 600px;
-            margin: 20px auto;
-            background: white;
-            border-radius: 10px;
-            overflow: hidden;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-        }
-        .header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 40px 20px;
-            text-align: center;
-        }
-        .content {
-            padding: 40px 30px;
-            line-height: 1.8;
-        }
-        .button {
-            display: inline-block;
-            background: #667eea;
-            color: white !important;
-            padding: 15px 40px;
-            text-decoration: none;
-            border-radius: 8px;
-            margin: 20px 0;
-        }
-        .footer {
-            background: #f9f9f9;
-            padding: 20px;
-            text-align: center;
-            color: #999;
-            font-size: 12px;
-        }
-        .feature {
-            background: #f8f9fa;
-            padding: 15px;
-            margin: 10px 0;
-            border-right: 4px solid #667eea;
-            border-radius: 5px;
-        }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>خوش آمدید! 🎉</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #11998e 0%, #38ef7d 100%)"; $headerTitle="خوش آمدید! 🎉"; include __DIR__ . "/_header.php"; ?>
-        
-        <div class="content">
-            <h2>سلام <?= e($name ?? $email ?? 'کاربر گرامی') ?>!</h2>
-            
-            <p>
-                از اینکه به خانواده چرتکه پیوستید خوشحالیم! حساب کاربری شما با موفقیت ایجاد شد.
-            </p>
-            
-            <h3>چه کارهایی می‌توانید انجام دهید؟</h3>
-            
-            <div class="feature">
-                <strong>💼 انجام تسک‌ها</strong><br>
-                با انجام تسک‌های ساده درآمد کسب کنید
-            </div>
-            
-            <div class="feature">
-                <strong>📈 سرمایه‌گذاری</strong><br>
-                سرمایه‌گذاری امن و کسب سود هفتگی
-            </div>
-            
-            <div class="feature">
-                <strong>🎲 قرعه‌کشی روزانه</strong><br>
-                شانس برنده شدن جوایز نقدی
-            </div>
-            
-            <div class="feature">
-                <strong>👥 دعوت دوستان</strong><br>
-                از معرفی دوستان کمیسیون دریافت کنید
-            </div>
-            
-            <div style="text-align: center; margin: 30px 0;">
-                <a href="<?= url('dashboard') ?>" class="button">
-                    شروع کنید
-                </a>
-            </div>
-            
-            <p>
-                <strong>کد معرف شما:</strong> <?= e($referral_code ?? '') ?>
-            </p>
-            
-            <p style="color: #999; font-size: 12px;">
-                این لینک را با دوستان خود به اشتراک بگذارید:<br>
-                <?= url('register?ref=' . ($referral_code ?? '')) ?>
-            </p>
-        </div>
-        
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
+
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">خوش آمدید! 🎉</h1>
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        سلام <b style="color:#181A20"><?= e($name ?? $email ?? 'کاربر گرامی') ?></b>!
+        از اینکه به خانواده چرتکه پیوستید خوشحالیم! حساب کاربری شما با موفقیت ایجاد شد.
+    </p>
+
+    <h3 style="margin:0 0 14px;font-size:15px;color:#181A20;font-weight:800">چه کارهایی می‌توانید انجام دهید؟</h3>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:10px">
+        <tr><td style="padding:14px 18px;font-size:13.5px;color:#5E6673;line-height:2"><b style="color:#181A20">💼 انجام تسک‌ها</b><br>با انجام تسک‌های ساده درآمد کسب کنید</td></tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:10px">
+        <!-- 🛡️ FIX-T29-14c (دور ۱۱ — سند T29-14): متن قبلی وعدهٔ بازدهیِ تضمینیِ
+             دوره‌ای بود (ریسک حقوقی)؛ شرح واقعی بدون وعدهٔ بازدهی. -->
+        <tr><td style="padding:14px 18px;font-size:13.5px;color:#5E6673;line-height:2"><b style="color:#181A20">📈 سرمایه‌گذاری</b><br>مشاهدهٔ طرح‌های سرمایه‌گذاری و شرایط دقیق هر طرح در پنل شما</td></tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:10px">
+        <tr><td style="padding:14px 18px;font-size:13.5px;color:#5E6673;line-height:2"><b style="color:#181A20">🎲 قرعه‌کشی روزانه</b><br>شانس برنده شدن جوایز نقدی</td></tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:24px">
+        <tr><td style="padding:14px 18px;font-size:13.5px;color:#5E6673;line-height:2"><b style="color:#181A20">👥 دعوت دوستان</b><br>از معرفی دوستان کمیسیون دریافت کنید</td></tr>
+    </table>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= url('dashboard') ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">شروع کنید</a>
+        </td></tr>
+    </table>
+
+    <p style="margin:0 0 8px;font-size:14px;color:#5E6673;line-height:2"><b style="color:#181A20">کد معرف شما:</b> <?= e($referral_code ?? '') ?></p>
+
+    <p dir="ltr" style="margin:0 0 8px;font-size:12px;color:#848E9C;line-height:1.9;text-align:left;word-break:break-all">
+        <?= e(url('register?ref=' . ($referral_code ?? ''))) ?>
+    </p>
+
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

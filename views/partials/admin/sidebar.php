@@ -1,6 +1,8 @@
 <?php
-// ─── Admin Sidebar Partial v2 ──────────────────────────────────
-// طراحی حرفه‌ای مبتنی بر نمونه admin-panel.html
+// ─── Admin Sidebar Partial v3 (FIX-X94) ────────────────────────
+// ناوبری مجوز-محور: قالب دست‌نخورده رندر می‌شود و خروجی‌اش در انتهای همین
+// فایل با همان قواعد AdminPermissionGuard فیلتر می‌شود (routes/admin.php +
+// config/admin_permissions.php — بدون نقشهٔ دستیِ جدید، ضدِ الگوی دو-منبع-حقیقت).
 $uri   = $_SERVER['REQUEST_URI'] ?? '/';
 $ac    = fn(string $p) => str_contains($uri, $p) ? 'active' : '';
 $openIf = function(array $paths) use ($uri): string {
@@ -9,6 +11,7 @@ $openIf = function(array $paths) use ($uri): string {
     }
     return '';
 };
+ob_start(); // FIX-X94: خروجی خام برای فیلتر مجوز در انتهای فایل
 ?>
 <!-- ══════════════════════════════════════════
      ADMIN SIDEBAR
@@ -17,42 +20,40 @@ $openIf = function(array $paths) use ($uri): string {
 
     <!-- Logo -->
     <div class="sidebar-logo">
-        <?php $__adminLogo = site_logo('main'); ?>
-        <?php if ($__adminLogo): ?>
-            <img src="<?= e($__adminLogo) ?>" alt="<?= e(setting('site_name','چرتکه')) ?>" style="max-height:40px;max-width:140px;object-fit:contain;">
+        <?php $__adminLogoIcon = site_logo_icon(); ?>
+        <?php if ($__adminLogoIcon): ?>
+            <!-- 🛡️ X175: نشان مربعی لوگو + عنوان متنی (بدون بنر کامل با شعارِ ناخوانا) -->
+            <img src="<?= e($__adminLogoIcon) ?>" alt="<?= e(setting('site_name','چرتکه')) ?>" class="admin-logo-img" width="36" height="36">
+        <?php elseif ($__adminLogo = site_logo('main')): ?>
+            <img src="<?= e($__adminLogo) ?>" alt="<?= e(setting('site_name','چرتکه')) ?>" class="admin-logo-img">
         <?php else: ?>
             <div class="sidebar-logo-icon">چ</div>
         <?php endif; ?>
         <div class="sidebar-logo-text">
-            <h2><?= e(setting('site_name', 'چورتکه')) ?></h2>
+            <h2><?= e(setting('site_name', 'چرتکه')) ?></h2>
             <span>پنل مدیریت سیستم</span>
         </div>
     </div>
 
     <!-- Admin Info -->
     <div class="sidebar-admin-info">
-        <div class="admin-avatar"><?= strtoupper($firstLetter ?? 'م') ?></div>
+        <div class="admin-avatar"><?= e(mb_strtoupper($firstLetter ?? 'م')) ?></div>
         <div class="admin-info-text">
             <strong><?= e($fullName ?? 'مدیر') ?></strong>
             <small>● آنلاین</small>
         </div>
-        <?php
-        // نمایش تعداد موارد نیاز به بررسی
-        try {
-            $db = \Core\Database::getInstance();
-            $r1 = $db->selectOne("SELECT COUNT(*) as c FROM withdrawals WHERE status='pending'");
-            $r2 = $db->selectOne("SELECT COUNT(*) as c FROM kyc_verifications WHERE status='pending'");
-            $urgent = (int)($r1->c ?? $r1['c'] ?? 0) + (int)($r2->c ?? $r2['c'] ?? 0);
-            if ($urgent > 0): ?>
+        <?php // BUGFIX-SIDEBAR-DB-IN-VIEW-2026-06: counters now come from sidebar_badges()
+              $urgent = (int)($sidebarBadges['withdrawals_pending'] ?? 0)
+                       + (int)($sidebarBadges['kyc_pending'] ?? 0);
+              if ($urgent > 0): ?>
         <div class="admin-info-badge"><?= fa_number($urgent) ?> مورد</div>
-        <?php endif;
-        } catch(\Exception $e) {}
-        ?>
+        <?php endif; ?>
     </div>
 
     <!-- Search -->
     <div class="sidebar-search">
         <span class="material-icons sidebar-search-icon">search</span>
+        <label for="sidebarMenuSearch" class="sr-only">جستجو در منوی مدیریت</label>
         <input type="text" id="sidebarMenuSearch" placeholder="جستجو در منو...">
     </div>
 
@@ -71,8 +72,7 @@ $openIf = function(array $paths) use ($uri): string {
         <div class="nav-section">
             <div class="nav-section-label">کاربران</div>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/users', '/admin/roles', '/admin/levels', '/admin/kyc'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/users', '/admin/roles', '/admin/levels', '/admin/kyc'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">group</span>
                 <span class="nav-label">مدیریت کاربران</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
@@ -98,18 +98,13 @@ $openIf = function(array $paths) use ($uri): string {
             <a class="nav-item <?= e($ac('/admin/kyc')) ?>" href="<?= url('/admin/kyc') ?>">
                 <span class="material-icons nav-icon">how_to_reg</span>
                 <span class="nav-label">بررسی KYC</span>
-                <?php
-                try {
-                    $kycPending = \Core\Database::getInstance()->selectOne("SELECT COUNT(*) as c FROM kyc_verifications WHERE status='pending'")->c ?? 0;
-                    if ($kycPending > 0): ?>
+                <?php $kycPending = (int)($sidebarBadges['kyc_pending'] ?? 0);
+                      if ($kycPending > 0): ?>
                     <span class="nav-badge badge-orange"><?= fa_number($kycPending) ?></span>
-                    <?php endif;
-                } catch(\Exception $e) {}
-                ?>
+                <?php endif; ?>
             </a>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/account-deletion'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/account-deletion'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">person_remove</span>
                 <span class="nav-label">حذف حساب کاربری</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
@@ -117,14 +112,10 @@ $openIf = function(array $paths) use ($uri): string {
             <div class="nav-submenu <?= e($openIf(['/admin/account-deletion'])) ?>">
                 <a class="nav-sub-item <?= e($ac('/admin/account-deletion/pending')) ?>" href="<?= url('/admin/account-deletion/pending') ?>">
                     <span class="nav-sub-dot"></span>درخواست‌های در انتظار
-                    <?php
-                    try {
-                        $pendingDeletions = \Core\Database::getInstance()->selectOne("SELECT COUNT(*) as c FROM account_deletion_logs WHERE status='requested'")->c ?? 0;
-                        if ($pendingDeletions > 0): ?>
-                        <span class="nav-badge badge-orange" style="margin-right:auto;"><?= fa_number($pendingDeletions) ?></span>
-                        <?php endif;
-                    } catch(\Exception $e) {}
-                    ?>
+                    <?php $pendingDeletions = (int)($sidebarBadges['account_deletions'] ?? 0);
+                          if ($pendingDeletions > 0): ?>
+                        <span class="nav-badge badge-orange nav-badge-ms"><?= fa_number($pendingDeletions) ?></span>
+                    <?php endif; ?>
                 </a>
                 <a class="nav-sub-item <?= e($ac('/admin/account-deletion/history')) ?>" href="<?= url('/admin/account-deletion/history') ?>">
                     <span class="nav-sub-dot"></span>سابقه حذف‌شدگی‌ها
@@ -139,8 +130,7 @@ $openIf = function(array $paths) use ($uri): string {
         <div class="nav-section">
             <div class="nav-section-label">مالی و تراکنش‌ها</div>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/transactions', '/admin/manual-deposits', '/admin/crypto-deposits', '/admin/gateway-payments'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/transactions', '/admin/manual-deposits', '/admin/crypto-deposits', '/admin/gateway-payments'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">account_balance_wallet</span>
                 <span class="nav-label">کیف پول و تراکنش‌ها</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
@@ -157,28 +147,20 @@ $openIf = function(array $paths) use ($uri): string {
                 </a>
                 <a class="nav-sub-item <?= e($ac('/admin/gateway-payments')) ?>" href="<?= url('/admin/gateway-payments') ?>">
                     <span class="nav-sub-dot"></span>پرداخت‌های معلق درگاه
-                    <?php
-                    try {
-                        $gpPending = \Core\Database::getInstance()->selectOne("SELECT COUNT(*) as c FROM payment_logs WHERE status='pending_verification'")->c ?? 0;
-                        if ($gpPending > 0): ?>
-                        <span class="nav-badge badge-orange" style="margin-right:auto;"><?= fa_number($gpPending) ?></span>
-                        <?php endif;
-                    } catch(\Exception $e) {}
-                    ?>
+                    <?php $gpPending = (int)($sidebarBadges['payment_logs_pending'] ?? 0);
+                          if ($gpPending > 0): ?>
+                        <span class="nav-badge badge-orange nav-badge-ms"><?= fa_number($gpPending) ?></span>
+                    <?php endif; ?>
                 </a>
             </div>
 
             <a class="nav-item <?= e($ac('/admin/withdrawals')) ?>" href="<?= url('/admin/withdrawals') ?>">
                 <span class="material-icons nav-icon">payments</span>
                 <span class="nav-label">درخواست برداشت</span>
-                <?php
-                try {
-                    $wPending = \Core\Database::getInstance()->selectOne("SELECT COUNT(*) as c FROM withdrawals WHERE status='pending'")->c ?? 0;
-                    if ($wPending > 0): ?>
+                <?php $wPending = (int)($sidebarBadges['withdrawals_pending'] ?? 0);
+                      if ($wPending > 0): ?>
                     <span class="nav-badge badge-orange"><?= fa_number($wPending) ?></span>
-                    <?php endif;
-                } catch(\Exception $e) {}
-                ?>
+                <?php endif; ?>
             </a>
 
             <a class="nav-item <?= e($ac('/admin/bank-cards')) ?>" href="<?= url('/admin/bank-cards') ?>">
@@ -191,8 +173,7 @@ $openIf = function(array $paths) use ($uri): string {
         <div class="nav-section">
             <div class="nav-section-label">سرمایه‌گذاری</div>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/investment'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/investment'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">trending_up</span>
                 <span class="nav-label">سرمایه‌گذاری</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
@@ -214,28 +195,13 @@ $openIf = function(array $paths) use ($uri): string {
             </div>
         </div>
 
-        <!-- ─── تسک‌ها ─── -->
+        <!-- ─── تسک‌ها و تبلیغات (Unified) ─── -->
         <div class="nav-section">
-            <div class="nav-section-label">تسک‌ها و تبلیغات</div>
+            <div class="nav-section-label">تبلیغات، تسک‌ها و کمپین‌ها</div>
 
-            <a class="nav-item <?= e($ac('/admin/ad-tasks')) ?>" href="<?= url('/admin/ad-tasks') ?>">
-                <span class="material-icons nav-icon">assignment</span>
-                <span class="nav-label">مدیریت تسک‌ها</span>
-            </a>
-
-            <a class="nav-item <?= e($ac('/admin/task-executions')) ?>" href="<?= url('/admin/task-executions') ?>">
-                <span class="material-icons nav-icon">task_alt</span>
-                <span class="nav-label">اجراهای تسک</span>
-            </a>
-
-            <a class="nav-item <?= e($ac('/admin/task-disputes')) ?>" href="<?= url('/admin/task-disputes') ?>">
-                <span class="material-icons nav-icon">gavel</span>
-                <span class="nav-label">اختلافات تسک</span>
-            </a>
-
-            <a class="nav-item <?= e($ac('/admin/task-rechecks')) ?>" href="<?= url('/admin/task-rechecks') ?>">
-                <span class="material-icons nav-icon">rate_review</span>
-                <span class="nav-label">بررسی مجدد</span>
+            <a class="nav-item <?= e($ac('/admin/ads')) ?>" href="<?= url('/admin/ads') ?>">
+                <span class="material-icons nav-icon">campaign</span>
+                <span class="nav-label">داشبورد یکپارچه تبلیغات</span>
             </a>
 
             <a class="nav-item <?= e($ac('/admin/custom-tasks')) ?>" href="<?= url('/admin/custom-tasks') ?>">
@@ -243,10 +209,14 @@ $openIf = function(array $paths) use ($uri): string {
                 <span class="nav-label">تسک‌های سفارشی</span>
             </a>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/banners'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <a class="nav-item <?= e($ac('/admin/social-tasks')) ?>" href="<?= url('/admin/social-tasks') ?>">
+                <span class="material-icons nav-icon">group</span>
+                <span class="nav-label">شبکه‌های اجتماعی</span>
+            </a>
+
+            <div class="nav-item has-sub <?= e($openIf(['/admin/banners'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">view_carousel</span>
-                <span class="nav-label">بنرها و تبلیغات</span>
+                <span class="nav-label">بنرها</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
             </div>
             <div class="nav-submenu <?= e($openIf(['/admin/banners'])) ?>">
@@ -258,19 +228,23 @@ $openIf = function(array $paths) use ($uri): string {
                     <span class="nav-sub-dot"></span>جایگاه‌های بنر
                 </a>
             </div>
+
+            <a class="nav-item <?= e($ac('/admin/seo-ad')) ?>" href="<?= url('/admin/seo-ad') ?>">
+                <span class="material-icons nav-icon">search</span>
+                <span class="nav-label">SEO و کلیک</span>
+            </a>
         </div>
 
         <!-- ─── محتوا ─── -->
         <div class="nav-section">
             <div class="nav-section-label">محتوا و مدیریت</div>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/content', '/admin/influencer', '/admin/seo-keywords'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/content', '/admin/influencer'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">campaign</span>
                 <span class="nav-label">محتوا و رسانه</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
             </div>
-            <div class="nav-submenu <?= e($openIf(['/admin/content', '/admin/influencer', '/admin/seo-keywords'])) ?>">
+            <div class="nav-submenu <?= e($openIf(['/admin/content', '/admin/influencer'])) ?>">
                 <a class="nav-sub-item <?= (str_contains($uri,'/admin/content') && !str_contains($uri,'/revenues')) ? 'active' : '' ?>"
                    href="<?= url('/admin/content') ?>">
                     <span class="nav-sub-dot"></span>مدیریت محتوا
@@ -290,13 +264,9 @@ $openIf = function(array $paths) use ($uri): string {
                 <a class="nav-sub-item <?= e($ac('/admin/influencer/disputes')) ?>" href="<?= url('/admin/influencer/disputes') ?>">
                     <span class="nav-sub-dot"></span>اختلاف‌ها
                 </a>
-                <a class="nav-sub-item <?= e($ac('/admin/seo-keywords')) ?>" href="<?= url('/admin/seo-keywords') ?>">
-                    <span class="nav-sub-dot"></span>کلمات کلیدی SEO
-                </a>
             </div>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/vitrine'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/vitrine'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">storefront</span>
                 <span class="nav-label">ویترین</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
@@ -317,8 +287,12 @@ $openIf = function(array $paths) use ($uri): string {
                 <span class="nav-label">قرعه‌کشی</span>
             </a>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/coupons'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <a class="nav-item <?= e($ac('/admin/prediction')) ?>" href="<?= url('/admin/prediction') ?>">
+                <span class="material-icons nav-icon">psychology</span>
+                <span class="nav-label">پیش‌بینی</span>
+            </a>
+
+            <div class="nav-item has-sub <?= e($openIf(['/admin/coupons'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">local_offer</span>
                 <span class="nav-label">کوپن‌ها</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
@@ -341,25 +315,31 @@ $openIf = function(array $paths) use ($uri): string {
             <a class="nav-item <?= e($ac('/admin/tickets')) ?>" href="<?= url('/admin/tickets') ?>">
                 <span class="material-icons nav-icon">support_agent</span>
                 <span class="nav-label">تیکت‌های پشتیبانی</span>
-                <?php
-                try {
-                    $tOpen = \Core\Database::getInstance()->selectOne("SELECT COUNT(*) as c FROM tickets WHERE status IN ('open','pending')")->c ?? 0;
-                    if ($tOpen > 0): ?>
+                <?php $tOpen = (int)($sidebarBadges['tickets_open'] ?? 0);
+                      if ($tOpen > 0): ?>
                     <span class="nav-badge badge-red"><?= fa_number($tOpen) ?></span>
-                    <?php endif;
-                } catch(\Exception $e) {}
-                ?>
+                <?php endif; ?>
             </a>
 
             <a class="nav-item <?= e($ac('/admin/bug-reports')) ?>" href="<?= url('/admin/bug-reports') ?>">
                 <span class="material-icons nav-icon">bug_report</span>
                 <span class="nav-label">گزارش‌های باگ</span>
-                <?php
-                try {
-                    $bugOpen = \Core\Database::getInstance()->selectOne("SELECT COUNT(*) as c FROM bug_report_comments WHERE id > 0")->c ?? 0;
-                    // just show static badge if we can't query
-                } catch(\Exception $e) {}
-                ?>
+                <?php $bugOpen = (int)($sidebarBadges['bug_reports'] ?? 0);
+                      if ($bugOpen > 0): /* FIX-R24: نشانِ محاسبه‌شده سرانجام رندر می‌شود (آینهٔ تیکت‌ها) */ ?>
+                    <span class="nav-badge badge-red"><?= fa_number($bugOpen) ?></span>
+                <?php endif; ?>
+            </a>
+
+            <?php /* 🛡️ FIX-T30-N8: بخش نظارت پیام‌ها یتیم بود — هیچ لینکی از سایدبار/داشبورد
+               به /admin/messages/* وجود نداشت و گزارش‌های تخلف کاربران در عمل دیده نمی‌شدند. */ ?>
+            <a class="nav-item <?= (str_contains($uri, '/admin/messages')) ? 'active' : '' ?>"
+               href="<?= url('/admin/messages/reports') ?>">
+                <span class="material-icons nav-icon">flag</span>
+                <span class="nav-label">گزارش‌های پیام‌ها</span>
+            </a>
+            <a class="nav-item <?= e($ac('/admin/contact-messages')) ?>" href="<?= url('/admin/contact-messages') ?>">
+                <span class="material-icons nav-icon">contact_mail</span>
+                <span class="nav-label">پیام‌های تماس</span>
             </a>
 
             <a class="nav-item <?= e($ac('/admin/notifications/send')) ?>" href="<?= url('/admin/notifications/send') ?>">
@@ -381,6 +361,17 @@ $openIf = function(array $paths) use ($uri): string {
             <a class="nav-item <?= e($ac('/admin/kpi')) ?>" href="<?= url('/admin/kpi') ?>">
                 <span class="material-icons nav-icon">analytics</span>
                 <span class="nav-label">KPI و آنالیتیکس</span>
+            </a>
+
+            <a class="nav-item <?= e($ac('/admin/custom-tasks/reports')) ?>" href="<?= url('/admin/custom-tasks/reports') ?>">
+                <span class="material-icons nav-icon">summarize</span>
+                <span class="nav-label">گزارش تسک‌ها</span>
+            </a>
+
+            <?php /* 🛡️ FIX-N22-02: دید ادمین بر ارسال‌های پارک‌شدهٔ sweep تأیید خودکار */ ?>
+            <a class="nav-item <?= e($ac('/admin/custom-tasks/parked')) ?>" href="<?= url('/admin/custom-tasks/parked') ?>">
+                <span class="material-icons nav-icon">local_parking</span>
+                <span class="nav-label">ارسال‌های پارک‌شدهٔ تأیید خودکار</span>
             </a>
 
             <a class="nav-item <?= e($ac('/admin/fraud')) ?>" href="<?= url('/admin/fraud') ?>">
@@ -419,6 +410,14 @@ $openIf = function(array $paths) use ($uri): string {
                 <span class="nav-label">صف ایمیل</span>
             </a>
 
+            <?php /* FEAT-R11: صندوق ایمیل محیطی — فقط وقتی MAIL_DRIVER=log است معنادار */ ?>
+            <?php if (strtolower(trim(str_value(config('mail.driver', 'smtp')))) === 'log'): ?>
+            <a class="nav-item <?= $ac('/admin/logs/mailbox') ? 'active' : '' ?>" href="<?= url('/admin/logs/mailbox') ?>">
+                <span class="material-icons nav-icon">local_post_office</span>
+                <span class="nav-label">صندوق ایمیل <span class="badge bg-warning text-dark ms-1" style="font-size:9px;">dev</span></span>
+            </a>
+            <?php endif; ?>
+
             <a class="nav-item <?= e($ac('/admin/api-tokens')) ?>" href="<?= url('/admin/api-tokens') ?>">
                 <span class="material-icons nav-icon">vpn_key</span>
                 <span class="nav-label">توکن‌های API</span>
@@ -429,15 +428,30 @@ $openIf = function(array $paths) use ($uri): string {
                 <span class="nav-label">مدیریت Cache</span>
             </a>
 
+            <a class="nav-item <?= e($ac('/admin/database-health')) ?>" href="<?= url('/admin/database-health') ?>">
+                <span class="material-icons nav-icon">dns</span>
+                <span class="nav-label">سلامت دیتابیس</span>
+            </a>
+
             <a class="nav-item <?= e($ac('/admin/features')) ?>" href="<?= url('/admin/features') ?>">
                 <span class="material-icons nav-icon">toggle_on</span>
                 <span class="nav-label">Feature Flags</span>
             </a>
 
-            <a class="nav-item <?= e($ac('/admin/backups')) ?>" href="<?= url('/admin/backups') ?>">
+            <!-- [X383 راند ۱۰۲] دراپ‌داون بکاپ — صف + آمار (آمار تا امروز فقط از ایندکس پیدا می‌شد) -->
+            <div class="nav-item has-sub <?= e($openIf(['/admin/backups', '/admin/backups/stats'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">backup</span>
                 <span class="nav-label">پشتیبان‌گیری دیتابیس</span>
-            </a>
+                <span class="material-icons nav-arrow">chevron_left</span>
+            </div>
+            <div class="nav-submenu <?= e($openIf(['/admin/backups', '/admin/backups/stats'])) ?>">
+                <a class="nav-sub-item <?= e($ac('/admin/backups')) ?>" href="<?= url('/admin/backups') ?>">
+                    <span class="nav-sub-dot"></span>صف پشتیبان‌ها
+                </a>
+                <a class="nav-sub-item <?= e($ac('/admin/backups/stats')) ?>" href="<?= url('/admin/backups/stats') ?>">
+                    <span class="nav-sub-dot"></span>آمار پشتیبان‌گیری
+                </a>
+            </div>
         </div>
 
         <!-- ─── تنظیمات ─── -->
@@ -459,33 +473,28 @@ $openIf = function(array $paths) use ($uri): string {
         <div class="nav-section">
             <div class="nav-section-label">مانیتورینگ</div>
 
-            <div class="nav-item has-sub <?= e($openIf(['/admin/sentry'])) ?>"
-                 onclick="toggleAdminSub(this)">
+            <div class="nav-item has-sub <?= e($openIf(['/admin/sentry'])) ?>" data-submenu-toggle="1">
                 <span class="material-icons nav-icon">shield</span>
                 <span class="nav-label">مانیتورینگ سیستم</span>
                 <span class="material-icons nav-arrow">chevron_left</span>
-                <?php
-                // نمایش تعداد خطاهای unresolved
-                try {
-                    $db = \Core\Database::getInstance();
-                    $unresolved = $db->query("SELECT COUNT(*) as c FROM sentry_issues WHERE status = 'unresolved'")->fetch(\PDO::FETCH_OBJ);
-                    $unresolvedCount = (int)($unresolved->c ?? 0);
-                    if ($unresolvedCount > 0): ?>
-                        <span class="nav-badge" style="background:#fed7d7;color:#c53030;font-size:0.7rem;padding:2px 6px;border-radius:10px;margin-right:auto;">
+                <?php /* 28-d: قرارداد واحد بج‌های شمارنده در همین فایل:
+                      «nav-badge badge-red|badge-orange» (+ nav-badge-ms وقتی بج باید تا لبهٔ چپِ ردیف برود).
+                      واریانت‌های قدیمی nav-badge-red / nav-badge-*-sm با این قرارداد یکی شدند. */
+                $unresolvedCount = (int)($sidebarBadges['sentry_unresolved'] ?? 0);
+                      if ($unresolvedCount > 0): ?>
+                        <span class="nav-badge badge-red nav-badge-ms">
                             <?= fa_number($unresolvedCount) ?>
                         </span>
-                    <?php endif;
-                } catch(\Throwable $e) {}
-                ?>
+                <?php endif; ?>
             </div>
             <div class="nav-submenu <?= e($openIf(['/admin/sentry'])) ?>">
-                <a class="nav-sub-item <?= e($ac('/admin/sentry') && !str_contains($uri, '/admin/sentry/')) ?>" href="<?= url('/admin/sentry') ?>">
+                <a class="nav-sub-item <?= $ac('/admin/sentry') && !str_contains($uri, '/admin/sentry/') ? 'active' : '' ?>" href="<?= url('/admin/sentry') ?>">
                     <span class="nav-sub-dot"></span>داشبورد کلی
                 </a>
                 <a class="nav-sub-item <?= e($ac('/admin/sentry/issues')) ?>" href="<?= url('/admin/sentry/issues') ?>">
                     <span class="nav-sub-dot"></span>خطاها و Issues
                     <?php if (isset($unresolvedCount) && $unresolvedCount > 0): ?>
-                        <span style="margin-right:auto;background:#fed7d7;color:#c53030;font-size:0.65rem;padding:1px 5px;border-radius:8px;">
+                        <span class="nav-badge badge-red nav-badge-ms">
                             <?= fa_number($unresolvedCount) ?>
                         </span>
                     <?php endif; ?>
@@ -498,17 +507,12 @@ $openIf = function(array $paths) use ($uri): string {
                 </a>
                 <a class="nav-sub-item <?= e($ac('/admin/sentry/alerts')) ?>" href="<?= url('/admin/sentry/alerts') ?>">
                     <span class="nav-sub-dot"></span>مدیریت هشدارها
-                    <?php
-                    try {
-                        $activeAlerts = $db->query("SELECT COUNT(*) as c FROM system_alerts WHERE is_active = 1 AND acknowledged_at IS NULL")->fetch(\PDO::FETCH_OBJ);
-                        $alertCount = (int)($activeAlerts->c ?? 0);
-                        if ($alertCount > 0): ?>
-                            <span style="margin-right:auto;background:#feebc8;color:#c05621;font-size:0.65rem;padding:1px 5px;border-radius:8px;">
+                    <?php $alertCount = (int)($sidebarBadges['system_alerts_active'] ?? 0);
+                          if ($alertCount > 0): ?>
+                            <span class="nav-badge badge-orange nav-badge-ms">
                                 <?= fa_number($alertCount) ?>
                             </span>
-                        <?php endif;
-                    } catch(\Throwable $e) {}
-                    ?>
+                    <?php endif; ?>
                 </a>
                 <a class="nav-sub-item <?= e($ac('/admin/sentry/audit')) ?>" href="<?= url('/admin/sentry/audit') ?>">
                     <span class="nav-sub-dot"></span>Audit Trail
@@ -533,9 +537,15 @@ $openIf = function(array $paths) use ($uri): string {
                 <span class="material-icons">settings</span>
                 <span>تنظیمات</span>
             </a>
-            <form method="POST" action="<?= url('/logout') ?>" style="flex:1">
+            <!-- 🛡️ FIX-R16B (ITEM 8): خروج ادمین = POST به روتِ همان قلمرو (realm) —
+                 /admin/logout (routes/admin.php:80، AdminAuthController::logout) که با
+                 نشستِ ادمین (CHORTKE_ADM_SESS) توکن CSRF را validate می‌کند و به
+                 /admin/login برمی‌گرداند. اکشنِ قبلی /logout (روتِ قلمروی کاربر) بود
+                 که توکنش در نشستِ ادمین وجود ندارد ⇒ security.csrf_failed →
+                 ریدایرکت به GET /logout → 404 (اثبات مرورگری راند 16-B). -->
+            <form method="POST" action="<?= url('/admin/logout') ?>" class="sidebar-footer-form">
                 <?= csrf_field() ?>
-                <button type="submit" class="sidebar-footer-btn w-100" style="color:var(--red)">
+                <button type="submit" class="sidebar-footer-btn w-100 sidebar-logout-btn">
                     <span class="material-icons">logout</span>
                     <span>خروج</span>
                 </button>
@@ -543,4 +553,86 @@ $openIf = function(array $paths) use ($uri): string {
         </div>
     </div>
 
-</aside>
+</aside><?php
+// ═══ FIX-X94: فیلتر ناوبری بر اساس مجوز (روی خروجی رندرشده) ═══
+// 🛡️ FIX-S9-11 (گزارش بخش ۹): شکستِ regex دیگر fail-open نیست.
+// قبلاً اگر preg_* به هر دلیل null برمی‌گرداند (سقف backtrack/JIT)، با
+// «?? $__sbHtml» منویِ کامل و فیلترنشده برای همه رندر می‌شد (افشای ساختار
+// پنل). اکنون: در شکستِ regex، لینک‌های /admin/ با یک اسکنر رشته‌ایِ ساده
+// (بدون regex — نمی‌تواند backtrack کند) حذف می‌شوند؛ یعنی fail-closed.
+$__sbHtml = (string) ob_get_clean();
+
+/** حذفِ لینک‌های ادمین بدون regex (اسکنر strpos) — مسیرِ fail-closed */
+$__stripAdminLinks = function (string $html): string {
+    $out = '';
+    $pos = 0;
+    $len = strlen($html);
+    while ($pos < $len) {
+        $start = stripos($html, '<a ', $pos);
+        if ($start === false) {
+            $out .= substr($html, $pos);
+            break;
+        }
+        $end = stripos($html, '</a>', $start);
+        if ($end === false) {
+            $out .= substr($html, $pos);
+            break;
+        }
+        $tag = substr($html, $start, $end + 4 - $start);
+        $out .= substr($html, $pos, $start - $pos); // بخش امنِ قبل از <a>
+        $hrefMatch = [];
+        if (preg_match('/href\s*=\s*("|\')(.*?)\1/i', $tag, $hrefMatch)) {
+            $__path = parse_url(html_entity_decode($hrefMatch[2]), PHP_URL_PATH) ?: '';
+            if (!str_starts_with((string)$__path, '/admin/')) {
+                $out .= $tag; // لینک غیرادمین — نگه داشته می‌شود
+            }
+        } else {
+            $out .= $tag; // بدون href — دست‌نخورده
+        }
+        $pos = $end + 4;
+    }
+    return $out;
+};
+
+// ① حذف هر <a> که مقصدش مسیر ادمینِ غیرمجاز است (لینک‌های غیرادمین مثل «بازگشت به سایت» می‌مانند)
+// FIX-X94d: non-greedy خطی — بدون tempered lookahead (ریسک backtracking روی سند)
+$__filtered = preg_replace_callback(
+    '/<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)<\/a>/s',
+    function ($m) {
+        $path = parse_url($m[1], PHP_URL_PATH) ?: $m[1];
+        if (!str_starts_with($path, '/admin/')) {
+            return $m[0];
+        }
+        return admin_route_allowed($path, 'GET') ? $m[0] : '';
+    },
+    $__sbHtml
+);
+if ($__filtered === null) {
+    // 🛡️ FIX-S9-11: fail-closed — حذفِ همهٔ لینک‌های ادمین با اسکنرِ بدونِ regex
+    try { logger()->critical('rbac.sidebar_filter_failed', ['fallback' => 'string-scanner']); } catch (\Throwable) {}
+    $__filtered = $__stripAdminLinks($__sbHtml);
+}
+$__sbHtml = (string) $__filtered;
+
+// ② حذف جفت «توگل has-sub + زیرمنوی خالی» — زیرمنویی که هیچ <a>ای نمانده
+// FIX-X94d: non-greedy ساده (الگوی lookahead-star روی سند کامل backtracking فاجعه‌بار داشت — ران اول هنگ کرد)
+for ($__i = 0; $__i < 2; $__i++) {
+    $__filtered = preg_replace_callback(
+        '/(?:<div class="nav-item has-sub.*?<\/div>\s*)?<div class="nav-submenu.*?<\/div>/s',
+        function ($m) {
+            return str_contains($m[0], '<a') ? $m[0] : '';
+        },
+        $__sbHtml
+    );
+    if ($__filtered === null) {
+        // 🛡️ FIX-S9-11: شکستِ regex دوم هم fail-closed (نمایشِ زیرمنوهای خالی خطرِ
+        // امنیتی ندارد — فقط مسیرِ regex را با نگارشِ قبلی ناتمام رها نمی‌کنیم)
+        try { logger()->critical('rbac.sidebar_submenu_filter_failed', ['fallback' => 'pass-through']); } catch (\Throwable) {}
+        break;
+    }
+    $__sbHtml = (string) $__filtered;
+}
+
+// ③ بخش‌های کاملاً خالی با CSS :has() پنهان می‌شوند (قاعده در admin.css — X94)
+echo $__sbHtml;
+?>

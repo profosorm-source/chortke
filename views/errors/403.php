@@ -1,9 +1,16 @@
+<?php
+$title = '۴۰۳ - دسترسی غیرمجاز | چرتکه';
+ob_start();
+?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>۴۰۳ - دسترسی غیرمجاز | چرتکه</title>
+    <title><?= e($title) ?></title>
+        <link rel="stylesheet" href="<?= asset('assets/vendor/materialicons/materialicons.css') ?>?v=<?= asset_ver() ?>">
+    <link rel="stylesheet" href="<?= asset('assets/vendor/vazirmatn/vazirmatn.css') ?>?v=<?= asset_ver() ?>">
+    <link rel="stylesheet" href="<?= asset('assets/css/tokens.css') ?>">
     <link rel="stylesheet" href="<?= asset('assets/css/pages.css') ?>">
 </head>
 <body>
@@ -23,7 +30,9 @@
                 <span class="material-icons">home</span>
                 صفحه اصلی
             </a>
-            <a href="<?= url('/tickets/create') ?>" class="error-btn error-btn-outline">
+            <?php /* FIX-R36-W3 (F-A8-05): 403 برای مهمان هم رندر می‌شود؛ /tickets/create گیت‌دار بود و
+                   مهمان را به login بانس می‌داد. /contact عمومی است و فرم تماس خودش را دارد. */ ?>
+            <a href="<?= url('/contact') ?>" class="error-btn error-btn-outline">
                 <span class="material-icons">support_agent</span>
                 تماس با پشتیبانی
             </a>
@@ -32,3 +41,8 @@
 </div>
 </body>
 </html>
+
+<?php
+$content = ob_get_clean();
+echo $content;
+?>

@@ -2,48 +2,44 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; background: #f4f4f4; margin: 0; padding: 0; }
-        .container { max-width: 600px; margin: 20px auto; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); color: white; padding: 40px 20px; text-align: center; }
-        .header .icon { font-size: 52px; margin-bottom: 10px; }
-        .header h1 { margin: 0; font-size: 22px; }
-        .content { padding: 35px 30px; line-height: 1.9; color: #333; }
-        .ticket-info { background: #eff6ff; border-right: 4px solid #3b82f6; border-radius: 0 8px 8px 0; padding: 14px 18px; margin: 18px 0; font-size: 14px; }
-        .ticket-info strong { color: #1e40af; }
-        .reply-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin: 20px 0; }
-        .reply-box .reply-label { font-size: 13px; color: #64748b; margin-bottom: 10px; font-weight: 600; }
-        .reply-box .reply-text { color: #334155; font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
-        .button { display: block; width: fit-content; margin: 25px auto 0; background: #3b82f6; color: white !important; padding: 12px 35px; text-decoration: none; border-radius: 8px; font-size: 15px; }
-        .footer { background: #f9f9f9; padding: 20px; text-align: center; color: #999; font-size: 12px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>💬 پاسخ جدید برای تیکت شما</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)"; $headerTitle="💬 پاسخ جدید برای تیکت شما"; include __DIR__ . "/_header.php"; ?>
-        <div class="content">
-            <p>سلام <?= e($name ?? 'کاربر گرامی') ?>،</p>
-            <p>تیم پشتیبانی چرتکه به تیکت شما پاسخ داد.</p>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
 
-            <div class="ticket-info">
-                <strong>موضوع تیکت:</strong> <?= e($ticket_subject ?? '—') ?>
-                <?php if (!empty($ticket_id)): ?>
-                <br><strong>شماره تیکت:</strong> #<?= (int)$ticket_id ?>
-                <?php endif; ?>
-            </div>
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">💬 پاسخ جدید برای تیکت شما</h1>
+    <p style="margin:0 0 22px;font-size:14px;color:#5E6673;line-height:2">
+        سلام <b style="color:#181A20"><?= e($name ?? 'کاربر گرامی') ?></b>،
+        تیم پشتیبانی چرتکه به تیکت شما پاسخ داد.
+    </p>
 
-            <div class="reply-box">
-                <div class="reply-label">پاسخ پشتیبانی:</div>
-                <div class="reply-text"><?= e($reply_text ?? '—') ?></div>
-            </div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:14px">
+        <tr><td style="padding:14px 18px;font-size:13.5px;color:#5E6673;line-height:2">
+            <b style="color:#181A20">موضوع تیکت:</b> <?= e($ticket_subject ?? '—') ?>
+            <?php if (!empty($ticket_id)): ?>
+            <br><b style="color:#181A20">شماره تیکت:</b> #<?= (int)$ticket_id ?>
+            <?php endif; ?>
+        </td></tr>
+    </table>
 
-            <p style="color:#666; font-size:14px;">
-                برای پاسخ به این پیام یا مشاهده کامل تیکت روی دکمه زیر کلیک کنید.
-            </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border:1px solid #EAECEF;border-radius:10px;margin-bottom:22px">
+        <tr><td style="padding:14px 18px">
+            <div style="margin:0 0 6px;font-size:13px;color:#181A20;font-weight:800">پاسخ پشتیبانی:</div>
+            <div style="font-size:13.5px;color:#5E6673;line-height:2"><?= e($reply_text ?? '—') ?></div>
+        </td></tr>
+    </table>
 
-            <a href="<?= e($ticket_url ?? url('/tickets')) ?>" class="button">مشاهده تیکت</a>
-        </div>
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        برای پاسخ به این پیام یا مشاهده کامل تیکت روی دکمه زیر کلیک کنید.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= e($ticket_url ?? url('/tickets')) ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">مشاهده تیکت</a>
+        </td></tr>
+    </table>
+
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

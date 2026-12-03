@@ -2,54 +2,49 @@
 <html dir="rtl" lang="fa">
 <head>
     <meta charset="UTF-8">
-    <style>
-        body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; background: #f4f4f4; margin: 0; padding: 0; }
-        .container { max-width: 600px; margin: 20px auto; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: white; padding: 40px 20px; text-align: center; }
-        .header .icon { font-size: 56px; margin-bottom: 10px; }
-        .header h1 { margin: 0; font-size: 22px; }
-        .content { padding: 35px 30px; line-height: 1.9; color: #333; }
-        .reason-box { background: #fef2f2; border: 2px solid #fecaca; border-radius: 10px; padding: 18px 22px; margin: 20px 0; }
-        .reason-box .label { font-size: 13px; color: #991b1b; font-weight: 600; margin-bottom: 8px; }
-        .reason-box .reason { color: #7f1d1d; font-size: 14px; }
-        .steps-box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 18px 22px; margin: 20px 0; }
-        .steps-box h3 { margin: 0 0 12px; font-size: 15px; color: #14532d; }
-        .steps-box li { color: #166534; font-size: 14px; margin-bottom: 6px; }
-        .button { display: block; width: fit-content; margin: 25px auto 0; background: #ef4444; color: white !important; padding: 12px 35px; text-decoration: none; border-radius: 8px; font-size: 15px; }
-        .footer { background: #f9f9f9; padding: 20px; text-align: center; color: #999; font-size: 12px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>❌ احراز هویت رد شد</title>
 </head>
-<body>
-    <div class="container">
-        <?php $headerColor="linear-gradient(135deg, #ef4444 0%, #dc2626 100%)"; $headerTitle="❌ احراز هویت رد شد"; include __DIR__ . "/_header.php"; ?>
-        <div class="content">
-            <p>سلام <?= e($name ?? 'کاربر گرامی') ?>،</p>
-            <p>متأسفانه مدارک احراز هویت شما پس از بررسی توسط تیم ما تأیید نشد.</p>
+<body style="margin:0;padding:24px 12px;background:#F3F5F7;direction:rtl;font-family:'Vazirmatn',Tahoma,Arial,sans-serif">
+    <?php include __DIR__ . "/_header.php"; ?>
 
-            <?php if (!empty($reason)): ?>
-            <div class="reason-box">
-                <div class="label">دلیل رد:</div>
-                <div class="reason"><?= nl2br(e($reason)) ?></div>
-            </div>
-            <?php endif; ?>
+    <h1 style="margin:0 0 6px;font-size:19px;color:#181A20;font-weight:800">❌ احراز هویت رد شد</h1>
+    <p style="margin:0 0 22px;font-size:14px;color:#5E6673;line-height:2">
+        سلام <b style="color:#181A20"><?= e($name ?? 'کاربر گرامی') ?></b>،
+        متأسفانه مدارک احراز هویت شما پس از بررسی توسط تیم ما تأیید نشد.
+    </p>
 
-            <div class="steps-box">
-                <h3>📋 برای احراز هویت مجدد:</h3>
-                <ul>
-                    <li>تصویر کارت ملی باید واضح و خوانا باشد</li>
-                    <li>سلفی با کارت ملی در دست باید به وضوح چهره را نشان دهد</li>
-                    <li>اطمینان حاصل کنید نور کافی وجود دارد</li>
-                    <li>اطلاعات وارد‌شده با مدارک تطابق داشته باشد</li>
-                </ul>
-            </div>
+    <?php if (!empty($reason)): ?>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:rgba(246,70,93,.08);border:1px solid rgba(246,70,93,.3);border-radius:10px;margin-bottom:22px">
+        <tr><td style="padding:14px 18px">
+            <div style="margin:0 0 6px;font-size:13px;color:#F6465D;font-weight:800">دلیل رد:</div>
+            <div style="font-size:13.5px;color:#F6465D;line-height:2"><?= nl2br(e($reason)) ?></div>
+        </td></tr>
+    </table>
+    <?php endif; ?>
 
-            <p style="color:#666; font-size:14px;">
-                می‌توانید مدارک اصلاح‌شده را مجدداً ارسال کنید. در صورت نیاز به راهنمایی، با پشتیبانی تماس بگیرید.
-            </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F8F9FA;border-radius:10px;margin-bottom:22px">
+        <tr><td style="padding:14px 18px">
+            <h3 style="margin:0 0 10px;font-size:15px;color:#181A20;font-weight:800">📋 برای احراز هویت مجدد:</h3>
+            <ul style="margin:0;padding-inline-start:18px;font-size:13.5px;color:#5E6673;line-height:2.2">
+                <li>تصویر کارت ملی باید واضح و خوانا باشد</li>
+                <li>سلفی با کارت ملی در دست باید به وضوح چهره را نشان دهد</li>
+                <li>اطمینان حاصل کنید نور کافی وجود دارد</li>
+                <li>اطلاعات وارد‌شده با مدارک تطابق داشته باشد</li>
+            </ul>
+        </td></tr>
+    </table>
 
-            <a href="<?= e($kyc_url ?? url('/kyc')) ?>" class="button">ارسال مجدد مدارک</a>
-        </div>
-        <?php include __DIR__ . "/_footer.php"; ?>
-    </div>
+    <p style="margin:0 0 24px;font-size:14px;color:#5E6673;line-height:2">
+        می‌توانید مدارک اصلاح‌شده را مجدداً ارسال کنید. در صورت نیاز به راهنمایی، با پشتیبانی تماس بگیرید.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 24px">
+        <tr><td style="background:#FCD535;border-radius:10px">
+            <a href="<?= e($kyc_url ?? url('/kyc')) ?>" style="display:inline-block;padding:14px 44px;font-size:15px;font-weight:800;color:#000000;text-decoration:none;font-family:'Vazirmatn',Tahoma,sans-serif">ارسال مجدد مدارک</a>
+        </td></tr>
+    </table>
+
+    <?php include __DIR__ . "/_footer.php"; ?>
 </body>
 </html>

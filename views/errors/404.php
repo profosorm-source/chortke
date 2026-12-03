@@ -1,9 +1,16 @@
+<?php
+$title = '۴۰۴ - صفحه یافت نشد | چرتکه';
+ob_start();
+?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>۴۰۴ - صفحه یافت نشد | چرتکه</title>
+    <title><?= e($title) ?></title>
+        <link rel="stylesheet" href="<?= asset('assets/vendor/materialicons/materialicons.css') ?>?v=<?= asset_ver() ?>">
+    <link rel="stylesheet" href="<?= asset('assets/vendor/vazirmatn/vazirmatn.css') ?>?v=<?= asset_ver() ?>">
+    <link rel="stylesheet" href="<?= asset('assets/css/tokens.css') ?>">
     <link rel="stylesheet" href="<?= asset('assets/css/pages.css') ?>">
 </head>
 <body>
@@ -24,12 +31,17 @@
                 <span class="material-icons">home</span>
                 صفحه اصلی
             </a>
-            <a href="javascript:history.back()" class="error-btn error-btn-outline">
+            <a href="<?= url('/dashboard') ?>" class="error-btn error-btn-outline">
                 <span class="material-icons">arrow_forward</span>
-                بازگشت
+                داشبورد
             </a>
         </div>
     </div>
 </div>
 </body>
 </html>
+
+<?php
+$content = ob_get_clean();
+echo $content;
+?>
