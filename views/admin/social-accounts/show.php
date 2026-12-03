@@ -1,10 +1,10 @@
 <?php
 // views/admin/social-accounts/show.php
 $title = 'جزئیات حساب اجتماعی';
-$layout = 'admin';
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/admin-social-accounts.css') ?>">
+<div id="socialAccountsRoot" data-base="<?= url('/admin/social-accounts') ?>" data-account-id="<?= (int)($account->id ?? 0) ?>"></div>
 
 
 <div class="page-header">
@@ -19,10 +19,10 @@ ob_start();
             <div class="detail-row"><label>کاربر:</label><span><?= e($account->user_name ?? '') ?></span></div>
             <div class="detail-row"><label>پلتفرم:</label><span class="badge-sm platform-<?= e($account->platform) ?>"><?= e(social_platform_label($account->platform)) ?></span></div>
             <div class="detail-row"><label>نام کاربری:</label><span>@<?= e($account->username) ?></span></div>
-            <div class="detail-row"><label>لینک:</label><a href="<?= e($account->profile_url) ?>" target="_blank"><?= e($account->profile_url) ?></a></div>
-            <div class="detail-row"><label>فالوور:</label><span><?= number_format($account->follower_count) ?></span></div>
-            <div class="detail-row"><label>فالووینگ:</label><span><?= number_format($account->following_count) ?></span></div>
-            <div class="detail-row"><label>پست:</label><span><?= number_format($account->post_count) ?></span></div>
+            <div class="detail-row"><label>لینک:</label><a href="<?= sanitize_url($account->profile_url) ?>" rel="noopener noreferrer" target="_blank"><?= e($account->profile_url) ?></a></div>
+            <div class="detail-row"><label>فالوور:</label><span><?= fa_number(number_format($account->follower_count)) ?></span></div>
+            <div class="detail-row"><label>فالووینگ:</label><span><?= fa_number(number_format($account->following_count)) ?></span></div>
+            <div class="detail-row"><label>پست:</label><span><?= fa_number(number_format($account->post_count)) ?></span></div>
             <div class="detail-row"><label>قدمت:</label><span><?= e($account->account_age_months) ?> ماه</span></div>
             <div class="detail-row"><label>وضعیت:</label><span class="badge badge-<?= e(social_status_badge($account->status)) ?>"><?= e(social_status_label($account->status)) ?></span></div>
             <div class="detail-row"><label>تاریخ ثبت:</label><span><?= to_jalali($account->created_at) ?></span></div>
@@ -68,21 +68,10 @@ ob_start();
     </div>
 <?php endif; ?>
 
-<script>
-<?php if ($account->status === 'pending'): ?>
-document.getElementById('btnVerifyAcc').addEventListener('click',function(){
-    Swal.fire({title:'تایید',text:'حساب تایید شود؟',icon:'question',showCancelButton:true,confirmButtonText:'تایید',cancelButtonText:'انصراف',confirmButtonColor:'#4caf50'})
-    .then(r=>{if(r.isConfirmed){fetch('<?=url('/admin/social-accounts/'.$account->id.'/verify')?>',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'<?=csrf_token()?>'},body:JSON.stringify({_csrf_token:'<?=csrf_token()?>'})}).then(r=>r.json()).then(d=>{if(d.success){notyf.success(d.message);setTimeout(()=>location.reload(),800);}else notyf.error(d.message);});}});
-});
 
-document.getElementById('btnRejectAcc').addEventListener('click',function(){
-    Swal.fire({title:'رد',input:'textarea',inputLabel:'دلیل رد:',showCancelButton:true,confirmButtonText:'رد',cancelButtonText:'انصراف',confirmButtonColor:'#f44336',inputValidator:v=>{if(!v)return'الزامی';}})
-    .then(r=>{if(r.isConfirmed){fetch('<?=url('/admin/social-accounts/'.$account->id.'/reject')?>',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'<?=csrf_token()?>'},body:JSON.stringify({reason:r.value,_csrf_token:'<?=csrf_token()?>'})}).then(r=>r.json()).then(d=>{if(d.success){notyf.success(d.message);setTimeout(()=>location.reload(),800);}else notyf.error(d.message);});}});
-});
-<?php endif; ?>
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/socialaccounts.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

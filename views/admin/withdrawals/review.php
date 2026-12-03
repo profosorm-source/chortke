@@ -1,7 +1,10 @@
 <?php
 $title = 'بررسی درخواست برداشت';
-$layout = 'admin';
+
 ob_start();
+?>
+<div id="withdrawalsRoot" data-base="<?= url('/admin/withdrawals') ?>" data-w-id="<?= (int)($withdrawal->id ?? 0) ?>"></div>
+<?php
 $withdrawal = $withdrawal ?? null;
 $user = $user ?? null;
 $card = $card ?? null;
@@ -20,11 +23,11 @@ $kyc = $user->kyc_status ?? 'none';
       <p class="bx-page-header__sub">
         ثبت شده: <?= to_jalali($withdrawal->created_at ?? '') ?>
         &nbsp;·&nbsp;
-        <span class="bx-badge <?= $stMap[$s] ?? 'badge-muted' ?>"><?= $stLbl[$s] ?? $s ?></span>
+        <span class="bx-badge <?= $stMap[$s] ?? 'badge-muted' ?>"><?= e($stLbl[$s] ?? (string)$s) ?></span>
       </p>
     </div>
   </div>
-  <a href="<?= url('/admin/withdrawals') ?>" class="btn btn-secondary btn-sm">
+  <a href="<?= url('/admin/withdrawals') ?>" class="bx-btn bx-btn--secondary bx-btn--sm">
     <i class="material-icons">arrow_forward</i>بازگشت به لیست
   </a>
 </div>
@@ -44,8 +47,8 @@ $kyc = $user->kyc_status ?? 'none';
       <div class="bx-info-card__body">
         <div class="bx-user-profile">
           <?php $g = 'linear-gradient(135deg,#5b8af5,#7c3aed)'; ?>
-          <div class="bx-user-profile__avatar" style="background:<?= $g ?>">
-            <?= mb_substr($user->full_name ?? 'ک', 0, 1, 'UTF-8') ?>
+          <div class="bx-user-profile__avatar">
+            <?= e(mb_substr($user->full_name ?? 'ک', 0, 1, 'UTF-8')) ?>
           </div>
           <div class="bx-user-profile__info">
             <strong><?= e($user->full_name ?? '—') ?></strong>
@@ -56,8 +59,9 @@ $kyc = $user->kyc_status ?? 'none';
         <div class="bx-divider"></div>
         <div class="bx-info-row">
           <span class="bx-info-row__label">وضعیت KYC</span>
-          <span class="bx-badge <?= $kyc==='verified'?'badge-success':($kyc==='pending'?'badge-warning':'badge-danger') ?>">
-            <?= ['verified'=>'تأیید شده','pending'=>'در انتظار','rejected'=>'رد شده','none'=>'ندارد'][$kyc] ?? $kyc ?>
+          <?php // 🔒 FIX-KYC-ENUM: نقشهٔ inline ۴وضعیتی (بدون under_review/expired و با کلید مردهٔ 'none') حذف شد — منبع واحد هلپر نمایشی KYC (users.kyc_status = دامنهٔ سطح کاربر) ?>
+          <span class="bx-badge <?= user_kyc_status_badge($kyc) ?>">
+            <?= user_kyc_status_label($kyc) ?>
           </span>
         </div>
         <div class="bx-info-row">
@@ -65,7 +69,7 @@ $kyc = $user->kyc_status ?? 'none';
           <span class="bx-badge badge-muted"><?= e($user->level ?? '—') ?></span>
         </div>
         <div class="bx-divider"></div>
-        <a href="<?= url('/admin/users/edit/' . (int)($user->id ?? 0)) ?>" class="btn btn-secondary btn-sm" style="width:100%;justify-content:center">
+        <a href="<?= url('/admin/users/' . (int)($user->id ?? 0) . '/edit') ?>" class="bx-btn bx-btn--secondary bx-btn--sm aggr-cleaned">
           <i class="material-icons">open_in_new</i>مشاهده پروفایل کامل
         </a>
       </div>
@@ -85,17 +89,17 @@ $kyc = $user->kyc_status ?? 'none';
           <small>برای تأیید الزامی است</small>
         </div>
         <div class="bx-action-col">
-          <button class="btn btn-success" style="width:100%" onclick="doApprove()">
+          <button class="bx-btn bx-btn--success" data-click="doApprove">
             <i class="material-icons">check_circle</i>تأیید و پرداخت
           </button>
-          <button class="btn btn-danger" style="width:100%" onclick="doReject()">
+          <button class="bx-btn bx-btn--danger" data-click="doReject">
             <i class="material-icons">cancel</i>رد درخواست
           </button>
         </div>
-        <div id="rejectBox" style="display:none" class="bx-reject-box">
+        <div id="rejectBox" class="bx-reject-box">
           <label>دلیل رد (برای کاربر ارسال می‌شود)</label>
           <textarea id="rejectReason" class="bx-input" rows="3" placeholder="دلیل رد را بنویسید..."></textarea>
-          <button class="btn btn-danger" style="width:100%;margin-top:8px" onclick="confirmReject()">
+          <button class="bx-btn bx-btn--danger" data-click="confirmReject">
             <i class="material-icons">send</i>ارسال و رد درخواست
           </button>
         </div>
@@ -113,10 +117,12 @@ $kyc = $user->kyc_status ?? 'none';
       <div class="bx-amount-banner__icon"><i class="material-icons">payments</i></div>
       <div class="bx-amount-banner__content">
         <span class="bx-amount-banner__label">مبلغ درخواستی</span>
-        <span class="bx-amount-banner__value"><?= number_format((float)($withdrawal->amount ?? 0)) ?> <em><?= strtoupper($withdrawal->currency ?? 'IRT') ?></em></span>
+        <?php /* FIX-S34-B14-F05: دقت ارزآگاه — USDT اعشاری دیگر گرد نمی‌شود */ ?>
+        <?php $wdAmtDisp = number_format((float)($withdrawal->amount ?? 0), strtolower($withdrawal->currency ?? '') === 'usdt' ? 4 : 0, '.', ','); $wdAmtDisp = rtrim(rtrim($wdAmtDisp, '0'), '.'); $wdAmtDisp = rtrim($wdAmtDisp, '.'); ?>
+        <span class="bx-amount-banner__value"><?= fa_number($wdAmtDisp) ?> <em><?= strtoupper($withdrawal->currency ?? 'IRT') ?></em></span>
       </div>
       <div class="bx-amount-banner__status">
-        <span class="bx-badge <?= $stMap[$s] ?? 'badge-muted' ?>"><?= $stLbl[$s] ?? $s ?></span>
+        <span class="bx-badge <?= $stMap[$s] ?? 'badge-muted' ?>"><?= e($stLbl[$s] ?? (string)$s) ?></span>
       </div>
     </div>
 
@@ -135,6 +141,13 @@ $kyc = $user->kyc_status ?? 'none';
           <span class="bx-info-row__label">ارز</span>
           <span class="bx-badge badge-primary"><?= strtoupper(e($withdrawal->currency ?? '—')) ?></span>
         </div>
+        <?php if (!empty($withdrawal->crypto_network)): ?>
+        <?php /* FIX-S34-B14-F05: شبکهٔ انتقال برای تصمیم پرداخت USDT — بدون این، آدرس به‌تنهایی مشخص نمی‌کرد اپراتور کدام شبکه را باید انتخاب کند */ ?>
+        <div class="bx-info-row bx-info-row--padded">
+          <span class="bx-info-row__label">شبکهٔ انتقال</span>
+          <span class="bx-badge badge-info"><?= e(strtoupper((string)$withdrawal->crypto_network)) ?></span>
+        </div>
+        <?php endif; ?>
         <div class="bx-info-row bx-info-row--padded">
           <span class="bx-info-row__label">تاریخ ثبت</span>
           <span><?= to_jalali($withdrawal->created_at ?? '') ?></span>
@@ -151,7 +164,7 @@ $kyc = $user->kyc_status ?? 'none';
           <div>
             <span class="bx-mono-chip"><?= e($card->card_number ?? '—') ?></span>
             <?php if (!empty($card->bank_name)): ?>
-            <small style="display:block;margin-top:3px;color:var(--fg-muted)"><?= e($card->bank_name) ?></small>
+            <small ><?= e($card->bank_name) ?></small>
             <?php endif; ?>
           </div>
         </div>
@@ -160,6 +173,13 @@ $kyc = $user->kyc_status ?? 'none';
         <div class="bx-info-row bx-info-row--padded">
           <span class="bx-info-row__label">آدرس کیف پول</span>
           <span class="bx-mono-chip bx-mono-chip--small"><?= e($withdrawal->wallet_address) ?></span>
+        </div>
+        <?php endif; ?>
+        <?php if (!empty($withdrawal->user_description)): ?>
+        <?php /* FIX-S34-B14-F12: توضیح اختیاری کاربر — قبلاً در هیچ رکورد/صفحه‌ای نمی‌آمد */ ?>
+        <div class="bx-info-row bx-info-row--padded">
+          <span class="bx-info-row__label">توضیح کاربر</span>
+          <span><?= e((string)$withdrawal->user_description) ?></span>
         </div>
         <?php endif; ?>
         <?php if (!empty($withdrawal->tracking_code)): ?>
@@ -180,6 +200,19 @@ $kyc = $user->kyc_status ?? 'none';
           <span><?= e($withdrawal->notes) ?></span>
         </div>
         <?php endif; ?>
+        <?php if (is_array($feeQuote ?? null)): ?>
+        <?php /* FIX-S34-B14-F05 (گزارش بخش ۱۴): بستهٔ تصمیم پرداخت — کارمزد و مبلغ خالص
+        قابل‌پرداخت با همان موتور calculateFee لحظهٔ approve (برای رکورد completed،
+        مقادیر نهایی ثبت‌شده). اپراتور پیش از ثبت شناسه پرداخت مقدار دقیق net را می‌بیند. */ ?>
+        <div class="bx-info-row bx-info-row--padded">
+          <span class="bx-info-row__label">کارمزد برداشت <?= !empty($feeQuote['final']) ? '(نهایی)' : '(برآوردِ همین لحظه)' ?></span>
+          <span class="bx-mono-chip bx-mono-chip--small"><?php $fq = number_format((float)$feeQuote['fee'], strtolower($withdrawal->currency ?? '') === 'usdt' ? 4 : 0, '.', ','); $fq = rtrim(rtrim($fq, '0'), '.'); echo fa_number($fq) ?> <?= strtoupper(e($withdrawal->currency ?? '')) ?></span>
+        </div>
+        <div class="bx-info-row bx-info-row--padded">
+          <span class="bx-info-row__label">مبلغ خالص قابل‌پرداخت</span>
+          <span class="bx-mono-chip"><?php $nq = number_format((float)$feeQuote['net'], strtolower($withdrawal->currency ?? '') === 'usdt' ? 4 : 0, '.', ','); $nq = rtrim(rtrim($nq, '0'), '.'); echo fa_number($nq) ?> <?= strtoupper(e($withdrawal->currency ?? '')) ?></span>
+        </div>
+        <?php endif; ?>
       </div>
     </div>
 
@@ -187,34 +220,8 @@ $kyc = $user->kyc_status ?? 'none';
 
 </div><!-- /review-layout -->
 
-<script>
-const wId = <?= (int)($withdrawal->id ?? 0) ?>;
-const csrf = '<?= csrf_token() ?>';
 
-function doApprove() {
-  const tracking = document.getElementById('trackingCode').value.trim();
-  if (!tracking) { notyf.error('لطفاً شماره پیگیری را وارد کنید'); return; }
-  Swal.fire({ title:'تأیید برداشت', text:'پرداخت با کد پیگیری «'+tracking+'» ثبت می‌شود.', icon:'question', showCancelButton:true, confirmButtonText:'✅ تأیید', cancelButtonText:'انصراف', confirmButtonColor:'#0ECB81' })
-  .then(r => {
-    if (!r.isConfirmed) return;
-    fetch(`<?= url('/admin/withdrawals') ?>/${wId}/approve`, { method:'POST', headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf}, body:JSON.stringify({tracking_code:tracking}) })
-    .then(r=>r.json()).then(res => { if(res.success){location.href='<?= url('/admin/withdrawals') ?>';}else{notyf.error(res.message||'خطا');} });
-  });
-}
 
-function doReject() {
-  document.getElementById('rejectBox').style.display = 'block';
-}
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/withdrawals.js') . '"></script>';
+include view_path('layouts.admin'); ?>
 
-function confirmReject() {
-  const reason = document.getElementById('rejectReason').value.trim();
-  Swal.fire({ title:'رد درخواست', text:'این عملیات غیرقابل بازگشت است.', icon:'warning', showCancelButton:true, confirmButtonText:'⛔ رد شود', cancelButtonText:'انصراف', confirmButtonColor:'#F6465D' })
-  .then(r => {
-    if (!r.isConfirmed) return;
-    fetch(`<?= url('/admin/withdrawals') ?>/${wId}/reject`, { method:'POST', headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf}, body:JSON.stringify({reason}) })
-    .then(r=>r.json()).then(res => { if(res.success){location.href='<?= url('/admin/withdrawals') ?>';}else{notyf.error(res.message||'خطا');} });
-  });
-}
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

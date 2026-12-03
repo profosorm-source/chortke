@@ -1,9 +1,12 @@
 <?php
 $title = 'مدیریت نقش‌ها';
-$layout = 'admin';
+
 ob_start();
 ?>
 
+
+<!-- 🛡️ FIX-ADMIN-PAGE-JS-DATA: بوت‌استرپ JSON برای JS صفحه (استخراج‌شده CSP) -->
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="roles-index-data"><?= json_encode([url('/admin/roles/'), csrf_token(), csrf_token(), url('/admin/roles/'), csrf_token(), csrf_token()], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <div class="bx-page-header">
   <div class="bx-page-header__left">
     <div class="bx-page-header__icon bx-page-header__icon--purple"><i class="material-icons">admin_panel_settings</i></div>
@@ -12,19 +15,22 @@ ob_start();
       <p class="bx-page-header__sub">تعریف نقش‌ها و تنظیم سطح دسترسی‌ها</p>
     </div>
   </div>
-  <a href="<?= url('/admin/roles/create') ?>" class="btn btn-primary btn-sm">
+  <?php if (admin_can('roles.manage')): ?>
+  <a href="<?= url('/admin/roles/create') ?>" class="bx-btn bx-btn--primary bx-btn--sm">
     <i class="material-icons">add</i>نقش جدید
   </a>
+  <?php endif; ?>
 </div>
 
-<?php if ($flash = \Core\Session::getInstance()->getFlash('success')): ?>
-<div class="bx-alert bx-alert--green" style="margin-bottom:20px">
-  <i class="material-icons">check_circle</i><?= e($flash) ?>
+<?php /* FIX-M-VIEW-FLASH: getFlash اینجا همیشه null می‌داد چون view() پیام‌ها را از قبل extract کرده ($flashSuccess/$flashError) */ ?>
+<?php if (!empty($flashSuccess)): ?>
+<div class="bx-alert bx-alert--green">
+  <i class="material-icons">check_circle</i><?= e($flashSuccess) ?>
 </div>
 <?php endif; ?>
-<?php if ($flash = \Core\Session::getInstance()->getFlash('error')): ?>
-<div class="bx-alert bx-alert--red" style="margin-bottom:20px">
-  <i class="material-icons">error</i><?= e($flash) ?>
+<?php if (!empty($flashError)): ?>
+<div class="bx-alert bx-alert--red">
+  <i class="material-icons">error</i><?= e($flashError) ?>
 </div>
 <?php endif; ?>
 
@@ -34,7 +40,7 @@ ob_start();
     <table class="bx-table">
       <thead>
         <tr>
-          <th style="width:42px">#</th>
+          <th >#</th>
           <th>نام نقش</th>
           <th>شناسه</th>
           <th>توضیحات</th>
@@ -52,16 +58,16 @@ ob_start();
         <tr id="role-row-<?= e($role->id) ?>">
           <td class="bx-td-num"><?= $index + 1 ?></td>
           <td>
-            <div style="display:flex;align-items:center;gap:8px">
+            <div >
               <?php if ($role->is_system): ?>
-              <span style="width:6px;height:6px;border-radius:50%;background:var(--gold);flex-shrink:0"></span>
+              <span ></span>
               <?php endif; ?>
-              <strong style="font-size:13px;color:var(--fg-primary)"><?= e($role->name) ?></strong>
+              <strong ><?= e($role->name) ?></strong>
             </div>
           </td>
-          <td><code style="font-size:11px"><?= e($role->slug) ?></code></td>
-          <td style="font-size:12px;color:var(--fg-muted);max-width:200px"><?= e($role->description ?? '—') ?></td>
-          <td><span class="bx-badge badge-muted"><?= number_format($role->user_count) ?> نفر</span></td>
+          <td><code ><?= e($role->slug) ?></code></td>
+          <td ><?= e($role->description ?? '—') ?></td>
+          <td><span class="bx-badge badge-muted"><?= fa_number(number_format($role->user_count)) ?> نفر</span></td>
           <td>
             <?php if ($role->is_active): ?>
               <span class="bx-badge badge-success">فعال</span>
@@ -71,17 +77,19 @@ ob_start();
           </td>
           <td>
             <?php if ($role->is_system): ?>
-              <span class="bx-badge badge-warning"><i class="material-icons" style="font-size:10px!important">lock</i>سیستمی</span>
+              <span class="bx-badge badge-warning"><i class="material-icons">lock</i>سیستمی</span>
             <?php else: ?>
               <span class="bx-badge badge-success">سفارشی</span>
             <?php endif; ?>
           </td>
           <td>
             <div class="bx-action-group">
+              <?php if (admin_can('roles.manage')): ?>
               <a href="<?= url('/admin/roles/' . $role->id . '/edit') ?>" class="bx-action-btn bx-action-btn--edit" title="ویرایش">
                 <i class="material-icons">edit</i>
               </a>
-              <?php if (!$role->is_system): ?>
+              <?php endif; ?>
+              <?php if (!$role->is_system && admin_can('roles.manage')): ?>
               <button class="bx-action-btn bx-action-btn--warn btn-toggle-role" data-id="<?= e($role->id) ?>" data-status="<?= e($role->is_active) ?>" title="<?= $role->is_active ? 'غیرفعال‌سازی' : 'فعال‌سازی' ?>">
                 <i class="material-icons"><?= $role->is_active ? 'toggle_on' : 'toggle_off' ?></i>
               </button>
@@ -103,8 +111,8 @@ ob_start();
 <div class="bx-info-card">
   <div class="bx-info-card__header"><i class="material-icons">info</i><h6>راهنما</h6></div>
   <div class="bx-info-card__body">
-    <ul style="font-size:13px;color:var(--fg-secondary);padding-right:18px;line-height:2">
-      <li>نقش‌های <strong style="color:var(--gold)">سیستمی</strong> (مدیر کل، مدیر، پشتیبانی، کاربر) قابل حذف نیستند.</li>
+    <ul >
+      <li>نقش‌های <strong >سیستمی</strong> (مدیر کل، مدیر، پشتیبانی، کاربر) قابل حذف نیستند.</li>
       <li>برای تغییر دسترسی‌های هر نقش، روی <strong>ویرایش</strong> کلیک کنید.</li>
       <li>نقش «مدیر کل» به‌صورت پیش‌فرض تمام دسترسی‌ها را دارد.</li>
       <li>نقش‌هایی که <strong>کاربر فعال</strong> دارند، قابل حذف نیستند.</li>
@@ -112,37 +120,9 @@ ob_start();
   </div>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-  document.querySelectorAll('.btn-delete-role').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      const id=this.dataset.id, name=this.dataset.name, users=parseInt(this.dataset.users);
-      if (users > 0) { Swal.fire({title:'عملیات غیرممکن',text:'این نقش '+users+' کاربر فعال دارد.',icon:'warning',confirmButtonText:'متوجه شدم'}); return; }
-      Swal.fire({title:'حذف نقش',text:'آیا از حذف نقش «'+name+'» اطمینان دارید؟',icon:'warning',showCancelButton:true,confirmButtonColor:'#f44336',cancelButtonColor:'#999',confirmButtonText:'بله، حذف شود',cancelButtonText:'انصراف'})
-      .then(function(result) {
-        if (result.isConfirmed) {
-          fetch('<?= url('/admin/roles/') ?>'+id+'/delete',{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest','Content-Type':'application/json','X-CSRF-TOKEN':'<?= csrf_token() ?>'},body:JSON.stringify({csrf_token:'<?= csrf_token() ?>'})})
-          .then(r=>r.json()).then(data=>{if(data.success){notyf.success(data.message);var row=document.getElementById('role-row-'+id);if(row)row.remove();}else{notyf.error(data.message);}});
-        }
-      });
-    });
-  });
-  document.querySelectorAll('.btn-toggle-role').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      const id=this.dataset.id, btnEl=this;
-      fetch('<?= url('/admin/roles/') ?>'+id+'/toggle',{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest','Content-Type':'application/json','X-CSRF-TOKEN':'<?= csrf_token() ?>'},body:JSON.stringify({csrf_token:'<?= csrf_token() ?>'})})
-      .then(r=>r.json()).then(data=>{
-        if(data.success){
-          notyf.success(data.message);
-          btnEl.dataset.status=data.new_status;
-          btnEl.querySelector('i').textContent=data.new_status?'toggle_on':'toggle_off';
-          var row=document.getElementById('role-row-'+id);
-          if(row){var badge=row.querySelector('td:nth-child(6) span');if(data.new_status){badge.className='bx-badge badge-success';badge.textContent='فعال';}else{badge.className='bx-badge badge-danger';badge.textContent='غیرفعال';}}
-        }else notyf.error(data.message);
-      });
-    });
-  });
-});
-</script>
 
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+
+
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/rolesindex.js') . '"></script>';
+include view_path('layouts.admin'); ?>
+

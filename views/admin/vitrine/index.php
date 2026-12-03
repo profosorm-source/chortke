@@ -1,4 +1,4 @@
-<?php $title = 'مدیریت ویترین'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'مدیریت ویترین';  ob_start(); ?>
 
 <div class="container-fluid">
 
@@ -9,13 +9,19 @@
         <span class="material-icons text-primary align-middle">storefront</span>
         مدیریت ویترین
       </h4>
-      <p class="text-muted mb-0" style="font-size:12px;">
+      <p class="text-muted mb-0">
         نظارت بر آگهی‌های متنی خرید و فروش — escrow — اختلافات
       </p>
     </div>
-    <a href="<?= url('/admin/vitrine/settings') ?>" class="btn btn-outline-secondary btn-sm">
-      <span class="material-icons" style="font-size:16px;vertical-align:middle;">settings</span> تنظیمات ویترین
-    </a>
+    <div class="d-flex gap-2 flex-wrap">
+      <!-- 🛡️ FIX-R49-N21: ورودی به فهرست گزارش‌های تخلف (خوانندهٔ vitrine_reports) -->
+      <a href="<?= url('/admin/vitrine/reports') ?>" class="btn btn-outline-warning btn-sm">
+        <span class="material-icons">flag</span> گزارش‌های تخلف
+      </a>
+      <a href="<?= url('/admin/vitrine/settings') ?>" class="btn btn-outline-secondary btn-sm">
+        <span class="material-icons">settings</span> تنظیمات ویترین
+      </a>
+    </div>
   </div>
 
   <!-- کارت‌های آمار -->
@@ -35,8 +41,8 @@
     <div class="col-6 col-md-4 col-xl-2">
       <div class="card text-center border-0 shadow-sm">
         <div class="card-body py-3">
-          <span class="material-icons text-<?= $sc['color'] ?>" style="font-size:28px;"><?= $sc['icon'] ?></span>
-          <div class="h4 fw-bold mb-0 mt-1"><?= number_format((int)$sc['val']) ?></div>
+          <span class="material-icons text-<?= $sc['color'] ?>"><?= $sc['icon'] ?></span>
+          <div class="h4 fw-bold mb-0 mt-1"><?= fa_number(number_format((int)$sc['val'])) ?></div>
           <div class="small text-muted"><?= $sc['label'] ?></div>
         </div>
       </div>
@@ -93,7 +99,7 @@
     <div class="card-body p-0">
       <?php if (empty($listings)): ?>
       <div class="text-center py-5 text-muted">
-        <span class="material-icons" style="font-size:48px;">storefront</span>
+        <span class="material-icons">storefront</span>
         <br>هیچ آگهی‌ای یافت نشد.
       </div>
       <?php else: ?>
@@ -108,7 +114,7 @@
               <th>قیمت USDT</th>
               <th>وضعیت</th>
               <th>تاریخ</th>
-              <th style="min-width:140px;">عملیات</th>
+              <th >عملیات</th>
             </tr>
           </thead>
           <tbody>
@@ -125,41 +131,44 @@
               <td class="text-muted"><?= e($l->id) ?></td>
               <td>
                 <div>
-                  <span class="badge bg-<?= $isSell ? 'success' : 'info' ?> bg-opacity-15 text-<?= $isSell ? 'success' : 'info' ?>" style="font-size:10px;">
+                  <span class="badge bg-<?= $isSell ? 'success' : 'info' ?> bg-opacity-15 text-<?= $isSell ? 'success' : 'info' ?>">
                     <?= $isSell ? 'فروش' : 'خرید' ?>
                   </span>
                 </div>
-                <span class="text-muted" style="font-size:11px;"><?= e($catLabel) ?></span>
+                <span class="text-muted"><?= e($catLabel) ?></span>
               </td>
-              <td style="max-width:220px;">
-                <a href="<?= url('/vitrine/' . $l->id) ?>" target="_blank"
+              <td >
+                <a href="<?= url('/vitrine/' . $l->id) ?>" rel="noopener noreferrer" target="_blank"
                    class="fw-medium text-decoration-none text-dark">
                   <?= e(mb_substr($l->title, 0, 45)) ?><?= mb_strlen($l->title) > 45 ? '...' : '' ?>
                 </a>
                 <?php if ($l->buyer_name): ?>
-                <div class="text-muted" style="font-size:11px;">خریدار: <?= e($l->buyer_name) ?></div>
+                <div class="text-muted">خریدار: <?= e($l->buyer_name) ?></div>
                 <?php endif; ?>
               </td>
               <td>
                 <?= e($l->seller_name ?? '—') ?>
+                <?php if (in_array((int)($l->seller_id ?? 0), $boostedUserIds ?? [], true)): ?>
+                <span class="badge bg-danger" title="این آگهی با بوستِ پشتیبانی به صدر صف پایش آمده است (FIX-X117)">بوست فعال</span>
+                <?php endif; ?>
                 <?php if (($l->seller_kyc ?? '') === 'verified'): ?>
-                <span class="material-icons text-success" style="font-size:13px;vertical-align:middle;" title="KYC">verified</span>
+                <span class="material-icons text-success" title="KYC">verified</span>
                 <?php endif; ?>
                 <?php if (!empty($l->seller_tier)): ?>
-                <div><span class="badge bg-warning bg-opacity-15 text-warning" style="font-size:10px;"><?= e($l->seller_tier) ?></span></div>
+                <div><span class="badge bg-warning bg-opacity-15 text-warning"><?= e($l->seller_tier) ?></span></div>
                 <?php endif; ?>
               </td>
               <td class="fw-bold">
-                <?= number_format((float)$l->price_usdt, 2) ?>
+                <?= fa_number(number_format((float)$l->price_usdt, 2)) ?>
                 <?php if ($l->offer_price_usdt && $l->offer_price_usdt != $l->price_usdt): ?>
-                <div class="text-warning" style="font-size:11px;">(<?= number_format((float)$l->offer_price_usdt, 2) ?>)</div>
+                <div class="text-warning">(<?= fa_number(number_format((float)$l->offer_price_usdt, 2)) ?>)</div>
                 <?php endif; ?>
               </td>
               <td>
                 <span class="badge bg-<?= $statusColor ?>"><?= e($statusLabel) ?></span>
                 <?php if ($l->status === 'in_escrow' && $l->escrow_deadline): ?>
-                <div class="text-muted mt-1" style="font-size:10px;">
-                  <span class="material-icons" style="font-size:10px;vertical-align:middle;">schedule</span>
+                <div class="text-muted mt-1">
+                  <span class="material-icons">schedule</span>
                   <?= e(substr($l->escrow_deadline, 0, 10)) ?>
                 </div>
                 <?php endif; ?>
@@ -168,40 +177,40 @@
               <td>
                 <div class="d-flex gap-1 flex-wrap">
                   <!-- مشاهده -->
-                  <a href="<?= url('/vitrine/' . $l->id) ?>" target="_blank"
-                     class="btn btn-outline-secondary btn-sm" title="مشاهده">
-                    <span class="material-icons" style="font-size:14px;">visibility</span>
+                  <a href="<?= url('/vitrine/' . $l->id) ?>" rel="noopener noreferrer" target="_blank"
+                     class="btn btn-outline-secondary btn-sm" data-tip="مشاهده" aria-label="مشاهده آگهی">
+                    <span class="material-icons">visibility</span>
                   </a>
 
                   <!-- تایید/رد: pending -->
                   <?php if ($l->status === 'pending'): ?>
-                  <button class="btn btn-success btn-sm" title="تایید آگهی"
-                          onclick="approveItem(<?= $l->id ?>)">
-                    <span class="material-icons" style="font-size:14px;">check</span>
+                  <button class="btn btn-success btn-sm" data-tip="تایید آگهی" aria-label="تایید آگهی"
+                          data-click="approveItem" data-args="<?= $l->id ?>">
+                    <span class="material-icons">check</span>
                   </button>
-                  <button class="btn btn-danger btn-sm" title="رد آگهی"
-                          onclick="openReject(<?= $l->id ?>)">
-                    <span class="material-icons" style="font-size:14px;">close</span>
+                  <button class="btn btn-danger btn-sm" data-tip="رد آگهی" aria-label="رد آگهی"
+                          data-click="openReject" data-args="<?= $l->id ?>">
+                    <span class="material-icons">close</span>
                   </button>
                   <?php endif; ?>
 
                   <!-- رسیدگی اختلاف -->
                   <?php if ($l->status === 'disputed'): ?>
                   <a href="<?= url('/admin/vitrine/' . $l->id . '/dispute') ?>"
-                     class="btn btn-warning btn-sm" title="رسیدگی به اختلاف">
-                    <span class="material-icons" style="font-size:14px;">gavel</span>
+                     class="btn btn-warning btn-sm" data-tip="رسیدگی به اختلاف" aria-label="رسیدگی به اختلاف">
+                    <span class="material-icons">gavel</span>
                   </a>
                   <?php endif; ?>
 
                   <!-- آزادسازی دستی escrow -->
                   <?php if ($l->status === 'in_escrow'): ?>
-                  <button class="btn btn-primary btn-sm" title="آزادسازی وجه به فروشنده"
-                          onclick="releaseFunds(<?= $l->id ?>)">
-                    <span class="material-icons" style="font-size:14px;">payments</span>
+                  <button class="btn btn-primary btn-sm" data-tip="آزادسازی وجه به فروشنده" aria-label="آزادسازی وجه به فروشنده"
+                          data-click="releaseFunds" data-args="<?= $l->id ?>">
+                    <span class="material-icons">payments</span>
                   </button>
-                  <button class="btn btn-outline-danger btn-sm" title="استرداد به خریدار"
-                          onclick="refundBuyer(<?= $l->id ?>)">
-                    <span class="material-icons" style="font-size:14px;">undo</span>
+                  <button class="btn btn-outline-danger btn-sm" data-tip="استرداد به خریدار" aria-label="استرداد به خریدار"
+                          data-click="refundBuyer" data-args="<?= $l->id ?>">
+                    <span class="material-icons">undo</span>
                   </button>
                   <?php endif; ?>
                 </div>
@@ -212,20 +221,19 @@
         </table>
       </div>
 
-      <!-- Pagination -->
-      <?php if (($pages ?? 1) > 1): ?>
+      <!-- Pagination — FIX-R27B: حلقهٔ بی‌کران (یک لینک به‌ازای هر صفحه تا $pages) حذف شد؛
+           partial مشترک (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). فیلترهای status/category/type/search
+           در $pageUrl با http_build_query (query-encoded) حفظ می‌شوند — خروجی callable عیناً RAW چاپ می‌شود. -->
+      <?php
+      $totalPages = (int)($pages ?? 1);
+      if ($totalPages > 1):
+          $pgFilters = is_array($filters ?? null) ? $filters : [];
+          $pageUrl   = static function (int $i) use ($pgFilters): string {
+              return url('/admin/vitrine') . '?' . http_build_query(array_merge($pgFilters, ['page' => $i]));
+          };
+      ?>
       <div class="d-flex justify-content-center p-3">
-        <nav>
-          <ul class="pagination pagination-sm mb-0">
-            <?php for ($i = 1; $i <= $pages; $i++): ?>
-            <li class="page-item <?= $i === ($page ?? 1) ? 'active' : '' ?>">
-              <a class="page-link" href="?<?= http_build_query(array_merge($filters, ['page' => $i])) ?>">
-                <?= $i ?>
-              </a>
-            </li>
-            <?php endfor; ?>
-          </ul>
-        </nav>
+        <?php include view_path('partials.pagination'); ?>
       </div>
       <?php endif; ?>
 
@@ -255,49 +263,8 @@
   </div>
 </div>
 
-<script>
-const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || '';
-const H    = { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF };
 
-let pendingRejectId = null;
 
-function approveItem(id) {
-  if (!confirm('آیا این آگهی را تایید و منتشر می‌کنید؟')) return;
-  fetch(`/admin/vitrine/${id}/approve`, { method: 'POST', headers: H })
-    .then(r => r.json())
-    .then(d => { alert(d.message); if (d.success) location.reload(); });
-}
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/vitrineindex.js') . '"></script>';
+include view_path('layouts.admin'); ?>
 
-function openReject(id) {
-  pendingRejectId = id;
-  document.getElementById('rejectReason').value = '';
-  new bootstrap.Modal(document.getElementById('rejectModal')).show();
-}
-
-document.getElementById('confirmRejectBtn')?.addEventListener('click', function () {
-  if (!pendingRejectId) return;
-  const reason = document.getElementById('rejectReason').value;
-  fetch(`/admin/vitrine/${pendingRejectId}/reject`, {
-    method: 'POST', headers: H, body: JSON.stringify({ reason })
-  }).then(r => r.json()).then(d => {
-    bootstrap.Modal.getInstance(document.getElementById('rejectModal'))?.hide();
-    if (d.success) location.reload(); else alert(d.message);
-  });
-});
-
-function releaseFunds(id) {
-  if (!confirm('آزادسازی وجه به فروشنده؟ این عمل غیرقابل بازگشت است.')) return;
-  fetch(`/admin/vitrine/${id}/release`, { method: 'POST', headers: H })
-    .then(r => r.json())
-    .then(d => { alert(d.message); if (d.success) location.reload(); });
-}
-
-function refundBuyer(id) {
-  if (!confirm('استرداد وجه به خریدار؟ این عمل غیرقابل بازگشت است.')) return;
-  fetch(`/admin/vitrine/${id}/refund`, { method: 'POST', headers: H })
-    .then(r => r.json())
-    .then(d => { alert(d.message); if (d.success) location.reload(); });
-}
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

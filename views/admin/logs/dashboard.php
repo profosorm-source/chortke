@@ -1,9 +1,24 @@
 <?php
 $title = 'داشبورد لاگ‌های پیشرفته';
-$layout = 'admin';
+
 ob_start();
 ?>
 
+
+<?php
+/* 🛡️ FIX-R31R2 (N6): بوت‌استرپ نمودارها به دورهٔ انتخابی وصل شد — قبلاً [7,7]
+   سخت‌کد بود و period فقط کارت‌های آماری را عوض می‌کرد؛ JS حالا همین مقادیر را
+   برای fetch اولیهٔ نمودارها می‌خواند. دیروز = ۲ روز تا در سری روزانه دیده شود. */
+$chartDays = match ($period) {
+    'week'      => 7,
+    'month'     => 30,
+    'yesterday' => 2,
+    default     => 1, // today
+};
+?>
+
+<!-- 🛡️ FIX-ADMIN-PAGE-JS-DATA: بوت‌استرپ JSON برای JS صفحه (استخراج‌شده CSP) -->
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="logs-dashboard-data"><?= json_encode([$chartDays, $chartDays], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <div class="container-fluid">
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -12,7 +27,7 @@ ob_start();
             <p class="text-muted mb-0">مانیتورینگ لحظه‌ای سیستم</p>
         </div>
         <div>
-            <select class="form-select" onchange="location.href='?period='+this.value">
+            <select class="form-select" data-nav-value="?period=">
                 <option value="today" <?= $period === 'today' ? 'selected' : '' ?>>امروز</option>
                 <option value="yesterday" <?= $period === 'yesterday' ? 'selected' : '' ?>>دیروز</option>
                 <option value="week" <?= $period === 'week' ? 'selected' : '' ?>>هفته اخیر</option>
@@ -30,16 +45,23 @@ ob_start();
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <p class="text-muted mb-1">کل خطاها</p>
-                            <h3 class="mb-0"><?= number_format($todayStats['total_errors']) ?></h3>
+                            <h3 class="mb-0"><?= fa_number(number_format($todayStats['total_errors'])) ?></h3>
                             <?php if (isset($comparison['errors_change'])): ?>
-                                <small class="text-<?= $comparison['errors_change']['direction'] === 'down' ? 'success' : 'danger' ?>">
-                                    <?= $comparison['errors_change']['direction'] === 'up' ? '↑' : '↓' ?>
-                                    <?= $comparison['errors_change']['percent'] ?>% نسبت به دیروز
-                                </small>
+                                <!-- 🛡️ FIX-S31-34: مقایسهٔ واقعی با پنجرهٔ قبلیِ هم‌طول دورهٔ انتخابی -->
+                                <?php if ((int)$comparison['errors_change']['percent'] === 0): ?>
+                                    <!-- 🛡️ FIX-R31R2 (N5): درصد صفر = بی‌تغییر — «↓ ۰٪» با رنگِ موفقیت
+                                         بهبود ساختگی را القا می‌کرد؛ حالا وضعیت خنثی دیده می‌شود. -->
+                                    <small class="text-muted">— بدون تغییر نسبت به دورهٔ قبل</small>
+                                <?php else: ?>
+                                    <small class="text-<?= $comparison['errors_change']['direction'] === 'down' ? 'success' : 'danger' ?>">
+                                        <?= $comparison['errors_change']['direction'] === 'up' ? '↑' : '↓' ?>
+                                        <?= fa_number((string)$comparison['errors_change']['percent']) ?>% نسبت به دورهٔ قبل
+                                    </small>
+                                <?php endif; ?>
                             <?php endif; ?>
                         </div>
                         <div class="text-danger">
-                            <i class="material-icons" style="font-size: 48px;">error_outline</i>
+                            <i class="material-icons">error_outline</i>
                         </div>
                     </div>
                 </div>
@@ -53,11 +75,11 @@ ob_start();
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <p class="text-muted mb-1">خطاهای بحرانی</p>
-                            <h3 class="mb-0 text-danger"><?= number_format($todayStats['critical_errors']) ?></h3>
+                            <h3 class="mb-0 text-danger"><?= fa_number(number_format($todayStats['critical_errors'])) ?></h3>
                             <small class="text-muted">نیاز به توجه فوری</small>
                         </div>
                         <div class="text-danger">
-                            <i class="material-icons" style="font-size: 48px;">warning</i>
+                            <i class="material-icons">warning</i>
                         </div>
                     </div>
                 </div>
@@ -71,13 +93,13 @@ ob_start();
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <p class="text-muted mb-1">درخواست‌های کند</p>
-                            <h3 class="mb-0 text-warning"><?= number_format($todayStats['slow_requests']) ?></h3>
+                            <h3 class="mb-0 text-warning"><?= fa_number(number_format($todayStats['slow_requests'])) ?></h3>
                             <small class="text-muted">
                                 میانگین: <?= $performanceStats['avg_time'] ?> ms
                             </small>
                         </div>
                         <div class="text-warning">
-                            <i class="material-icons" style="font-size: 48px;">schedule</i>
+                            <i class="material-icons">schedule</i>
                         </div>
                     </div>
                 </div>
@@ -91,11 +113,11 @@ ob_start();
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <p class="text-muted mb-1">هشدارهای فعال</p>
-                            <h3 class="mb-0 text-info"><?= number_format($todayStats['active_alerts']) ?></h3>
+                            <h3 class="mb-0 text-info"><?= fa_number(number_format($todayStats['active_alerts'])) ?></h3>
                             <small class="text-muted">نیاز به بررسی</small>
                         </div>
                         <div class="text-info">
-                            <i class="material-icons" style="font-size: 48px;">notifications_active</i>
+                            <i class="material-icons">notifications_active</i>
                         </div>
                     </div>
                 </div>
@@ -109,7 +131,7 @@ ob_start();
             <div class="card border-0 shadow-sm">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
                     <h5 class="mb-0">🔥 پرتکرارترین خطاها</h5>
-                    <a href="/admin/logs/errors" class="btn btn-sm btn-outline-primary">مشاهده همه</a>
+                    <a href="<?= url('/admin/sentry/issues') ?>" class="btn btn-sm btn-outline-primary">مشاهده همه</a><!-- FIX-X208: فهرست خطاها حالا در سنتری زنده است -->
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -135,7 +157,7 @@ ob_start();
                                     <?php foreach ($errorStats['top_errors'] as $error): ?>
                                         <tr>
                                             <td>
-                                                <a href="/admin/logs/error-details?id=<?= $error->id ?>" 
+                                                <a href="<?= url('/admin/logs/error-details') ?>?id=<?= e($error->id) /* FIX-R31R2 (N9-info): escape عددی id */ ?>" 
                                                    class="text-decoration-none">
                                                     <?= e(mb_substr($error->message, 0, 60)) ?>...
                                                 </a>
@@ -143,7 +165,7 @@ ob_start();
                                             <td>
                                                 <small class="text-muted">
                                                     <?php if ($error->file_path): ?>
-                                                        <?= e(basename($error->file_path)) ?>:<?= $error->line_number ?>
+                                                        <?= e(basename($error->file_path)) ?>:<?= e($error->line_number /* FIX-R31R2 (N9-info): escape عددی */) ?>
                                                     <?php else: ?>
                                                         -
                                                     <?php endif; ?>
@@ -154,11 +176,11 @@ ob_start();
     $error->level === 'CRITICAL' ? 'danger' :
     ($error->level === 'ERROR' ? 'warning' : 'secondary')
 ) ?>">
-                                                    <?= $error->level ?>
+                                                    <?= e($error->level) ?>
                                                 </span>
                                             </td>
                                             <td>
-                                                <strong class="text-danger">×<?= number_format($error->occurrence_count) ?></strong>
+                                                <strong class="text-danger">×<?= fa_number(number_format($error->occurrence_count)) ?></strong>
                                             </td>
                                             <td>
                                                 <small class="text-muted">
@@ -184,7 +206,7 @@ ob_start();
                 <div class="card-body">
                     <?php if (empty($activeAlerts)): ?>
                         <div class="text-center py-4 text-muted">
-                            <i class="material-icons" style="font-size: 48px;">check_circle</i>
+                            <i class="material-icons">check_circle</i>
                             <p class="mb-0">همه چیز عالیه!</p>
                         </div>
                     <?php else: ?>
@@ -217,7 +239,7 @@ ob_start();
                             <?php endforeach; ?>
                         </div>
                         <div class="text-center mt-3">
-                            <a href="/admin/logs/alerts" class="btn btn-sm btn-outline-primary">
+                            <a href="<?= url('/admin/sentry/alerts') /* FIX-R11-4: /admin/logs/alerts روتی نداشت — هشدارهای واقعی در SentryAdminController */ ?>" class="btn btn-sm btn-outline-primary">
                                 مشاهده همه هشدارها
                             </a>
                         </div>
@@ -227,30 +249,8 @@ ob_start();
         </div>
     </div>
 
-    <!-- پیش‌بینی مشکلات -->
-    <?php if (!empty($predictions)): ?>
-        <div class="row mt-4">
-            <div class="col-12">
-                <div class="card border-0 shadow-sm border-start border-warning border-4">
-                    <div class="card-header bg-warning bg-opacity-10">
-                        <h5 class="mb-0">⚠️ هشدارهای پیش‌بینی شده</h5>
-                    </div>
-                    <div class="card-body">
-                        <?php foreach ($predictions as $prediction): ?>
-                            <div class="alert alert-<?= e(
-    $prediction['severity'] === 'critical' ? 'danger' :
-    ($prediction['severity'] === 'high' ? 'warning' : 'info')) ?>">
-                                <strong><?= e($prediction['message']) ?></strong>
-                                <p class="mb-0 small mt-1">
-                                    نوع: <?= e($prediction['type']) ?>
-                                </p>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            </div>
-        </div>
-    <?php endif; ?>
+    <!-- 🛡️ FIX-S31-34: بخش «پیش‌بینی مشکلات» حذف شد — predictions همیشه [] بود
+         (هیچ موتور پیش‌بینی وجود ندارد) و نمایشِ ساختگی سطح حمله/دروغ نمی‌سازد -->
 
     <!-- نمودار عملکرد -->
     <div class="row mt-4">
@@ -285,25 +285,25 @@ ob_start();
                     <h5 class="mb-3">دسترسی سریع</h5>
                     <div class="row g-2">
                         <div class="col-md-3">
-                            <a href="/admin/logs/errors" class="btn btn-outline-danger w-100">
+                            <a href="<?= url('/admin/logs/errors') ?>" class="btn btn-outline-danger w-100">
                                 <i class="material-icons align-middle">error_outline</i>
                                 مدیریت خطاها
                             </a>
                         </div>
                         <div class="col-md-3">
-                            <a href="/admin/logs/performance" class="btn btn-outline-warning w-100">
+                            <a href="<?= url('/admin/sentry/performance') /* FIX-R11-4: /admin/logs/performance روتی نداشت */ ?>" class="btn btn-outline-warning w-100">
                                 <i class="material-icons align-middle">speed</i>
                                 مانیتورینگ عملکرد
                             </a>
                         </div>
                         <div class="col-md-3">
-                            <a href="/admin/logs/alerts" class="btn btn-outline-info w-100">
+                            <a href="<?= url('/admin/sentry/alerts') /* FIX-R11-4: /admin/logs/alerts روتی نداشت */ ?>" class="btn btn-outline-info w-100">
                                 <i class="material-icons align-middle">notifications</i>
                                 هشدارها
                             </a>
                         </div>
                         <div class="col-md-3">
-                            <a href="/admin/logs/notification-settings" class="btn btn-outline-secondary w-100">
+                            <a href="<?= url('/admin/logs/notification-settings') ?>" class="btn btn-outline-secondary w-100">
                                 <i class="material-icons align-middle">settings</i>
                                 تنظیمات
                             </a>
@@ -315,63 +315,16 @@ ob_start();
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script>
-// نمودار خطاها
-fetch('/admin/logs/api-stats?type=errors&period=<?= $period ?>')
-    .then(r => r.json())
-    .then(data => {
-        const ctx = document.getElementById('errorsChart');
-        new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: data.map(d => d.date),
-                datasets: [{
-                    label: 'خطاها',
-                    data: data.map(d => d.count),
-                    borderColor: 'rgb(220, 53, 69)',
-                    backgroundColor: 'rgba(220, 53, 69, 0.1)',
-                    tension: 0.4
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false
-            }
-        });
-    });
 
-// نمودار عملکرد
-fetch('/admin/logs/api-stats?type=performance&period=<?= $period ?>')
-    .then(r => r.json())
-    .then(data => {
-        const ctx = document.getElementById('performanceChart');
-        new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: data.map(d => d.date),
-                datasets: [{
-                    label: 'زمان اجرا (ms)',
-                    data: data.map(d => d.avg_time),
-                    borderColor: 'rgb(13, 110, 253)',
-                    backgroundColor: 'rgba(13, 110, 253, 0.1)',
-                    tension: 0.4
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false
-            }
-        });
-    });
 
-// بروزرسانی خودکار هر 30 ثانیه
-setInterval(() => {
-    location.reload();
-}, 30000);
-</script>
+
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+// FIX-X206 (راند ۵۵): کتابخانهٔ Chart.js هرگز روی این صفحه لود نمی‌شد → هر دو نمودار
+// (روند خطاها / عملکرد سیستم) با گارد typeof Chart === 'undefined' زود خارج می‌شدند و بوم‌ها سفید می‌ماندند.
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/vendor/chartjs/chart.umd.min.js') . '"></script>';
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/logsdashboard.js') . '"></script>';
+include view_path('layouts.admin');
 ?>
+

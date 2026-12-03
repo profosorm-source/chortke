@@ -1,9 +1,9 @@
 <?php
 $title = 'اعلان‌ها';
-$layout = 'admin';
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/admin-notifications.css') ?>">
+<div id="notificationsRoot" data-base="<?= url('/admin/notifications') ?>" data-tpl-save="<?= url('/admin/notifications/templates/save') ?>" data-tpl-delete="<?= url('/admin/notifications/templates/delete') ?>"></div>
 
 
 <div class="row">
@@ -12,7 +12,7 @@ ob_start();
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h5 class="mb-0">همه اعلان‌ها</h5>
                 <button type="button" class="btn btn-sm btn-primary" id="markAllRead">
-                    <i class="material-icons" style="font-size: 16px; vertical-align: middle;">done_all</i>
+                    <i class="material-icons">done_all</i>
                     علامت همه به عنوان خوانده شده
                 </button>
             </div>
@@ -44,7 +44,7 @@ ob_start();
                     </div>
                     <div class="col-md-4">
                         <button type="button" class="btn btn-secondary btn-sm w-100" id="applyFilter">
-                            <i class="material-icons" style="font-size: 16px; vertical-align: middle;">filter_list</i>
+                            <i class="material-icons">filter_list</i>
                             اعمال فیلتر
                         </button>
                     </div>
@@ -54,7 +54,7 @@ ob_start();
             <div class="card-body p-0">
                 <?php if (empty($notifications)): ?>
                     <div class="text-center py-5">
-                        <i class="material-icons text-muted" style="font-size: 60px;">notifications_none</i>
+                        <i class="material-icons text-muted">notifications_none</i>
                         <p class="text-muted mt-3">هیچ اعلانی وجود ندارد</p>
                     </div>
                 <?php else: ?>
@@ -69,6 +69,10 @@ ob_start();
                             'lottery'            => ['color' => 'purple',    'icon' => 'casino'],
                             'referral'           => ['color' => 'primary',   'icon' => 'people'],
                             'security'           => ['color' => 'danger',    'icon' => 'security'],
+                            // FIX-T1: نوع‌های تاریخی خارج از ثابت‌های مدل که هنوز در DB هستند
+                            'danger'             => ['color' => 'danger',    'icon' => 'warning'],
+                            'warning'            => ['color' => 'warning',   'icon' => 'warning_amber'],
+                            'success'            => ['color' => 'success',   'icon' => 'check_circle'],
                             'investment'         => ['color' => 'success',   'icon' => 'trending_up'],
                             'info'               => ['color' => 'info',      'icon' => 'info'],
                             'system'             => ['color' => 'secondary', 'icon' => 'settings'],
@@ -92,16 +96,41 @@ ob_start();
                             $notifMeta  = $typeMap[$notifType] ?? ['color' => 'secondary', 'icon' => 'notifications'];
                             $notifColor = $notifMeta['color'];
                             $notifIcon  = $notifMeta['icon'];
+
+                            // 🛡️ FIX (Security-Medium #7, round 8-b) — href امن برای اعلان:
+                            // sanitize_url برای URL نسبی «#» برمی‌گرداند و لینک داخلی می‌مُرد.
+                            // حالا: مسیر نسبی داخلی → url() (escape شده)؛ فقط http/https مطلق →
+                            // sanitize_url؛ هر چیز دیگر (javascript:/data:///host/...) → '#'.
+                            $notifHref = '#';
+                            if (is_string($notifLink) && trim($notifLink) !== '') {
+                                $notifLinkTrim = trim($notifLink);
+                                if ($notifLinkTrim[0] === '/'
+                                    && !str_starts_with($notifLinkTrim, '//')
+                                    && !preg_match('/[\x00-\x1F\x7F]/', $notifLinkTrim)
+                                    && !str_contains($notifLinkTrim, '\\')) {
+                                    // URL نسبی داخلی — هم‌origin سایت، امن
+                                    $notifHref = e(url($notifLinkTrim));
+                                } else {
+                                    $sanitizedLink = sanitize_url($notifLinkTrim);
+                                    if ($sanitizedLink !== '#') {
+                                        $notifHref = $sanitizedLink; // sanitize_url خودش htmlspecialchars می‌کند
+                                    }
+                                }
+                            }
                             ?>
-                            <a href="<?= $notifLink ?: '#' ?>" 
+                            <!-- 🛡️ FIX-T29-18b (دور ۱۲): کلید نوعِ واقعی روی آیتم — فیلتر سمت
+                                 کلاینت قبلاً .badge:contains بود (jQuery-فقط → SyntaxError) و
+                                 badge هم «برچسب فارسی» است نه کلید؛ مقایسه با dataset.type. -->
+                            <a href="<?= $notifHref ?>"
                                class="list-group-item list-group-item-action notification-item <?= $notif->is_read ? '' : 'unread' ?>"
                                data-id="<?= e($notif->id) ?>"
-                               onclick="markAsRead(<?= e($notif->id) ?>)">
+                               data-type="<?= e($notifType) ?>"
+                               data-click="markAsRead" data-args="<?= e($notif->id) ?>">
                                 <div class="d-flex align-items-start">
                                     <!-- آیکون -->
                                     <div class="flex-shrink-0">
                                         <div class="rounded-circle bg-<?= e($notifColor) ?> bg-opacity-10 p-3">
-                                            <i class="material-icons text-<?= e($notifColor) ?>" style="font-size: 24px;">
+                                            <i class="material-icons text-<?= e($notifColor) ?>">
                                                 <?= e($notifIcon) ?>
                                             </i>
                                         </div>
@@ -141,6 +170,10 @@ ob_start();
                                             'lottery'              => ['label' => 'قرعه‌کشی',     'color' => 'primary'],
                                             'referral'             => ['label' => 'معرفی',        'color' => 'primary'],
                                             'security'             => ['label' => 'امنیتی',       'color' => 'danger'],
+                                            // FIX-T1: نوع‌های تاریخی خارج از ثابت‌های مدل
+                                            'danger'               => ['label' => 'بحرانی',      'color' => 'danger'],
+                                            'warning'              => ['label' => 'هشدار',        'color' => 'warning'],
+                                            'success'              => ['label' => 'موفق',         'color' => 'success'],
                                             'investment'           => ['label' => 'سرمایه‌گذاری', 'color' => 'success'],
                                             'info'                 => ['label' => 'اطلاع‌رسانی',  'color' => 'info'],
                                             'system'               => ['label' => 'سیستم',        'color' => 'secondary'],
@@ -152,7 +185,7 @@ ob_start();
                                         </span>
 
                                         <?php if (!$notif->is_read): ?>
-                                            <span class="badge bg-primary badge-sm ms-1">جدید</span>
+                                            <span class="badge bg-primary badge-sm badge-new-item ms-1">جدید</span>
                                         <?php endif; ?>
                                     </div>
 
@@ -161,8 +194,8 @@ ob_start();
                                         <button type="button" 
                                                 class="btn btn-sm btn-outline-danger btn-delete"
                                                 data-id="<?= e($notif->id) ?>"
-                                                onclick="event.preventDefault(); event.stopPropagation(); deleteNotification(<?= e($notif->id) ?>)">
-                                            <i class="material-icons" style="font-size: 16px;">delete</i>
+                                                data-click="deleteNotification" data-args="<?= e($notif->id) ?>" data-stop>
+                                            <i class="material-icons">delete</i>
                                         </button>
                                     </div>
                                 </div>
@@ -183,147 +216,105 @@ ob_start();
     </div>
 </div>
 
-<script>
-// علامت‌گذاری به عنوان خوانده شده
-function markAsRead(id) {
-    fetch(`<?= url('/admin/notifications/mark-read/') ?>${id}`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-TOKEN': '<?= csrf_token() ?>'
-        }
-    });
-}
 
-// علامت‌گذاری همه
-document.getElementById('markAllRead')?.addEventListener('click', async function() {
-    const btn = this;
-    btn.disabled = true;
-    const originalText = btn.innerHTML;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>در حال پردازش...';
-
-    try {
-        const response = await fetch('<?= url('/admin/notifications/mark-all-read') ?>', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': '<?= csrf_token() ?>'
-            }
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            notyf.success(data.message);
-            setTimeout(() => location.reload(), 1000);
-        } else {
-            notyf.error(data.message);
-            btn.disabled = false;
-            btn.innerHTML = originalText;
-        }
-    } catch (error) {
-        notyf.error('خطا در ارتباط با سرور');
-        btn.disabled = false;
-        btn.innerHTML = originalText;
-    }
-});
-
-// حذف نوتیفیکیشن
-async function deleteNotification(id) {
-    const result = await Swal.fire({
-        title: 'حذف اعلان',
-        text: 'آیا مطمئنید که می‌خواهید این اعلان را حذف کنید؟',
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#d33',
-        cancelButtonColor: '#3085d6',
-        confirmButtonText: 'بله، حذف شود',
-        cancelButtonText: 'انصراف'
-    });
-
-    if (!result.isConfirmed) return;
-
-    try {
-        const response = await fetch(`<?= url('/admin/notifications/delete/') ?>${id}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': '<?= csrf_token() ?>'
-            }
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            notyf.success(data.message);
-            document.querySelector(`[data-id="${id}"]`).closest('.notification-item').remove();
-            
-            // اگر لیست خالی شد
-            if (document.querySelectorAll('.notification-item').length === 0) {
-                document.getElementById('notificationList').innerHTML = `
-                    <div class="text-center py-5">
-                        <i class="material-icons text-muted" style="font-size: 60px;">notifications_none</i>
-                        <p class="text-muted mt-3">هیچ اعلانی وجود ندارد</p>
-                    </div>
-                `;
-            }
-        } else {
-            notyf.error(data.message);
-        }
-    } catch (error) {
-        notyf.error('خطا در ارتباط با سرور');
-    }
-}
-
-// فیلتر
-document.getElementById('applyFilter')?.addEventListener('click', function() {
-    const type = document.getElementById('filterType').value;
-    const status = document.getElementById('filterStatus').value;
-    
-    // فیلتر سمت کلاینت (ساده)
-    document.querySelectorAll('.notification-item').forEach(item => {
-        let show = true;
-        
-        if (type && !item.querySelector(`.badge:contains('${type}')`)) {
-            show = false;
-        }
-        
-        if (status === 'unread' && !item.classList.contains('unread')) {
-            show = false;
-        } else if (status === 'read' && item.classList.contains('unread')) {
-            show = false;
-        }
-        
-        item.style.display = show ? 'block' : 'none';
-    });
-});
-
-// تابع زمان نسبی
-function timeAgo(dateString) {
-    const date = new Date(dateString);
-    const now = new Date();
-    const seconds = Math.floor((now - date) / 1000);
-    
-    if (seconds < 60) return 'همین الان';
-    if (seconds < 3600) return Math.floor(seconds / 60) + ' دقیقه پیش';
-    if (seconds < 86400) return Math.floor(seconds / 3600) + ' ساعت پیش';
-    if (seconds < 2592000) return Math.floor(seconds / 86400) + ' روز پیش';
-    if (seconds < 31536000) return Math.floor(seconds / 2592000) + ' ماه پیش';
-    return Math.floor(seconds / 31536000) + ' سال پیش';
-}
-
-// نمایش زمان نسبی برای همه
-document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('.notification-item small.text-muted').forEach(el => {
-        const dateStr = el.textContent.trim();
-        if (dateStr && dateStr.match(/\d{4}\/\d{2}\/\d{2}/)) {
-            // اگر تاریخ کامل باشد، نگه‌دار
-        }
-    });
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+
+/*
+ * 🛡️ FIX (Security-Medium #7, round 8-b) — توابع اکشن سراسری (window.*):
+ * inlineactions.js برای data-click فقط window.markAsRead / window.deleteNotification
+ * را resolve می‌کند؛ نسخه‌های IIFE-اسکوپ‌شدهٔ notifications.js هرگز wired نمی‌شدند و
+ * هر دو دکمه مرده بودند.
+ *  ۱) markAsRead → روتِ واقعی موجود: POST /admin/notifications/mark-read/{id}
+ *     (routes/admin.php:141 → AdminNotificationController::markAsRead)؛
+ *  ۲) deleteNotification → 🛡️ FIX-T29-18a (دور ۱۲): روت واقعی
+ *     POST /admin/notifications/delete/{id} (routes/admin.php ←
+ *     AdminNotificationController::delete → softDelete مالکیت‌محور) اضافه شد؛
+ *     قبلاً (دور ۸-b) مسیر/متد وجود نداشت و پیام «پیاده‌سازی نشده» جایگزین بود.
+ * دکمهٔ حذف داخل <a> است؛ capture-listener فقط preventDefault می‌کند تا کلیکِ حذف
+ * باعث ناوبری لینک والد نشود (خود data-click توسط inlineactions اجرا می‌شود).
+ */
+$adminNotifJs = <<<'JS'
+(function () {
+    'use strict';
+    var root = document.getElementById('notificationsRoot');
+    var NOTIF_BASE = root ? (root.getAttribute('data-base') || '') : '';
+    var CSRF = window.csrfToken
+        || ((document.querySelector('meta[name="csrf-token"]') || {}).content || '');
+
+    function toast(type, msg) {
+        if (window.notyf && typeof window.notyf[type] === 'function') {
+            window.notyf[type](msg);
+        }
+    }
+
+    window.markAsRead = function (id) {
+        if (id === null || id === undefined || id === '') { return; }
+        var item = document.querySelector('.notification-item[data-id="' + id + '"]');
+        fetch(NOTIF_BASE + '/mark-read/' + encodeURIComponent(id), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; });
+        }).then(function (data) {
+            if (data && data.success) {
+                if (item) {
+                    item.classList.remove('unread');
+                    var newBadge = item.querySelector('.badge-new-item');
+                    if (newBadge) { newBadge.remove(); }
+                }
+            } else {
+                toast('error', (data && data.message) || 'عملیات ناموفق بود');
+            }
+        }).catch(function () {
+            toast('error', 'خطا در ارتباط با سرور');
+        });
+    };
+
+    window.deleteNotification = function (id) {
+        if (id === null || id === undefined || id === '') { return; }
+        var item = document.querySelector('.notification-item[data-id="' + id + '"]');
+        // 🛡️ FIX-T29-18a (دور ۱۲): POST به مسیر واقعی delete/{id} — قبلاً پیام
+        // «پیاده‌سازی نشده» بود چون روت/متد سمت سرور وجود نداشت.
+        fetch(NOTIF_BASE + '/delete/' + encodeURIComponent(id), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; });
+        }).then(function (data) {
+            if (data && data.success) {
+                if (item) {
+                    item.remove();
+                    if (!document.querySelectorAll('.notification-item').length) {
+                        var list = document.getElementById('notificationList');
+                        if (list) {
+                            list.innerHTML = '<div class="text-center py-5">'
+                                + '<i class="material-icons text-muted" style="font-size: 60px;">notifications_none</i>'
+                                + '<p class="text-muted mt-3">هیچ اعلانی وجود ندارد</p></div>';
+                        }
+                    }
+                }
+                toast('success', data.message || 'حذف شد');
+            } else {
+                toast('error', (data && data.message) || 'اعلان یافت نشد');
+            }
+        }).catch(function () {
+            toast('error', 'خطا در ارتباط با سرور');
+        });
+    };
+
+    // کلیک روی دکمهٔ حذف (داخل لینک والد) نباید صفحه را جابه‌جا کند
+    document.addEventListener('click', function (e) {
+        if (e.target.closest('.btn-delete')) {
+            e.preventDefault();
+        }
+    }, true);
+})();
+JS;
+
+$scripts = ($scripts ?? '')
+    . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/notifications.js') . '"></script>'
+    . '<script nonce="' . e(csp_nonce()) . '">' . $adminNotifJs . '</script>';
+include view_path('layouts.admin');
 ?>

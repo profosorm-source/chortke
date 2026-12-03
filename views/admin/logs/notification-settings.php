@@ -1,6 +1,6 @@
 <?php
 $title = 'تنظیمات نوتیفیکیشن';
-$layout = 'admin';
+
 ob_start();
 ?>
 
@@ -14,14 +14,14 @@ ob_start();
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
                     <h5 class="mb-0">📢 کانال‌های ارسال</h5>
                     <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addChannelModal">
-                        <i class="material-icons align-middle" style="font-size: 18px;">add</i>
+                        <i class="material-icons align-middle">add</i>
                         افزودن کانال
                     </button>
                 </div>
                 <div class="card-body">
                     <?php if (empty($channels)): ?>
                         <div class="text-center py-4 text-muted">
-                            <i class="material-icons" style="font-size: 60px;">notifications_off</i>
+                            <i class="material-icons">notifications_off</i>
                             <p class="mb-0">هیچ کانالی تعریف نشده</p>
                         </div>
                     <?php else: ?>
@@ -54,7 +54,10 @@ ob_start();
                                                 <?php if ($channel->channel_type === 'telegram'): ?>
                                                     Chat ID: <code><?= e($config['chat_id'] ?? '-') ?></code>
                                                 <?php elseif ($channel->channel_type === 'email'): ?>
-                                                    <?= e($config['email'] ?? '-') ?>
+                                                    <?php /* 🛡️ FIX-S31-34: کلید ذخیرهٔ جدید to_address (سازگار با email قدیمی) */ ?>
+                                                    <?= e($config['to_address'] ?? $config['email'] ?? '-') ?>
+                                                <?php elseif ($channel->channel_type === 'webhook'): ?>
+                                                    <code dir="ltr"><?= e(mb_substr($config['url'] ?? '-', 0, 40)) ?></code>
                                                 <?php endif; ?>
                                             </div>
 
@@ -70,13 +73,16 @@ ob_start();
                                         </div>
 
                                         <div>
-                                            <button class="btn btn-sm btn-outline-primary me-1" 
-                                                    onclick="testChannel(<?= $channel->id ?>)">
-                                                <i class="material-icons align-middle" style="font-size: 16px;">send</i>
+                                            <?php /* FIX-X89: data-click پشتیبانی‌نمی‌شود (data-action) + data-args باید data-action-args با قالب JSON باشد */ ?>
+                                            <button class="btn btn-sm btn-outline-primary me-1"
+                                                    data-action="testChannel" data-action-args='["<?= (int)$channel->id ?>"]'>
+                                                <i class="material-icons align-middle">send</i>
                                                 تست
                                             </button>
-                                            <button class="btn btn-sm btn-outline-danger">
-                                                <i class="material-icons align-middle" style="font-size: 16px;">delete</i>
+                                            <?php /* FIX-X89d: دکمهٔ حذف بدون هیچ هندلری بود (کلیک مرده) — بازخورد صادقانه */ ?>
+                                            <button type="button" class="btn btn-sm btn-outline-danger"
+                                                    data-action="__alert" data-action-args='["حذف کانال در این نسخه فعال نیست؛ کانال را غیرفعال کنید"]'>
+                                                <i class="material-icons align-middle">delete</i>
                                             </button>
                                         </div>
                                     </div>
@@ -97,7 +103,7 @@ ob_start();
                 <div class="card-body">
                     <?php if (empty($rules)): ?>
                         <div class="text-center py-4 text-muted">
-                            <i class="material-icons" style="font-size: 60px;">rule</i>
+                            <i class="material-icons">rule</i>
                             <p class="mb-0">هیچ قانونی تعریف نشده</p>
                         </div>
                     <?php else: ?>
@@ -118,8 +124,8 @@ ob_start();
                                                 <strong>شرط:</strong> 
                                                 <?= e($condition['metric'] ?? '') ?> 
                                                 <?= e($condition['operator'] ?? '') ?> 
-                                                <?= number_format($rule->threshold) ?>
-                                                در <?= $rule->time_window ?> دقیقه
+                                                <?= fa_number(number_format($rule->threshold)) ?>
+                                                در <?= e($rule->time_window) ?> دقیقه
                                             </div>
 
                                             <div class="small">
@@ -127,7 +133,7 @@ ob_start();
                                                     $rule->severity === 'critical' ? 'danger' : 
                                                     ($rule->severity === 'high' ? 'warning' : 'info') 
                                                 ) ?>">
-                                                    <?= $rule->severity ?>
+                                                    <?= e($rule->severity) ?>
                                                 </span>
 
                                                 <?php if ($rule->last_triggered_at): ?>
@@ -141,9 +147,9 @@ ob_start();
 
                                         <div>
                                             <div class="form-check form-switch">
-                                                <input class="form-check-input" type="checkbox" 
+                                                <input class="form-check-input" type="checkbox"
                                                        <?= $rule->is_active ? 'checked' : '' ?>
-                                                       onchange="toggleRule(<?= $rule->id ?>, this.checked)">
+                                                       data-change="toggleRule" data-rule-id="<?= (int)$rule->id ?>">
                                             </div>
                                         </div>
                                     </div>
@@ -194,7 +200,8 @@ ob_start();
 <div class="modal fade" id="addChannelModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
-            <form method="POST" action="/admin/logs/save-channel">
+            <form method="POST" action="<?= url('/admin/logs/save-channel') ?>">
+            <?= csrf_field() ?>
                 <div class="modal-header">
                     <h5 class="modal-title">افزودن کانال جدید</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -202,7 +209,7 @@ ob_start();
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label">نوع کانال</label>
-                        <select class="form-select" name="channel_type" id="channelType" required onchange="updateChannelForm()">
+                        <select class="form-select" name="channel_type" id="channelType" required data-change="updateChannelForm">
                             <option value="">انتخاب کنید</option>
                             <option value="telegram">تلگرام</option>
                             <option value="email">ایمیل</option>
@@ -217,7 +224,7 @@ ob_start();
                     </div>
 
                     <!-- فرم تلگرام -->
-                    <div id="telegramFields" style="display: none;">
+                    <div id="telegramFields">
                         <div class="mb-3">
                             <label class="form-label">Bot Token</label>
                             <input type="text" class="form-control" name="bot_token" 
@@ -231,20 +238,21 @@ ob_start();
                     </div>
 
                     <!-- فرم ایمیل -->
-                    <div id="emailFields" style="display: none;">
+                    <div id="emailFields">
                         <div class="mb-3">
                             <label class="form-label">آدرس ایمیل</label>
-                            <input type="email" class="form-control" name="email" 
+                            <?php /* 🛡️ FIX-S31-34: نام to_address (قرارداد ذخیره)؛ saveChannel هر دو نام را می‌پذیرد */ ?>
+                            <input type="email" class="form-control" name="to_address"
                                    placeholder="admin@example.com">
                         </div>
                     </div>
 
                     <!-- فرم Webhook -->
-                    <div id="webhookFields" style="display: none;">
+                    <div id="webhookFields">
                         <div class="mb-3">
-                            <label class="form-label">URL</label>
+                            <label class="form-label">URL <span class="text-danger">(فقط https)</span></label>
                             <input type="url" class="form-control" name="webhook_url" 
-                                   placeholder="https://example.com/webhook">
+                                   placeholder="https://example.com/webhook" pattern="https://.*">
                         </div>
                     </div>
 
@@ -277,47 +285,11 @@ ob_start();
     </div>
 </div>
 
-<script>
-function updateChannelForm() {
-    const type = document.getElementById('channelType').value;
-    document.getElementById('telegramFields').style.display = type === 'telegram' ? 'block' : 'none';
-    document.getElementById('emailFields').style.display = type === 'email' ? 'block' : 'none';
-    document.getElementById('webhookFields').style.display = type === 'webhook' ? 'block' : 'none';
-}
 
-function testChannel(channelId) {
-    if (!confirm('آیا می‌خواهید یک پیام تست ارسال شود؟')) return;
-    
-    fetch('/admin/logs/test-channel', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'channel_id=' + channelId
-    })
-    .then(r => r.json())
-    .then(data => {
-        alert(data.message);
-    })
-    .catch(err => {
-        alert('خطا در ارسال: ' + err.message);
-    });
-}
-
-function toggleRule(ruleId, isActive) {
-    fetch('/admin/logs/toggle-rule', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'rule_id=' + ruleId + '&is_active=' + (isActive ? 1 : 0)
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (!data.success) {
-            alert('خطا در تغییر وضعیت');
-        }
-    });
-}
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/logsnotificationsettings.js') . '"></script>';
+include view_path('layouts.admin');
 ?>
+

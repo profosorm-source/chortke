@@ -1,10 +1,12 @@
 <?php
 // views/admin/social-accounts/index.php
+use App\Enums\SocialPlatform;
+
 $title = 'مدیریت حساب‌های اجتماعی';
-$layout = 'admin';
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/admin-social-accounts.css') ?>">
+<div id="socialAccountsRoot" data-base="<?= url('/admin/social-accounts') ?>"></div>
 
 
 <div class="page-header">
@@ -22,16 +24,17 @@ ob_start();
         </select>
         <select name="platform" class="form-control-sm">
             <option value="">همه پلتفرم‌ها</option>
-            <option value="instagram" <?= ($filters['platform'] ?? '') === 'instagram' ? 'selected' : '' ?>>اینستاگرام</option>
-            <option value="youtube" <?= ($filters['platform'] ?? '') === 'youtube' ? 'selected' : '' ?>>یوتیوب</option>
-            <option value="telegram" <?= ($filters['platform'] ?? '') === 'telegram' ? 'selected' : '' ?>>تلگرام</option>
-            <option value="tiktok" <?= ($filters['platform'] ?? '') === 'tiktok' ? 'selected' : '' ?>>تیک‌تاک</option>
-            <option value="twitter" <?= ($filters['platform'] ?? '') === 'twitter' ? 'selected' : '' ?>>توییتر</option>
+            <?php /* FIX-F21-02-LT (بستهٔ ۷): آپشن‌های فیلتر از منبع واحد SocialPlatform
+                     تولید می‌شوند — قبلاً هاردکد بود و با UI کاربر/والیدیتور دریفت می‌کرد */
+                  $selectedPlatform = (string)($filters['platform'] ?? '');
+                  foreach (SocialPlatform::forSelect() as $platformValue => $platformLabel): ?>
+                <option value="<?= e($platformValue) ?>" <?= $selectedPlatform === $platformValue ? 'selected' : '' ?>><?= e($platformLabel) ?></option>
+            <?php endforeach; ?>
         </select>
         <input type="text" name="search" class="form-control-sm" placeholder="جستجو..." value="<?= e($filters['search'] ?? '') ?>">
         <button type="submit" class="btn btn-sm btn-primary"><i class="material-icons">search</i></button>
     </form>
-    <span class="filter-count">مجموع: <?= number_format($total) ?></span>
+    <span class="filter-count">مجموع: <?= fa_number(number_format($total ?? 0)) ?></span>
 </div>
 
 <div class="table-responsive">
@@ -51,6 +54,11 @@ ob_start();
             </tr>
         </thead>
         <tbody>
+            <?php if (empty($accounts)): ?>
+                <tr>
+                    <td colspan="10"><?php $__t = $title ?? null; $title = 'هنوز حساب اجتماعی ثبت نشده است'; $icon = 'share'; $text = 'به‌محض ثبت و تأیید اولین حساب اجتماعی توسط کاربران، اینجا نمایش داده می‌شود.'; include view_path('partials.empty-state'); if ($__t !== null) { $title = $__t; } unset($__t); ?></td>
+                </tr>
+            <?php else: ?>
             <?php foreach ($accounts as $acc): ?>
                 <tr data-id="<?= e($acc->id) ?>">
                     <td><?= e($acc->id) ?></td>
@@ -66,12 +74,12 @@ ob_start();
                         </span>
                     </td>
                     <td>
-                        <a href="<?= e($acc->profile_url) ?>" target="_blank" class="ltr-text">
+                        <a href="<?= sanitize_url($acc->profile_url) ?>" rel="noopener noreferrer" target="_blank" class="ltr-text">
                             @<?= e($acc->username) ?>
                         </a>
                     </td>
-                    <td><?= number_format($acc->follower_count) ?></td>
-                    <td><?= number_format($acc->post_count) ?></td>
+                    <td><?= fa_number(number_format($acc->follower_count)) ?></td>
+                    <td><?= fa_number(number_format($acc->post_count)) ?></td>
                     <td><?= e($acc->account_age_months) ?> ماه</td>
                     <td>
                         <span class="badge badge-<?= e(social_status_badge($acc->status)) ?>">
@@ -95,58 +103,23 @@ ob_start();
                     </td>
                 </tr>
             <?php endforeach; ?>
+            <?php endif; ?>
         </tbody>
     </table>
 </div>
 
-<?php if ($totalPages > 1): ?>
-    <div class="pagination">
-        <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-            <?php
-            $qs = $_GET;
-            $qs['page'] = $i;
-            $qsStr = http_build_query($qs);
-            ?>
-            <a href="<?= url('/admin/social-accounts?' . $qsStr) ?>" class="page-link <?= $i === $page ? 'active' : '' ?>"><?= e($i) ?></a>
-        <?php endfor; ?>
-    </div>
+<?php
+/* FIX-R28C: pager دست‌ساز (حلقهٔ for با $_GET دستی + http_build_query) حذف شد → partial مشترک
+   (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). URL مثل قبل = مسیر جاری + کل GET فعلی + page
+   (fallback $_GET خود partial — قبلاً http_build_query($_GET + page) روی url() همین مسیر). */
+if (($totalPages ?? 1) > 1): ?>
+    <?php include view_path('partials.pagination'); ?>
 <?php endif; ?>
 
-<script>
-// تایید
-document.querySelectorAll('.btn-verify').forEach(btn => {
-    btn.addEventListener('click', function() {
-        const id = this.dataset.id;
-        Swal.fire({ title:'تایید حساب', text:'حساب تایید شود؟', icon:'question', showCancelButton:true, confirmButtonText:'تایید', cancelButtonText:'انصراف', confirmButtonColor:'#4caf50' })
-        .then(r => {
-            if (r.isConfirmed) {
-                fetch(`<?= url('/admin/social-accounts') ?>/${id}/verify`, {
-                    method:'POST', headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'<?= csrf_token() ?>'},
-                    body: JSON.stringify({_csrf_token:'<?= csrf_token() ?>'})
-                }).then(r=>r.json()).then(d => { if(d.success){notyf.success(d.message);setTimeout(()=>location.reload(),800);}else notyf.error(d.message); });
-            }
-        });
-    });
-});
 
-// رد
-document.querySelectorAll('.btn-reject').forEach(btn => {
-    btn.addEventListener('click', function() {
-        const id = this.dataset.id;
-        Swal.fire({ title:'رد حساب', input:'textarea', inputLabel:'دلیل رد:', showCancelButton:true, confirmButtonText:'رد', cancelButtonText:'انصراف', confirmButtonColor:'#f44336', inputValidator:v=>{if(!v)return 'دلیل الزامی است';} })
-        .then(r => {
-            if (r.isConfirmed) {
-                fetch(`<?= url('/admin/social-accounts') ?>/${id}/reject`, {
-                    method:'POST', headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'<?= csrf_token() ?>'},
-                    body: JSON.stringify({reason:r.value, _csrf_token:'<?= csrf_token() ?>'})
-                }).then(r=>r.json()).then(d => { if(d.success){notyf.success(d.message);setTimeout(()=>location.reload(),800);}else notyf.error(d.message); });
-            }
-        });
-    });
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/socialaccounts.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

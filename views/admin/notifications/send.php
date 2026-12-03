@@ -5,13 +5,13 @@ ob_start();
 
 <div class="card">
     <div class="card-header d-flex align-items-center justify-content-between">
-        <h5 class="mb-0"><i class="fas fa-bullhorn"></i> ارسال اعلان به کاربران</h5>
+        <h5 class="mb-0"><span class="material-icons" aria-hidden="true">campaign</span> ارسال اعلان به کاربران</h5>
         <div class="d-flex gap-2">
             <a href="<?= url('/admin/notifications/stats') ?>" class="btn btn-sm btn-outline-info">
-                <i class="fas fa-chart-bar"></i> آمار
+                <span class="material-icons" aria-hidden="true">bar_chart</span> آمار
             </a>
             <a href="<?= url('/admin/notifications/templates') ?>" class="btn btn-sm btn-outline-secondary">
-                <i class="fas fa-file-alt"></i> قالب‌ها
+                <span class="material-icons" aria-hidden="true">description</span> قالب‌ها
             </a>
         </div>
     </div>
@@ -34,23 +34,23 @@ ob_start();
                                 <div class="d-flex gap-2 flex-wrap">
                                     <input type="radio" class="btn-check" name="target" id="target_all" value="all" checked>
                                     <label class="btn btn-outline-primary btn-sm" for="target_all">
-                                        <i class="fas fa-users"></i> همه کاربران
+                                        <span class="material-icons" aria-hidden="true">group</span> همه کاربران
                                     </label>
 
                                     <input type="radio" class="btn-check" name="target" id="target_segment" value="segment">
                                     <label class="btn btn-outline-warning btn-sm" for="target_segment">
-                                        <i class="fas fa-filter"></i> گروه / Segment
+                                        <span class="material-icons" aria-hidden="true">filter_list</span> گروه / Segment
                                     </label>
 
                                     <input type="radio" class="btn-check" name="target" id="target_user" value="user">
                                     <label class="btn btn-outline-secondary btn-sm" for="target_user">
-                                        <i class="fas fa-user"></i> کاربر خاص
+                                        <span class="material-icons" aria-hidden="true">person</span> کاربر خاص
                                     </label>
                                 </div>
                             </div>
 
                             <!-- Segment selector -->
-                            <div id="segmentSection" class="mb-3" style="display:none">
+                            <div id="segmentSection" class="mb-3">
                                 <label class="form-label">انتخاب Segment</label>
                                 <select name="segment" class="form-select">
                                     <?php foreach ($segments as $key => $label): ?>
@@ -59,7 +59,7 @@ ob_start();
                                 </select>
 
                                 <!-- فیلترهای custom segment -->
-                                <div id="customFilters" class="mt-3" style="display:none">
+                                <div id="customFilters" class="mt-3">
                                     <div class="row g-2">
                                         <div class="col-6">
                                             <label class="form-label small">وضعیت کاربر</label>
@@ -72,12 +72,15 @@ ob_start();
                                         </div>
                                         <div class="col-6">
                                             <label class="form-label small">وضعیت KYC</label>
+                                            <!-- FIX-R36-W2-F1 (F-A18-01): مقادیر هم‌تراز اسکیمای واقعی users.kyc_status -->
+                                            <!-- FIX-M10-R3: 'expired' (FIX-M10-01) — هم‌ترازِ وایت‌لیستِ سمت سرور -->
                                             <select name="filters[kyc_status]" class="form-select form-select-sm">
                                                 <option value="">همه</option>
-                                                <option value="approved">تأیید‌شده</option>
+                                                <option value="verified">تأیید‌شده</option>
                                                 <option value="pending">در انتظار</option>
                                                 <option value="rejected">رد‌شده</option>
-                                                <option value="none">بدون KYC</option>
+                                                <option value="unverified">بدون KYC</option>
+                                                <option value="expired">منقضی‌شده</option>
                                             </select>
                                         </div>
                                         <div class="col-6">
@@ -98,7 +101,7 @@ ob_start();
                             </div>
 
                             <!-- user ID -->
-                            <div id="userSection" class="mb-3" style="display:none">
+                            <div id="userSection" class="mb-3">
                                 <label class="form-label">شناسه کاربر</label>
                                 <input type="number" name="user_id" class="form-control" placeholder="مثلاً ۱۲۳۴">
                             </div>
@@ -110,7 +113,7 @@ ob_start();
                                     <input class="form-check-input" type="checkbox" id="enableSchedule">
                                     <label class="form-check-label" for="enableSchedule">زمان‌بندی ارسال</label>
                                 </div>
-                                <div id="scheduleSection" style="display:none">
+                                <div id="scheduleSection">
                                     <input type="datetime-local" name="scheduled_at" class="form-control form-control-sm"
                                            min="<?= date('Y-m-d\TH:i') ?>">
                                     <small class="text-muted">اگر خالی بماند، فوراً ارسال می‌شود.</small>
@@ -126,11 +129,22 @@ ob_start();
 
                         <div class="col-md-6">
                             <label class="form-label">نوع اعلان</label>
-                            <select name="type" class="form-select" required>
+                            <select name="type" class="form-select" id="notif-type" required>
                                 <?php foreach ($notification_types as $val => $label): ?>
                                     <option value="<?= e($val) ?>"><?= e($label) ?></option>
                                 <?php endforeach; ?>
                             </select>
+                        </div>
+
+                        <!-- FIX-T29-11b (دور ۹): تأیید دوم ارسال همگانی اعلان «امنیتی» -->
+                        <div class="col-12" id="security-confirm-box" style="display:none">
+                            <div class="alert alert-warning mb-0 d-flex align-items-start gap-2">
+                                <input type="checkbox" class="form-check-input mt-1" name="confirm_security" value="1" id="confirm-security">
+                                <label for="confirm-security" class="form-check-label small">
+                                    ارسال همگانیِ اعلانِ «امنیتی» امضای رسمی پلتفرم دارد و کاربران آن را هشدار واقعی سیستم می‌بینند.
+                                    برای ادامه، این کادر را تأیید کنید.
+                                </label>
+                            </div>
                         </div>
 
                         <div class="col-md-6">
@@ -171,15 +185,15 @@ ob_start();
 
                         <!-- پیش‌نمایش -->
                         <div class="col-12">
-                            <div class="notif-preview p-3 rounded bg-light border" id="notifPreview" style="display:none">
+                            <div class="notif-preview p-3 rounded bg-light border" id="notifPreview">
                                 <div class="d-flex gap-3">
                                     <div class="notif-preview-icon">
-                                        <i class="fas fa-bell fa-lg text-primary"></i>
+                                        <span class="material-icons text-primary" aria-hidden="true">notifications</span>
                                     </div>
                                     <div>
                                         <strong id="previewTitle">—</strong>
                                         <p class="mb-1 small" id="previewMessage">—</p>
-                                        <a href="#" id="previewAction" class="small text-primary" style="display:none">پیش‌نمایش لینک</a>
+                                        <a href="#" id="previewAction" class="small text-primary">پیش‌نمایش لینک</a>
                                     </div>
                                 </div>
                             </div>
@@ -191,10 +205,10 @@ ob_start();
                 <!-- دکمه‌ها -->
                 <div class="col-12 d-flex gap-2 pt-2">
                     <button type="submit" class="btn btn-primary" id="submitBtn">
-                        <i class="fas fa-paper-plane"></i> ارسال اعلان
+                        <span class="material-icons" aria-hidden="true">send</span> ارسال اعلان
                     </button>
                     <button type="button" class="btn btn-outline-secondary" id="previewBtn">
-                        <i class="fas fa-eye"></i> پیش‌نمایش
+                        <span class="material-icons" aria-hidden="true">visibility</span> پیش‌نمایش
                     </button>
                     <a href="<?= url('/admin/notifications') ?>" class="btn btn-outline-secondary ms-auto">
                         انصراف
@@ -206,84 +220,10 @@ ob_start();
     </div>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-    const notyf = new Notyf({ duration: 3000, position: { x: 'right', y: 'top' } });
 
-    // ── target toggle ─────────────────────────────────────────────────────────
-    document.querySelectorAll('input[name="target"]').forEach(radio => {
-        radio.addEventListener('change', function () {
-            document.getElementById('segmentSection').style.display = this.value === 'segment' ? '' : 'none';
-            document.getElementById('userSection').style.display    = this.value === 'user'    ? '' : 'none';
-        });
-    });
-
-    // ── custom segment toggle ─────────────────────────────────────────────────
-    document.querySelector('select[name="segment"]')?.addEventListener('change', function () {
-        document.getElementById('customFilters').style.display = this.value === 'custom' ? '' : 'none';
-    });
-
-    // ── schedule toggle ───────────────────────────────────────────────────────
-    document.getElementById('enableSchedule')?.addEventListener('change', function () {
-        document.getElementById('scheduleSection').style.display = this.checked ? '' : 'none';
-        if (!this.checked) {
-            document.querySelector('input[name="scheduled_at"]').value = '';
-        }
-    });
-
-    // ── char counter ──────────────────────────────────────────────────────────
-    document.querySelectorAll('.char-counter').forEach(counter => {
-        const targetName = counter.dataset.target;
-        const field = document.querySelector(`[name="${targetName}"]`);
-        const max   = parseInt(field?.getAttribute('maxlength') || '500');
-        if (!field) return;
-        field.addEventListener('input', () => {
-            counter.textContent = `${field.value.length} / ${max}`;
-        });
-    });
-
-    // ── پیش‌نمایش ─────────────────────────────────────────────────────────────
-    document.getElementById('previewBtn')?.addEventListener('click', function () {
-        const title   = document.querySelector('[name="title"]').value;
-        const message = document.querySelector('[name="message"]').value;
-        const action  = document.querySelector('[name="action_text"]').value;
-
-        const preview = document.getElementById('notifPreview');
-        document.getElementById('previewTitle').textContent   = title   || 'عنوان';
-        document.getElementById('previewMessage').textContent = message || 'متن پیام';
-        const actionEl = document.getElementById('previewAction');
-        if (action) {
-            actionEl.textContent    = action;
-            actionEl.style.display  = '';
-        } else {
-            actionEl.style.display  = 'none';
-        }
-        preview.style.display = '';
-    });
-
-    // ── ارسال فرم ─────────────────────────────────────────────────────────────
-    document.getElementById('sendForm').addEventListener('submit', function (e) {
-        e.preventDefault();
-        const form = this;
-
-        const scheduledAt = document.querySelector('[name="scheduled_at"]')?.value || '';
-        const confirmText = scheduledAt
-            ? `اعلان برای زمان ${scheduledAt} زمان‌بندی می‌شود. ادامه می‌دهید؟`
-            : 'اعلان فوراً ارسال می‌شود. آیا مطمئن هستید؟';
-
-        confirmAction({
-            type:               'warning',
-            title:              'تأیید ارسال',
-            text:               confirmText,
-            confirmButtonText:  'بله، ارسال شود',
-            onConfirm: () => {
-                form.submit();
-            }
-        });
-    });
-});
-</script>
 <?php
 $content = ob_get_clean();
-require VIEW_PATH . '/layouts/admin.php';
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/notificationssend.js') . '"></script>';
+include view_path('layouts.admin');
 ?>
+

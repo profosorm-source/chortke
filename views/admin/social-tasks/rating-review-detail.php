@@ -1,5 +1,14 @@
-<?php view('layouts.header', ['title' => $title]) ?>
-
+<?php
+$title = 'مدیریت';
+ob_start();
+// FIX-F21-04 (بازبینی بخش ۲۱): ستارهٔ نهایی یک‌بار به int در بازهٔ [0,5] قید
+// می‌شود و همهٔ مصرف‌ها (هر دو حلقهٔ ستاره و چاپ عدد) از همان متغیر کانونی
+// می‌خوانند — مقدار خام $review->stars دیگر مستقیماً در HTML چاپ نمی‌شود.
+// (مسیر write از قبل محدود است: SocialTaskService::rateTask با max(1,min(5,…))،
+// SeoController::rate با گارد ۱-۵ و ستون DB از نوع TINYINT UNSIGNED — این
+// escape سطح خروجی، لایهٔ دفاعی دوم طبق توصیهٔ گزارش است، نه تنها لایه.)
+$stars = max(0, min(5, (int)($review->stars ?? 0)));
+?>
 <div class="container py-4">
     <div class="row">
         <div class="col-md-8 mx-auto">
@@ -37,18 +46,18 @@
                         <div class="col-md-6">
                             <strong>امتیاز:</strong>
                             <div class="alert alert-warning">
-                                <?php for ($i = 0; $i < $review->stars; $i++): ?>
+                                <?php for ($i = 0; $i < $stars; $i++): ?>
                                     <span>★</span>
                                 <?php endfor; ?>
-                                <?php for ($i = $review->stars; $i < 5; $i++): ?>
+                                <?php for ($i = $stars; $i < 5; $i++): ?>
                                     <span class="text-muted">★</span>
                                 <?php endfor; ?>
-                                (<?= $review->stars ?>/۵)
+                                (<?= $stars ?>/۵)
                             </div>
                         </div>
                         <div class="col-md-6">
                             <strong>تاریخ ارسال:</strong><br>
-                            <?= date('Y-m-d H:i', strtotime($review->created_at)) ?>
+                            <?= to_jalali($review->created_at ?? null, 'Y/m/d H:i') ?: '—' ?>
                         </div>
                     </div>
 
@@ -69,7 +78,7 @@
                         <?php if (!empty($review->reviewed_at)): ?>
                             <div class="col-md-6">
                                 <strong>بررسی‌شده توسط:</strong><br>
-                                مدیر <?= date('Y-m-d H:i', strtotime($review->reviewed_at)) ?>
+                                مدیر <?= to_jalali($review->reviewed_at ?? null, 'Y/m/d H:i') ?: '—' ?>
                             </div>
                         <?php endif; ?>
                     </div>
@@ -86,15 +95,14 @@
                                 <button
                                     type="submit"
                                     class="btn btn-success"
-                                    onclick="document.getElementById('action').value='approve'"
-                                    onclick="document.getElementById('action').value='approve'"
+                                    data-set-value="approve" data-target="#action"
                                 >
                                     ✓ تایید
                                 </button>
                                 <button
                                     type="submit"
                                     class="btn btn-danger"
-                                    onclick="document.getElementById('action').value='reject'"
+                                    data-set-value="reject" data-target="#action"
                                 >
                                     ✕ رد
                                 </button>
@@ -113,4 +121,9 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+/* FIX-R13B: فوتر عمومی (layouts.footer) حذف شد — لایوت ادمین فوتر خودش را دارد
+   و این include باعث رندر دوبارهٔ فوتر مهمان داخل بدنهٔ پنل ادمین می‌شد */
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

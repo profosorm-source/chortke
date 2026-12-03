@@ -1,262 +1,137 @@
-<?php ob_start(); ?>
+<?php
+$summary = $summary ?? (object)[];
+$filters = $filters ?? ['status' => '', 'sport_type' => '', 'search' => ''];
+$games = $games ?? [];
+$sportTypes = $sportTypes ?? [];
+$rolloverReserve = (float)($rolloverReserve ?? 0);
 
-<div class="container-fluid">
-  <!-- Header -->
-  <div class="d-flex justify-content-between align-items-center mb-4">
+$h = static fn($v): string => e((string)($v ?? ''));
+$money = static fn($v, int $dec = 2): string => fa_number(number_format((float)($v ?? 0), $dec));
+$count = static fn($v): string => fa_number(number_format((int)($v ?? 0)));
+$short = static fn($v): string => $v ? e(substr((string)$v, 0, 16)) : '—';
+$statusMeta = static function (?string $status): array {
+    return match ((string)$status) {
+        'open' => ['باز', 'pa-badge-ok', 'radio_button_checked'],
+        'closed' => ['بسته', 'pa-badge-warn', 'lock_clock'],
+        'finished' => ['پایان/تسویه', 'pa-badge-info', 'flag'],
+        'cancelled' => ['لغوشده', 'pa-badge-danger', 'cancel'],
+        default => [$status ?: 'نامشخص', 'pa-badge-muted', 'help'],
+    };
+};
+$resultMap = ['home' => 'برد میزبان', 'away' => 'برد مهمان', 'draw' => 'مساوی'];
+$poolPct = static fn(float $value, float $pool): int => $pool > 0 ? (int)round(($value / $pool) * 100) : 0;
+
+ob_start();
+?>
+<div class="pa-wrap" id="predictionAdminIndex">
+  <section class="pa-hero">
     <div>
-      <h4 class="page-title mb-1">
-        <span class="material-icons text-primary" style="vertical-align:middle;">sports_soccer</span>
-        مدیریت پیش‌بینی بازی‌ها
-      </h4>
-      <p class="text-muted mb-0" style="font-size:12px;">تعریف بازی · مشاهده شرط‌ها · ثبت نتیجه · تسویه خودکار</p>
+      <div class="pa-kicker"><span class="material-icons">admin_panel_settings</span> مدیریت پیش‌بینی</div>
+      <h1>بازی‌ها، استخرها و تسویه‌ها</h1>
+      <p>مدیریت بازی‌های پیش‌بینی با مدل مالی جدید: کمیسیون فقط از پول بازنده‌ها، حالت بدون برنده با تقسیم ۵۰/۵۰ و لغو با برگشت کامل.</p>
     </div>
-    <a href="<?= url('/admin/prediction/create') ?>" class="btn btn-primary btn-sm">
-      <span class="material-icons" style="font-size:16px;vertical-align:middle;">add</span> بازی جدید
-    </a>
-  </div>
-
-  <?php if($flash = session_flash('success')): ?>
-    <div class="alert alert-success alert-dismissible fade show"><?= e($flash) ?><button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
-  <?php endif; ?>
-  <?php if($flash = session_flash('error')): ?>
-    <div class="alert alert-danger alert-dismissible fade show"><?= e($flash) ?><button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
-  <?php endif; ?>
-
-  <!-- فیلترها -->
-  <div class="card mb-3">
-    <div class="card-body py-2">
-      <form method="GET" class="row g-2 align-items-end">
-        <div class="col-md-3">
-          <select name="status" class="form-select form-select-sm">
-            <option value="">همه وضعیت‌ها</option>
-            <?php foreach(['open'=>'باز','closed'=>'بسته','finished'=>'پایان یافته','cancelled'=>'لغو شده'] as $k=>$v): ?>
-              <option value="<?= $k ?>" <?= ($filters['status']===$k)?'selected':'' ?>><?= $v ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="col-md-3">
-          <select name="sport_type" class="form-select form-select-sm">
-            <option value="">همه ورزش‌ها</option>
-            <?php foreach($sportTypes as $k=>$v): ?>
-              <option value="<?= $k ?>" <?= ($filters['sport_type']===$k)?'selected':'' ?>><?= $v ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="col-md-4">
-          <input type="text" name="search" class="form-control form-control-sm"
-                 placeholder="جستجو در عنوان یا نام تیم..." value="<?= e($filters['search']) ?>">
-        </div>
-        <div class="col-md-1"><button class="btn btn-primary btn-sm w-100">فیلتر</button></div>
-        <div class="col-md-1"><a href="<?= url('/admin/prediction') ?>" class="btn btn-outline-secondary btn-sm w-100">پاک</a></div>
-      </form>
+    <div class="pa-hero-actions">
+      <a href="<?= e(url('/admin/prediction/create')) ?>" class="pa-btn pa-btn-primary"><span class="material-icons">add_circle</span> تعریف بازی جدید</a>
+      <a href="<?= e(url('/prediction')) ?>" class="pa-btn pa-btn-ghost" rel="noopener noreferrer" target="_blank"><span class="material-icons">open_in_new</span> مشاهده Hub کاربر</a>
     </div>
-  </div>
+  </section>
 
-  <!-- جدول -->
-  <div class="card">
-    <div class="card-body p-0">
-      <?php if(empty($games)): ?>
-        <div class="text-center py-5 text-muted">
-          <span class="material-icons" style="font-size:48px;color:#ccc;">sports_soccer</span><br>
-          هیچ بازی‌ای یافت نشد.
-          <br><a href="<?= url('/admin/prediction/create') ?>" class="btn btn-primary btn-sm mt-2">اولین بازی را تعریف کن</a>
-        </div>
-      <?php else: ?>
-      <div class="table-responsive">
-        <table class="table table-hover mb-0">
-          <thead class="table-light">
-            <tr>
-              <th>#</th>
-              <th>بازی</th>
-              <th>ورزش</th>
-              <th>تاریخ بازی</th>
-              <th>ددلاین</th>
-              <th>استخر (USDT)</th>
-              <th>شرکت‌کننده</th>
-              <th>وضعیت</th>
-              <th>نتیجه</th>
-              <th>عملیات</th>
-            </tr>
-          </thead>
+  <?php if(!empty($flashSuccess)): ?><div class="pa-alert ok"><span class="material-icons">task_alt</span><?= e($flashSuccess) ?></div><?php endif; ?>
+  <?php if(!empty($flashError)): ?><div class="pa-alert err"><span class="material-icons">error</span><?= e($flashError) ?></div><?php endif; ?>
+
+  <section class="pa-stats">
+    <article><span class="material-icons">sports_soccer</span><small>کل بازی‌ها</small><strong><?= $count($summary->total_games ?? 0) ?></strong></article>
+    <article><span class="material-icons">radio_button_checked</span><small>باز</small><strong><?= $count($summary->open_games ?? 0) ?></strong></article>
+    <article><span class="material-icons">payments</span><small>کل استخرها</small><strong><?= $money($summary->total_pool ?? 0, 4) ?> <b>USDT</b></strong></article>
+    <article><span class="material-icons">account_balance</span><small>سهم سایت ثبت‌شده</small><strong><?= $money($summary->site_fee_usdt ?? 0, 4) ?> <b>USDT</b></strong></article>
+    <article><span class="material-icons">sync_alt</span><small>انتقالی ثبت‌شده</small><strong><?= $money($summary->rollover_amount_usdt ?? 0, 4) ?> <b>USDT</b></strong></article>
+    <article><span class="material-icons">savings</span><small>ذخیره بازی بعدی</small><strong><?= $money($rolloverReserve, 4) ?> <b>USDT</b></strong></article>
+  </section>
+
+  <section class="pa-card pa-filter-card">
+    <form method="GET" class="pa-filters">
+      <label><span>وضعیت</span><select name="status"><option value="">همه وضعیت‌ها</option><?php foreach(['open'=>'باز','closed'=>'بسته','finished'=>'پایان یافته','cancelled'=>'لغو شده'] as $k=>$v): ?><option value="<?= e($k) ?>" <?= (($filters['status'] ?? '')===$k)?'selected':'' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
+      <label><span>ورزش</span><select name="sport_type"><option value="">همه ورزش‌ها</option><?php foreach($sportTypes as $k=>$v): ?><option value="<?= e($k) ?>" <?= (($filters['sport_type'] ?? '')===$k)?'selected':'' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
+      <label class="wide"><span>جستجو</span><input type="text" name="search" value="<?= e((string)($filters['search'] ?? '')) ?>" placeholder="عنوان بازی یا نام تیم..."></label>
+      <button class="pa-btn pa-btn-primary" type="submit"><span class="material-icons">filter_alt</span> اعمال</button>
+      <a class="pa-btn pa-btn-ghost" href="<?= e(url('/admin/prediction')) ?>"><span class="material-icons">restart_alt</span> پاک</a>
+    </form>
+  </section>
+
+  <section class="pa-card">
+    <div class="pa-card-head"><h2><span class="material-icons">list_alt</span> لیست بازی‌ها</h2><p><?= $count($total ?? 0) ?> مورد مطابق فیلتر فعلی</p></div>
+    <?php if(empty($games)): ?>
+      <div class="pa-empty"><span class="material-icons">sports_soccer</span><h3>بازی‌ای یافت نشد</h3><p>می‌توانید اولین بازی را با دکمه تعریف بازی جدید ثبت کنید.</p></div>
+    <?php else: ?>
+      <div class="pa-table-wrap">
+        <table class="pa-table">
+          <thead><tr><th>بازی</th><th>زمان‌ها</th><th>استخر</th><th>توزیع</th><th>وضعیت</th><th>نتیجه</th><th>عملیات</th></tr></thead>
           <tbody>
           <?php foreach($games as $g):
-            $statusMap = ['open'=>['success','باز'],'closed'=>['warning','بسته'],'finished'=>['primary','پایان'],'cancelled'=>['secondary','لغو']];
-            [$sc, $sl] = $statusMap[$g->status] ?? ['secondary', $g->status];
+            [$statusLabel, $statusClass, $statusIcon] = $statusMeta($g->status ?? '');
+            $pool = (float)($g->total_pool ?? 0);
+            $ph = (float)($g->pool_home ?? 0);
+            $pd = (float)($g->pool_draw ?? 0);
+            $pa = (float)($g->pool_away ?? 0);
+            $homePct = $poolPct($ph, $pool);
+            $drawPct = $poolPct($pd, $pool);
+            $awayPct = $poolPct($pa, $pool);
           ?>
-          <tr>
-            <td class="text-muted" style="font-size:12px;"><?= e($g->id) ?></td>
-            <td>
-              <div class="fw-bold"><?= e($g->team_home) ?> <small class="text-muted">vs</small> <?= e($g->team_away) ?></div>
-              <small class="text-muted"><?= e($g->title) ?></small>
-            </td>
-            <td><span class="badge bg-secondary"><?= e($sportTypes[$g->sport_type] ?? $g->sport_type) ?></span></td>
-            <td style="font-size:12px;"><?= e(substr((string)($g->match_date ?? ''), 0, 16)) ?></td>
-            <td style="font-size:12px;"><?= e(substr((string)($g->bet_deadline ?? ''), 0, 16)) ?></td>
-            <td class="fw-bold text-success"><?= number_format((float)($g->total_pool ?? 0), 2) ?></td>
-            <td><?= number_format((int)($g->total_bets ?? 0)) ?></td>
-            <td><span class="badge bg-<?= $sc ?>"><?= $sl ?></span></td>
-            <td>
-              <?php if($g->result): ?>
-                <span class="badge bg-info"><?= ['home'=>'خانه','away'=>'مهمان','draw'=>'مساوی'][$g->result] ?? $g->result ?></span>
-                <?php if($g->winners_paid): ?><span class="badge bg-success ms-1">✓ پرداخت شده</span><?php endif; ?>
-              <?php else: ?><span class="text-muted">—</span><?php endif; ?>
-            </td>
-            <td>
-              <div class="d-flex gap-1">
-                <a href="<?= url("/admin/prediction/{$g->id}") ?>" class="btn btn-outline-info btn-sm" title="جزئیات">
-                  <span class="material-icons" style="font-size:15px;">visibility</span>
-                </a>
-                <?php if($g->status === 'open'): ?>
-                  <button class="btn btn-outline-warning btn-sm btn-close-betting" data-id="<?= (int)$g->id ?>" title="بستن شرط‌گیری">
-                    <span class="material-icons" style="font-size:15px;">lock</span>
-                  </button>
-                  <button class="btn btn-warning btn-sm btn-settle" data-id="<?= (int)$g->id ?>"
-                          data-home="<?= e($g->team_home) ?>" data-away="<?= e($g->team_away) ?>" title="ثبت نتیجه">
-                    <span class="material-icons" style="font-size:15px;">flag</span>
-                  </button>
-                  <button class="btn btn-danger btn-sm btn-cancel" data-id="<?= (int)$g->id ?>" title="لغو بازی">
-                    <span class="material-icons" style="font-size:15px;">cancel</span>
-                  </button>
-                <?php elseif($g->status === 'closed'): ?>
-                  <button class="btn btn-warning btn-sm btn-settle" data-id="<?= (int)$g->id ?>"
-                          data-home="<?= e($g->team_home) ?>" data-away="<?= e($g->team_away) ?>" title="ثبت نتیجه">
-                    <span class="material-icons" style="font-size:15px;">flag</span>
-                  </button>
-                <?php endif; ?>
-              </div>
-            </td>
-          </tr>
+            <tr>
+              <td class="pa-game-cell"><strong><?= $h($g->team_home) ?> <span>vs</span> <?= $h($g->team_away) ?></strong><small>#<?= (int)$g->id ?> · <?= $h($g->title) ?> · <?= $h($sportTypes[$g->sport_type] ?? $g->sport_type) ?></small></td>
+              <td><small>بازی: <?= $short($g->match_date ?? null) ?></small><small>مهلت: <?= $short($g->bet_deadline ?? null) ?></small></td>
+              <td><strong class="pa-green"><?= $money($pool, 4) ?></strong><small><?= $count($g->total_bets ?? 0) ?> شرکت‌کننده</small></td>
+              <td class="pa-dist-cell"><div class="pa-dist"><i class="home pa-pct-<?= $homePct ?>"></i><i class="draw pa-pct-<?= $drawPct ?>"></i><i class="away pa-pct-<?= $awayPct ?>"></i></div><small>میزبان <?= $homePct ?>٪ · مساوی <?= $drawPct ?>٪ · مهمان <?= $awayPct ?>٪</small></td>
+              <td><span class="pa-badge <?= e($statusClass) ?>"><span class="material-icons"><?= e($statusIcon) ?></span><?= e($statusLabel) ?></span></td>
+              <td><?php if($g->result): ?><span class="pa-badge pa-badge-info"><span class="material-icons">flag</span><?= e($resultMap[$g->result] ?? $g->result) ?></span><?php if($g->winners_paid): ?><span class="pa-badge pa-badge-ok"><span class="material-icons">task_alt</span>تسویه</span><?php endif; ?><?php else: ?><span class="pa-muted">—</span><?php endif; ?></td>
+              <td>
+                <div class="pa-actions">
+                  <a href="<?= e(url('/admin/prediction/' . (int)$g->id)) ?>" class="pa-icon-btn" title="جزئیات"><span class="material-icons">visibility</span></a>
+                  <?php if(in_array((string)$g->status, ['open','closed'], true)): ?>
+                    <?php if((string)$g->status === 'open'): ?><button type="button" class="pa-icon-btn warn" data-admin-action="close" data-url="<?= e(url('/admin/prediction/' . (int)$g->id . '/close-betting')) ?>" title="بستن پیش‌بینی"><span class="material-icons">lock</span></button><?php endif; ?>
+                    <button type="button" class="pa-icon-btn gold" data-admin-action="settle" data-url="<?= e(url('/admin/prediction/' . (int)$g->id . '/settle')) ?>" data-home="<?= $h($g->team_home) ?>" data-away="<?= $h($g->team_away) ?>" data-title="<?= $h($g->title) ?>" title="ثبت نتیجه و تسویه"><span class="material-icons">flag</span></button>
+                    <button type="button" class="pa-icon-btn danger" data-admin-action="cancel" data-url="<?= e(url('/admin/prediction/' . (int)$g->id . '/cancel')) ?>" title="لغو و برگشت کامل"><span class="material-icons">cancel</span></button>
+                  <?php endif; ?>
+                </div>
+              </td>
+            </tr>
           <?php endforeach; ?>
           </tbody>
         </table>
       </div>
-
-      <!-- Pagination -->
-      <?php if($totalPages > 1): ?>
-      <div class="d-flex justify-content-between align-items-center px-3 py-2 border-top">
-        <small class="text-muted">
-          نمایش <?= min($perPage, $total - ($page-1)*$perPage) ?> از <?= number_format($total) ?> بازی
-        </small>
-        <nav><ul class="pagination pagination-sm mb-0">
-          <?php for($p = 1; $p <= $totalPages; $p++): ?>
-            <li class="page-item <?= $p===$page?'active':'' ?>">
-              <a class="page-link" href="?<?= http_build_query(array_merge($filters, ['page'=>$p])) ?>"><?= $p ?></a>
-            </li>
+      <?php if(($totalPages ?? 1) > 1): ?>
+      <div class="pa-pagination">
+        <small>صفحه <?= $count($page ?? 1) ?> از <?= $count($totalPages ?? 1) ?></small>
+        <div>
+          <?php for($p = max(1, ($page ?? 1)-2); $p <= min((int)$totalPages, ($page ?? 1)+2); $p++): ?>
+            <a class="<?= $p===(int)($page ?? 1)?'active':'' ?>" href="?<?= e(http_build_query(array_merge($filters, ['page'=>$p]))) ?>"><?= $p ?></a>
           <?php endfor; ?>
-        </ul></nav>
-      </div>
-      <?php endif; ?>
-      <?php endif; ?>
-    </div>
-  </div>
-</div>
-
-<!-- Modal ثبت نتیجه -->
-<div class="modal fade" id="settleModal" tabindex="-1">
-  <div class="modal-dialog modal-sm">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h6 class="modal-title">ثبت نتیجه بازی</h6>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-      </div>
-      <div class="modal-body">
-        <p class="text-muted small mb-3" id="settleGameTitle"></p>
-        <div class="d-grid gap-2">
-          <button class="btn btn-outline-primary btn-result" data-result="home">
-            🏠 <span id="homeTeamLabel">خانه</span> برنده شد
-          </button>
-          <button class="btn btn-outline-secondary btn-result" data-result="draw">
-            🤝 مساوی
-          </button>
-          <button class="btn btn-outline-success btn-result" data-result="away">
-            ✈️ <span id="awayTeamLabel">مهمان</span> برنده شد
-          </button>
         </div>
-        <p class="text-danger small mt-2 mb-0">
-          <span class="material-icons" style="font-size:13px;vertical-align:middle;">warning</span>
-          این عملیات جوایز را به صورت خودکار پرداخت می‌کند و غیر قابل بازگشت است.
-        </p>
+      </div>
+      <?php endif; ?>
+    <?php endif; ?>
+  </section>
+</div>
+
+<div class="modal fade" id="predictionSettleModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content pa-modal">
+      <div class="modal-header"><h6 class="modal-title">ثبت نتیجه و تسویه</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <p class="pa-muted" id="paSettleTitle">—</p>
+        <div class="pa-result-buttons">
+          <button type="button" class="pa-btn pa-btn-ghost" data-result="home"><span class="material-icons">home</span><strong id="paHomeLabel">میزبان</strong> برنده شد</button>
+          <button type="button" class="pa-btn pa-btn-ghost" data-result="draw"><span class="material-icons">drag_handle</span> مساوی</button>
+          <button type="button" class="pa-btn pa-btn-ghost" data-result="away"><span class="material-icons">flight_takeoff</span><strong id="paAwayLabel">مهمان</strong> برنده شد</button>
+        </div>
+        <div class="pa-warning"><span class="material-icons">warning</span>بعد از تأیید، نگهداری مبالغ کامل/لغو می‌شود و پرداخت‌ها طبق قوانین جدید ثبت خواهد شد.</div>
       </div>
     </div>
   </div>
 </div>
-
-<script>
-let settleGameId = null;
-function csrf() { return document.querySelector('meta[name=csrf-token]')?.content ?? ''; }
-
-function showToast(msg, type='success') {
-  const el = document.createElement('div');
-  el.className = `alert alert-${type} position-fixed top-0 end-0 m-3`;
-  el.style.zIndex = 9999;
-  el.textContent = msg;
-  document.body.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
-}
-
-document.querySelectorAll('.btn-settle').forEach(btn => {
-  btn.addEventListener('click', function() {
-    settleGameId = this.dataset.id;
-    document.getElementById('settleGameTitle').textContent = `بازی #${settleGameId}`;
-    document.getElementById('homeTeamLabel').textContent = this.dataset.home;
-    document.getElementById('awayTeamLabel').textContent = this.dataset.away;
-    new bootstrap.Modal(document.getElementById('settleModal')).show();
-  });
-});
-
-document.querySelectorAll('.btn-result').forEach(btn => {
-  btn.addEventListener('click', function() {
-    if (!settleGameId) return;
-    if (!confirm('آیا مطمئن هستید؟ این عملیات جوایز را پرداخت می‌کند.')) return;
-
-    this.disabled = true;
-    const resultLabel = this.textContent.trim();
-
-    fetch(`/admin/prediction/${settleGameId}/settle`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
-      body: JSON.stringify({ result: this.dataset.result })
-    })
-    .then(r => r.json())
-    .then(d => {
-      bootstrap.Modal.getInstance(document.getElementById('settleModal'))?.hide();
-      showToast(d.message, d.success ? 'success' : 'danger');
-      if (d.success) setTimeout(() => location.reload(), 1500);
-    })
-    .catch(() => showToast('خطای شبکه', 'danger'))
-    .finally(() => this.disabled = false);
-  });
-});
-
-document.querySelectorAll('.btn-cancel').forEach(btn => {
-  btn.addEventListener('click', function() {
-    if (!confirm('لغو این بازی و برگشت وجه به همه شرط‌بندان؟')) return;
-    const id = this.dataset.id;
-    fetch(`/admin/prediction/${id}/cancel`, {
-      method: 'POST', headers: { 'X-CSRF-Token': csrf() }
-    })
-    .then(r => r.json())
-    .then(d => {
-      showToast(d.message, d.success ? 'success' : 'danger');
-      if (d.success) setTimeout(() => location.reload(), 1500);
-    });
-  });
-});
-
-document.querySelectorAll('.btn-close-betting').forEach(btn => {
-  btn.addEventListener('click', function() {
-    if (!confirm('شرط‌گیری این بازی بسته شود؟')) return;
-    const id = this.dataset.id;
-    fetch(`/admin/prediction/${id}/close-betting`, {
-      method: 'POST', headers: { 'X-CSRF-Token': csrf() }
-    })
-    .then(r => r.json())
-    .then(d => {
-      showToast(d.message, d.success ? 'success' : 'danger');
-      if (d.success) setTimeout(() => location.reload(), 1500);
-    });
-  });
-});
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/adminprediction.css') . '?v=' . e(config('app.version','1.0.0')) . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/predictionindex.js') . '?v=' . e(config('app.version','1.0.0')) . '"></script>';
+include view_path('layouts.admin');
+?>

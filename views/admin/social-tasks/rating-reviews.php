@@ -1,5 +1,7 @@
-<?php view('layouts.header', ['title' => $title]) ?>
-
+<?php
+$title = 'مدیریت';
+ob_start();
+?>
 <div class="container py-4">
     <div class="row mb-4">
         <div class="col-md-12">
@@ -46,7 +48,7 @@
                                 </span>
                             </td>
                             <td><?= h(substr($rating->comment, 0, 50)) ?>...</td>
-                            <td><?= date('Y-m-d H:i', strtotime($rating->created_at)) ?></td>
+                            <td><?= to_jalali($rating->created_at ?? null, 'Y/m/d H:i') ?: '—' ?></td>
                             <td>
                                 <a href="<?= url('/admin/social-task-reviews/' . $rating->id) ?>" class="btn btn-sm btn-info">
                                     مشاهده
@@ -73,7 +75,9 @@
                     <span class="page-link"><?= $page ?></span>
                 </li>
 
-                <?php if (count($ratings) > 29): ?>
+                <?php /* FIX-R13B: قبلاً «count($ratings) > 29» بود — با پر بودن دقیق صفحهٔ آخر،
+                       «بعدی» به یک صفحهٔ خالی می‌رفت (off-by-one). حالا با شمارش دقیق منتظرها */ ?>
+                <?php if ($page * 30 < (int)($stats['pending'] ?? count($ratings))): ?>
                     <li class="page-item">
                         <a class="page-link" href="<?= url('/admin/social-task-reviews?page=' . ($page + 1)) ?>">
                             بعدی
@@ -87,4 +91,9 @@
     <?php endif; ?>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+/* FIX-R13B: فوتر عمومی (layouts.footer) حذف شد — لایوت ادمین فوتر خودش را دارد
+   و این include باعث رندر دوبارهٔ فوتر مهمان داخل بدنهٔ پنل ادمین می‌شد */
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

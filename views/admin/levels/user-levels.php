@@ -1,6 +1,6 @@
 <?php
 $title = 'تاریخچه تغییرات سطح کاربران';
-$layout = 'admin';
+
 ob_start();
 $typeLabels = ['upgrade'=>'ارتقا','downgrade'=>'سقوط','purchase'=>'خرید','expire'=>'انقضا','admin'=>'ادمین','reset'=>'ریست'];
 $typeClasses = ['upgrade'=>'badge-success','downgrade'=>'badge-danger','purchase'=>'badge-info','expire'=>'badge-warning','admin'=>'badge-secondary','reset'=>'badge-secondary'];
@@ -10,7 +10,7 @@ $typeClasses = ['upgrade'=>'badge-success','downgrade'=>'badge-danger','purchase
     <div class="d-flex justify-content-between align-items-center">
         <h4 class="page-title mb-0"><i class="material-icons text-primary">history</i> تاریخچه تغییرات سطح</h4>
         <a href="<?= url('/admin/levels') ?>" class="btn btn-outline-secondary btn-sm">
-            <i class="material-icons" style="font-size:16px;vertical-align:middle;">arrow_forward</i> بازگشت
+            <i class="material-icons">arrow_forward</i> بازگشت
         </a>
     </div>
 </div>
@@ -51,11 +51,11 @@ $typeClasses = ['upgrade'=>'badge-success','downgrade'=>'badge-danger','purchase
 <div class="card mt-3 mb-4">
     <div class="card-header d-flex justify-content-between">
         <h6 class="card-title mb-0">تاریخچه</h6>
-        <span class="badge bg-info"><?= number_format($total) ?> رکورد</span>
+        <span class="badge bg-info"><?= fa_number(number_format($total)) ?> رکورد</span>
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-hover mb-0" style="font-size:12px;">
+            <table class="table table-hover mb-0">
                 <thead>
                     <tr><th>#</th><th>کاربر</th><th>از سطح</th><th>به سطح</th><th>نوع</th><th>دلیل</th><th>تاریخ</th></tr>
                 </thead>
@@ -67,15 +67,15 @@ $typeClasses = ['upgrade'=>'badge-success','downgrade'=>'badge-danger','purchase
                     <tr>
                         <td><?= (($page - 1) * 30) + $idx + 1 ?></td>
                         <td>
-                            <a href="<?= url('/admin/users/' . $h->user_id . '/edit') ?>" style="font-size:12px;">
+                            <a href="<?= url('/admin/users/' . $h->user_id . '/edit') ?>" class="aggr-cleaned">
                                 <?= e($h->user_name ?? '—') ?>
                             </a>
                         </td>
                         <td><?= e($h->from_level_name ?? $h->from_level ?? '—') ?></td>
                         <td><strong><?= e($h->to_level_name ?? $h->to_level) ?></strong></td>
                         <td><span class="badge <?= $typeClasses[$h->change_type] ?? '' ?>"><?= e($typeLabels[$h->change_type] ?? $h->change_type) ?></span></td>
-                        <td style="font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;"><?= e($h->reason ?? '—') ?></td>
-                        <td style="font-size:10px;"><?= to_jalali($h->created_at ?? '') ?></td>
+                        <td ><?= e($h->reason ?? '—') ?></td>
+                        <td ><?= to_jalali($h->created_at ?? '') ?></td>
                     </tr>
                     <?php endforeach; ?>
                     <?php endif; ?>
@@ -84,20 +84,19 @@ $typeClasses = ['upgrade'=>'badge-success','downgrade'=>'badge-danger','purchase
         </div>
     </div>
 
-    <?php if ($pages > 1): ?>
+    <?php
+    /* FIX-R27B: کلاه \min($pages,20) حذف شد (صفحات ۲۱+ دست‌نیافتنی بودند) → partial مشترک
+       (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). فیلترهای change_type/to_level/user_id توسط
+       fallback خودِ partial از GET فعلی (http_build_query) حفظ می‌شوند. */
+    $totalPages = (int)($pages ?? 1);
+    if ($totalPages > 1): ?>
     <div class="card-footer d-flex justify-content-center">
-        <nav><ul class="pagination pagination-sm mb-0">
-            <?php for ($i = 1; $i <= \min($pages, 20); $i++): ?>
-            <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                <a class="page-link" href="<?= url('/admin/levels/history?page=' . $i . '&change_type=' . e($filters['change_type'] ?? '') . '&to_level=' . e($filters['to_level'] ?? '') . '&user_id=' . e($filters['user_id'] ?? '')) ?>"><?= e($i) ?></a>
-            </li>
-            <?php endfor; ?>
-        </ul></nav>
+        <?php include view_path('partials.pagination'); ?>
     </div>
     <?php endif; ?>
 </div>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+include view_path('layouts.admin');
 ?>

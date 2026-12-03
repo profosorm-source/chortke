@@ -21,7 +21,7 @@ ob_start();
         ['label'=>'در انتظار',  'val'=>$execStats->soft_approved??0,  'color'=>'warning'],
         ['label'=>'رد',         'val'=>$execStats->rejected??0,       'color'=>'danger'],
         ['label'=>'فلگ‌شده',    'val'=>$execStats->flagged??0,        'color'=>'dark'],
-        ['label'=>'میانگین امتیاز','val'=>number_format($execStats->avg_score??0,1), 'color'=>'info'],
+        ['label'=>'میانگین امتیاز','val'=>fa_number(number_format($execStats->avg_score??0,1)), 'color'=>'info'],
     ] as $k): ?>
         <div class="col-6 col-md-2">
             <div class="card text-center p-3">
@@ -72,34 +72,47 @@ ob_start();
         <table class="table table-sm mb-0">
             <thead class="table-light">
                 <tr><th>#</th><th>اجراکننده</th><th>آگهی</th><th>پلتفرم</th>
-                    <th>Trust</th><th>امتیاز</th><th>Time</th><th>Behavior</th>
+                    <th>Trust</th><th>امتیاز</th><th>Time</th><th>Behavior</th><th>دوربین</th>
                     <th>تصمیم</th><th>فلگ</th><th>تاریخ</th><th></th></tr>
             </thead>
             <tbody>
             <?php if (empty($executions)): ?>
-                <tr><td colspan="12" class="text-center py-4 text-muted">موردی یافت نشد</td></tr>
+                <tr><td colspan="13" class="text-center py-4 text-muted">موردی یافت نشد</td></tr>
             <?php else: ?>
                 <?php foreach ($executions as $ex): ?>
                     <?php $d = $ex->decision ?? ''; ?>
                     <tr class="<?= $ex->flag_review ? 'table-warning' : '' ?>">
                         <td class="small text-muted"><?= (int)$ex->id ?></td>
-                        <td class="small"><?= e($ex->executor_name??'') ?></td>
+                        <td class="small"><?= e($ex->executor_name??'') ?>
+                            <?php if (in_array((int)($ex->executor_id ?? 0), $boostedUserIds ?? [], true)): ?>
+                              <span class="badge bg-danger" title="این اجرا با بوستِ پشتیبانی به صدر صف بررسی آمده است (FIX-X117)">بوست فعال</span>
+                            <?php endif; ?>
+                        </td>
                         <td class="small"><?= e(mb_substr($ex->ad_title??'',0,25)) ?></td>
                         <td><span class="badge bg-info text-dark"><?= e($ex->platform??'') ?></span></td>
                         <td><span class="badge bg-<?= ($ex->trust_score??50)>=60?'success':(($ex->trust_score??50)>=40?'warning':'danger') ?>"><?= (int)($ex->trust_score??50) ?></span></td>
-                        <td class="fw-bold text-<?= ($ex->task_score??0)>=70?'success':(($ex->task_score??0)>=40?'warning':'danger') ?>">
-                            <?= number_format($ex->task_score??0,1) ?>
+                        <?php /* 🎯 D4: آستانهٔ رنگ سبز هم‌گام با AUTO_APPROVE_SCORE=60 */ ?>
+                        <td class="fw-bold text-<?= ($ex->task_score??0)>=60?'success':(($ex->task_score??0)>=40?'warning':'danger') ?>">
+                            <?= fa_number(number_format($ex->task_score??0,1)) ?>
                         </td>
                         <td class="small"><?= (int)($ex->time_score??0) ?></td>
                         <td class="small"><?= (int)($ex->behavior_score??0) ?></td>
+                        <?php /* 🎯 D1: حکم آخرین رکورد completed وریفایر دوربین همین اجرا */ ?>
+                        <td>
+                            <?php $cvd = str_value($ex->camera_verdict ?? ''); ?>
+                            <?php if ($cvd === 'pass'): ?><span class="badge bg-success" title="حکم وریفایر سروری">pass</span>
+                            <?php elseif ($cvd === 'weak'): ?><span class="badge bg-warning text-dark" title="حکم وریفایر سروری">weak</span>
+                            <?php elseif ($cvd !== ''): ?><span class="badge bg-danger" title="حکم وریفایر سروری"><?= e($cvd) ?></span>
+                            <?php else: ?><span class="text-muted small">—</span><?php endif; ?>
+                        </td>
                         <td><span class="badge bg-<?= $d==='approved'?'success':($d==='rejected'?'danger':'warning') ?>">
                             <?= $d==='approved'?'تأیید':($d==='rejected'?'رد':'انتظار') ?>
                         </span></td>
                         <td><?= $ex->flag_review ? '<span class="badge bg-danger">⚑</span>' : '' ?></td>
-                        <td class="small text-muted"><?= e(substr($ex->created_at??'',0,10)) ?></td>
+                        <td class="small text-muted"><?= to_jalali($ex->created_at ?? null, 'Y/m/d') ?: '—' ?></td>
                         <td><a href="<?= url('/admin/social-executions/'.(int)$ex->id) ?>"
                                class="btn btn-outline-secondary btn-sm">
-                            <i class="material-icons" style="font-size:14px;">open_in_new</i>
+                            <i class="material-icons">open_in_new</i>
                         </a></td>
                     </tr>
                 <?php endforeach; ?>
@@ -109,12 +122,19 @@ ob_start();
     </div>
 </div>
 
-<?php if ($totalPages > 1): ?>
+<?php
+/* FIX-R28C: pager دست‌ساز btn-sm (حلقهٔ for روی همهٔ صفحات) حذف شد → partial مشترک
+   (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). دقیقاً مثل قبل: فقط فیلترهای غیرخالی
+   decision/platform/flag/search با array_filter در URL می‌مانند ($pageUrl کلوژر، base url()). */
+$totalPages = (int)($totalPages ?? 1);
+if ($totalPages > 1):
+    $pgFilters = is_array($filters ?? null) ? $filters : [];
+    $pageUrl   = static function (int $i) use ($pgFilters): string {
+        return url('/admin/social-executions') . '?' . http_build_query(array_filter(array_merge($pgFilters, ['page' => $i])));
+    };
+?>
     <div class="d-flex gap-1 mt-3 flex-wrap">
-        <?php for ($i=1; $i<=$totalPages; $i++): ?>
-            <a href="?page=<?= $i ?>&<?= http_build_query(array_filter($filters)) ?>"
-               class="btn btn-sm <?= $i===$page?'btn-primary':'btn-outline-secondary' ?>"><?= $i ?></a>
-        <?php endfor; ?>
+        <?php include view_path('partials.pagination'); ?>
     </div>
 <?php endif; ?>
 <?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

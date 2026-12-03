@@ -1,4 +1,5 @@
-<?php $title = 'ایجاد دوره قرعه‌کشی'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'ایجاد دوره قرعه‌کشی';  ob_start(); ?>
+<div id="lotteryRoot" data-base="<?= url('/admin/lottery') ?>" data-store="<?= url('/admin/lottery/store') ?>"></div>
 
 <div class="content-header">
     <h4><i class="material-icons">add_circle</i> ایجاد دوره جدید</h4>
@@ -7,7 +8,10 @@
 
 <div class="card">
     <div class="card-body">
-        <form id="roundForm">
+        <!-- FIX-X24: novalidate تا اعتبارسنجی فارسیِ سفارشی (lottery.js) همیشه اجرا شود؛
+             پیام‌های native مرورگر بدون کنترل ما هستند و در برخی سناریوها submit را بی‌اثر می‌کردند. -->
+        <form id="roundForm" novalidate>
+  <input type="hidden" name="_csrf_token" value="<?= csrf_token() ?>">
             <div class="form-row">
                 <div class="form-group col-md-6">
                     <label>عنوان دوره <span class="text-danger">*</span></label>
@@ -27,8 +31,9 @@
             </div>
             <div class="form-row">
                 <div class="form-group col-md-3">
-                    <label>هزینه ورود</label>
-                    <input type="number" name="entry_fee" class="form-control" value="0" min="0" step="0.01">
+                    <label>هزینه ورود <span class="text-danger">*</span></label>
+                    <!-- FIX-X24b: پیش‌فرض 0 دورهٔ مرده می‌ساخت (شرکت با بلیط ۰ رد می‌شود) -->
+                    <input type="number" name="entry_fee" class="form-control" value="10000" min="1" step="0.01" required>
                 </div>
                 <div class="form-group col-md-3">
                     <label>ارز</label>
@@ -43,7 +48,8 @@
                 </div>
                 <div class="form-group col-md-3">
                     <label>توضیح جایزه</label>
-                    <input type="text" name="prize_description" class="form-control" placeholder="مثال: 500 هزار تومان نقدی">
+                    <!-- FIX-CYB (بچ تومان): مثالِ توضیح جایزه با ارز فعال دورهٔ جدید (currency_mode) -->
+                    <input type="text" name="prize_description" class="form-control" placeholder="مثال: 500 <?= function_exists('currency_label') ? currency_label() : 'تومان' ?> نقدی">
                 </div>
             </div>
             <div class="form-row">
@@ -56,6 +62,10 @@
                     <input type="datetime-local" name="end_date" class="form-control" required>
                 </div>
             </div>
+            <small class="form-text text-muted mb-2">
+                <i class="material-icons" style="vertical-align:middle;font-size:14px;">info</i>
+                اگر تاریخ‌ها را خالی بگذارید، شروع (یک ساعت بعد) و پایان (بر اساس «مدت») به‌صورت خودکار پر می‌شوند.
+            </small>
             <button type="submit" class="btn btn-primary" id="submitBtn">
                 <i class="material-icons">save</i> ایجاد دوره
             </button>
@@ -63,29 +73,7 @@
     </div>
 </div>
 
-<script>
-document.getElementById('roundForm').addEventListener('submit', function(e) {
-    e.preventDefault();
-    const btn = document.getElementById('submitBtn');
-    btn.disabled = true;
-    const fd = new FormData(this);
-    const data = {};
-    fd.forEach((v, k) => { if (v) data[k] = v; });
 
-    fetch('<?= url('/admin/lottery/store') ?>', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '<?= csrf_token() ?>' },
-        body: JSON.stringify(data)
-    }).then(r => r.json()).then(res => {
-        if (res.success) {
-            notyf.success(res.message);
-            setTimeout(() => window.location.href = '<?= url('/admin/lottery') ?>', 1500);
-        } else {
-            notyf.error(res.message || 'خطا');
-            btn.disabled = false;
-        }
-    }).catch(() => { notyf.error('خطا'); btn.disabled = false; });
-});
-</script>
 
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/lottery.js') . '"></script>';
+include view_path('layouts.admin'); ?>

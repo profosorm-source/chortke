@@ -5,7 +5,11 @@ $behaviorData = $behaviorData ?? [];
 $trustScore   = $trustScore   ?? 50;
 $restriction  = $restriction  ?? ['level'=>'clean'];
 ob_start();
-if (!$exec) { redirect(url('/admin/social-executions')); exit; }
+?>
+<div id="socialTasksRoot" data-tasks-base="<?= url('/admin/social-tasks') ?>" data-executions-base="<?= url('/admin/social-executions') ?>" data-trust-base="<?= url('/admin/social-trust/user') ?>" data-exec-id="<?= (int)$exec->id ?>"></div>
+<?php
+// FIX-R27-C: گارد null + redirect + فلش به کنترلر منتقل شد (SocialTaskController::executionShow) —
+// ویو دیگر هرگز با $exec تهی رندر نمی‌شود؛ پس data-root بالا با (int)$exec->id امن است.
 $d = $exec->decision ?? '';
 ?>
 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -48,7 +52,7 @@ $d = $exec->decision ?? '';
                     </span>
                 </div>
                 <?php foreach ([
-                    'Task Score'       => number_format($exec->task_score??0,1),
+                    'Task Score'       => fa_number(number_format($exec->task_score??0,1)),
                     'Time Score'       => (int)($exec->time_score??0),
                     'Interaction Score'=> (int)($exec->interaction_score??0),
                     'Behavior Score'   => (int)($exec->behavior_score??0),
@@ -97,6 +101,110 @@ $d = $exec->decision ?? '';
     </div>
 </div>
 
+<?php
+// 🎯 D1 (تصمیم مالک ۲۰۲۶-۱۰-۲۶): کارت «حکم دوربین (وریفایر سروری)» —
+// نمایش verdict/امتیاز/spot/attestation آخرین رکورد وریفایر همین اجرا.
+$camera            = $camera ?? null;
+$cameraContribution    = $cameraContribution ?? null;
+$cameraContributionCap = $cameraContributionCap ?? null;
+$serverAnalysis = [];
+if ($camera && !empty($camera->server_analysis)) {
+    $decodedAnalysis = json_decode((string)$camera->server_analysis, true);
+    $serverAnalysis = is_array($decodedAnalysis) ? $decodedAnalysis : [];
+}
+$verdictValue = str_value($camera->server_verdict ?? '');
+?>
+<?php if ($camera !== null): ?>
+<div class="card mb-4">
+    <div class="card-header fw-bold d-flex justify-content-between align-items-center">
+        <span>حکم دوربین (وریفایر سروری)</span>
+        <span class="text-muted small">آخرین رکورد #<?= (int)$camera->id ?> — <?= e(to_jalali($camera->created_at ?? null, 'Y/m/d H:i') ?: '—') ?></span>
+    </div>
+    <div class="card-body small">
+        <div class="row g-4">
+            <div class="col-md-4">
+                <div class="mb-3 text-center">
+                    <?php if ($verdictValue === 'pass'): ?>
+                        <span class="badge fs-4 bg-success">تأیید (pass)</span>
+                    <?php elseif ($verdictValue === 'weak'): ?>
+                        <span class="badge fs-4 bg-warning text-dark">ضعیف (weak)</span>
+                    <?php elseif ($verdictValue === 'fail'): ?>
+                        <span class="badge fs-4 bg-danger">رد (fail)</span>
+                    <?php else: ?>
+                        <span class="badge fs-4 bg-secondary">بدون حکم (<?= e(str_value($camera->status ?? '—')) ?>)</span>
+                    <?php endif; ?>
+                </div>
+                <?php foreach ([
+                    'وضعیت رکورد'  => e(str_value($camera->status ?? '—')),
+                    'امتیاز سرور'  => $camera->server_score !== null ? fa_number(number_format((float)$camera->server_score, 1)) : '—',
+                    'امتیاز کلاینت (ادعایی)' => $camera->camera_score !== null ? fa_number(number_format((float)$camera->camera_score, 1)) : '—',
+                    'تعداد فریم'   => fa_number((string)(int)($camera->frame_count ?? 0)),
+                ] as $label => $val): ?>
+                    <div class="d-flex justify-content-between border-bottom py-1">
+                        <span class="text-muted"><?= $label ?></span>
+                        <span><?= $val ?></span>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <div class="col-md-4">
+                <?php $spotBadge = match (str_value($camera->spot_check_status ?? '')) {
+                    'match' => '<span class="badge bg-success">هم‌خوان (match)</span>',
+                    'fail'  => '<span class="badge bg-danger">ناهم‌خوان/خراب</span>',
+                    default => '<span class="text-muted">—</span>',
+                }; ?>
+                <?php foreach ([
+                    'نمونه‌گیری spot' => ((int)($camera->spot_required ?? 0) === 1)
+                        ? '<span class="badge bg-info text-dark">لازم بود</span>'
+                        : '<span class="text-muted">نمونه نشد</span>',
+                    'رضایت کاربر'    => ((int)($camera->spot_consent ?? 0) === 1)
+                        ? '<span class="badge bg-success">داده شد</span>'
+                        : '<span class="badge bg-secondary">نداده</span>',
+                    'نتیجه spot'     => $spotBadge,
+                    'attestation'    => e(str_value($camera->attestation_status ?? '—')) ?: '—',
+                    'nonce مصرف‌شده' => $camera->nonce_consumed_at ? '<span class="badge bg-success">بله</span>' : '<span class="badge bg-secondary">خیر</span>',
+                ] as $label => $val): ?>
+                    <div class="d-flex justify-content-between border-bottom py-1">
+                        <span class="text-muted"><?= $label ?></span>
+                        <span><?= $val ?></span>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <div class="col-md-4">
+                <?php $contributionShown = $cameraContribution !== null
+                    ? fa_number(number_format((float)$cameraContribution, 2)) . ($cameraContributionCap !== null ? ' <span class="text-muted">(سقف ' . fa_number((string)(int)$cameraContributionCap) . ')</span>' : '')
+                    : '—'; ?>
+                <?php foreach ([
+                    'سهم مؤثر در نمره' => $contributionShown,
+                    'زمان حکم'         => e(to_jalali($camera->completed_at ?? null, 'Y/m/d H:i') ?: '—'),
+                    'انقضای چالش'      => e(to_jalali($camera->expires_at ?? null, 'Y/m/d H:i') ?: '—'),
+                    'روش'              => e(str_value($camera->method ?? '—')),
+                ] as $label => $val): ?>
+                    <div class="d-flex justify-content-between border-bottom py-1">
+                        <span class="text-muted"><?= $label ?></span>
+                        <span><?= $val ?></span>
+                    </div>
+                <?php endforeach; ?>
+                <div class="text-muted mt-2">سهم مؤثر فقط با حکم pass سروری و با سقفِ تنظیمی به نمرهٔ نهایی می‌نشیند (گیت fail-closed).</div>
+            </div>
+        </div>
+        <?php if (!empty($serverAnalysis['findings']) && is_array($serverAnalysis['findings'])): ?>
+            <hr>
+            <div class="text-muted mb-1">یافته‌های تحلیل سرور (server findings):</div>
+            <div class="d-flex flex-wrap gap-1">
+                <?php foreach ($serverAnalysis['findings'] as $finding): ?>
+                    <span class="badge bg-light text-dark border"><?= e(str_value($finding)) ?></span>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </div>
+</div>
+<?php elseif (str_value($exec->verification_method ?? '') === 'mobile_camera'): ?>
+<div class="alert alert-warning small mb-4">
+    این اجرا با روش «دوربین موبایل» ثبت شده اما هیچ رکورد وریفایر دوربینی برای آن یافت نشد —
+    برای بررسی، جداول <code>social_camera_requests</code> را کنترل کنید.
+</div>
+<?php endif; ?>
+
 <!-- Behavior Data -->
 <?php if (!empty($behaviorData)): ?>
 <div class="card">
@@ -118,28 +226,7 @@ $d = $exec->decision ?? '';
 </div>
 <?php endif; ?>
 
-<script>
-const csrf  = '<?= csrf_token() ?>';
-const execId = <?= (int)$exec->id ?>;
 
-function adminPost(url, body={}) {
-    return fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)}).then(r=>r.json());
-}
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/socialtasks.js') . '"></script>';
+include view_path('layouts.admin'); ?>
 
-document.getElementById('btn-override').addEventListener('click', async function() {
-    const decision = document.getElementById('override-decision').value;
-    const reason   = document.getElementById('override-reason').value.trim();
-    if (!reason) { alert('دلیل الزامی است'); return; }
-    this.disabled = true;
-    const d = await adminPost(`<?= url('/admin/social-executions') ?>/${execId}/override`, {decision, reason});
-    d.success ? (alert(d.message), location.reload()) : (alert(d.message), this.disabled = false);
-});
-
-document.getElementById('btn-flag').addEventListener('click', async function() {
-    const note = document.getElementById('flag-note').value.trim();
-    this.disabled = true;
-    const d = await adminPost(`<?= url('/admin/social-executions') ?>/${execId}/flag`, {note});
-    d.success ? (alert('فلگ شد'), location.reload()) : (alert(d.message), this.disabled = false);
-});
-</script>
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

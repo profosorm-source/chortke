@@ -1,5 +1,5 @@
 <?php
-$layout = 'admin';
+
 $stats  = $stats ?? (object)[];
 ob_start();
 ?>
@@ -17,15 +17,15 @@ ob_start();
         ['عنوان'=>'اجراهای تأیید شده',   'val'=>$stats->approved_execs??0,    'icon'=>'done_all',      'color'=>'success'],
         ['عنوان'=>'اجراهای رد شده',      'val'=>$stats->rejected_execs??0,    'icon'=>'cancel',        'color'=>'danger'],
         ['عنوان'=>'فلگ‌شده',             'val'=>$stats->flagged_execs??0,     'icon'=>'flag',          'color'=>'dark'],
-        ['عنوان'=>'میانگین امتیاز تسک',  'val'=>number_format($stats->avg_score??0,1),'icon'=>'star', 'color'=>'info'],
+        ['عنوان'=>'میانگین امتیاز تسک',  'val'=>fa_number(number_format($stats->avg_score??0,1)),'icon'=>'star', 'color'=>'info'],
         ['عنوان'=>'کاربران Trust پایین', 'val'=>$stats->low_trust_users??0,   'icon'=>'person_off',    'color'=>'danger'],
-        ['عنوان'=>'میانگین Trust',       'val'=>number_format($stats->avg_trust??0,1),'icon'=>'verified_user','color'=>'success'],
+        ['عنوان'=>'میانگین Trust',       'val'=>fa_number(number_format($stats->avg_trust??0,1)),'icon'=>'verified_user','color'=>'success'],
     ]; ?>
     <?php foreach ($cards as $c): ?>
         <div class="col-6 col-md-3">
             <div class="card p-3">
                 <div class="d-flex align-items-center gap-3">
-                    <i class="material-icons text-<?= $c['color'] ?>" style="font-size:32px;"><?= $c['icon'] ?></i>
+                    <i class="material-icons text-<?= $c['color'] ?>"><?= $c['icon'] ?></i>
                     <div>
                         <div class="text-muted small"><?= $c['عنوان'] ?></div>
                         <div class="fw-bold fs-5 text-<?= $c['color'] ?>"><?= $c['val'] ?></div>

@@ -2,57 +2,70 @@
 /**
  * آمار پیام‌های سیستمی
  */
+$title = 'آمار نظارت پیام‌ها'; /* 🛡️ FIX-T30-41: عنوان معنادار به‌جای «مدیریت» عمومی */
+ob_start();
 ?>
 
-<div class="container mx-auto px-4 py-8">
-    <div class="max-w-6xl mx-auto">
-        <div class="bg-white rounded-lg shadow-sm border p-6 mb-6">
-            <div class="flex justify-between items-center">
-                <div>
-                    <h1 class="text-2xl font-bold text-gray-900">آمار پیام‌ها</h1>
-                    <p class="text-gray-600 mt-1">شاخص‌های کلیدی پیام‌رسانی کاربران</p>
-                </div>
-                <a href="/admin/messages/reports" class="text-blue-600 hover:text-blue-800">بازگشت به گزارش‌ها</a>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-            <div class="bg-white rounded-lg shadow-sm border p-6">
-                <p class="text-sm text-gray-600">تمام پیام‌ها</p>
-                <p class="text-3xl font-bold text-gray-900 mt-3"><?php echo $stats['total_messages']; ?></p>
-            </div>
-            <div class="bg-white rounded-lg shadow-sm border p-6">
-                <p class="text-sm text-gray-600">گزارش‌های پیام</p>
-                <p class="text-3xl font-bold text-gray-900 mt-3"><?php echo $stats['total_reports']; ?></p>
-            </div>
-            <div class="bg-white rounded-lg shadow-sm border p-6">
-                <p class="text-sm text-gray-600">گزارش‌های در انتظار</p>
-                <p class="text-3xl font-bold text-gray-900 mt-3"><?php echo $stats['pending_reports']; ?></p>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="bg-white rounded-lg shadow-sm border p-6">
-                <h2 class="text-lg font-semibold text-gray-900 mb-4">مسدودهای فعلی</h2>
-                <p class="text-sm text-gray-600">تعداد کاربران مسدود شده تاکنون: <?php echo $stats['total_blocks']; ?></p>
-                <p class="text-sm text-gray-600 mt-2">پیام‌های امروز: <?php echo $stats['today_messages']; ?></p>
-                <p class="text-sm text-gray-600">گزارش‌های امروز: <?php echo $stats['today_reports']; ?></p>
-            </div>
-            <div class="bg-white rounded-lg shadow-sm border p-6">
-                <h2 class="text-lg font-semibold text-gray-900 mb-4">برترین گزارش‌دهندگان</h2>
-                <?php if (empty($top_reporters)): ?>
-                    <p class="text-sm text-gray-500">هیچ گزارشی ثبت نشده است.</p>
-                <?php else: ?>
-                    <ul class="space-y-3 text-sm text-gray-700">
-                        <?php foreach ($top_reporters as $reporter): ?>
-                            <li class="flex justify-between">
-                                <span><?php echo e($reporter['name']); ?></span>
-                                <span class="font-semibold"><?php echo $reporter->count; ?></span>
-                            </li>
-                        <?php endforeach; ?>
-                    </ul>
-                <?php endif; ?>
-            </div>
+<div class="bx-page-header">
+    <div class="bx-page-header__left">
+        <div class="bx-page-header__icon bx-page-header__icon--blue"><i class="material-icons">bar_chart</i></div>
+        <div>
+            <h1 class="bx-page-header__title">آمار پیام‌ها</h1>
+            <p class="bx-page-header__sub">شاخص‌های کلیدی پیام‌رسانی کاربران</p>
         </div>
     </div>
+    <div class="bx-page-header__actions">
+        <a href="<?= url('/admin/messages/reports') ?>" class="bx-btn bx-btn--secondary bx-btn--sm"><i class="material-icons">arrow_back</i>بازگشت به گزارش‌ها</a>
+    </div>
 </div>
+
+<div class="bx-stats-row" style="grid-template-columns:repeat(3,1fr);">
+    <div class="bx-stat bx-stat--gold">
+        <div class="bx-stat__icon"><i class="material-icons">chat_bubble</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)$stats['total_messages'])); ?></span><span class="bx-stat__lbl">تمام پیام‌ها</span></div>
+    </div>
+    <div class="bx-stat bx-stat--orange">
+        <div class="bx-stat__icon"><i class="material-icons">flag</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)$stats['total_reports'])); ?></span><span class="bx-stat__lbl">گزارش‌های پیام</span></div>
+    </div>
+    <div class="bx-stat bx-stat--red">
+        <div class="bx-stat__icon"><i class="material-icons">pending_actions</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)$stats['pending_reports'])); ?></span><span class="bx-stat__lbl">گزارش‌های در انتظار</span></div>
+    </div>
+</div>
+
+<div class="bx-info-card">
+    <div class="bx-info-card__header"><i class="material-icons">block</i><h6>مسدودهای فعلی</h6></div>
+    <div class="bx-info-card__body" style="padding:0;">
+        <div class="bx-info-row bx-info-row--padded"><span class="bx-info-row__label">تعداد کاربران مسدود شده تاکنون</span><span class="bx-td-amount"><?php echo fa_number(number_format((int)$stats['total_blocks'])); ?></span></div>
+        <div class="bx-info-row bx-info-row--padded"><span class="bx-info-row__label">پیام‌های امروز</span><span class="bx-td-amount"><?php echo fa_number(number_format((int)$stats['today_messages'])); ?></span></div>
+        <div class="bx-info-row bx-info-row--padded"><span class="bx-info-row__label">گزارش‌های امروز</span><span class="bx-td-amount"><?php echo fa_number(number_format((int)$stats['today_reports'])); ?></span></div>
+    </div>
+</div>
+
+<div class="bx-info-card">
+    <div class="bx-info-card__header"><i class="material-icons">leaderboard</i><h6>برترین گزارش‌دهندگان</h6></div>
+    <div class="bx-info-card__body" style="padding:0;">
+        <?php if (empty($top_reporters)): ?>
+            <p style="padding:18px;">هیچ گزارشی ثبت نشده است.</p>
+        <?php else: ?>
+            <ul>
+                <?php foreach ($top_reporters as $reporter): ?>
+                    <!-- FIX-X30: ردیف‌ها آرایه‌اند (PDO::FETCH_ASSOC) با کلید full_name/count؛
+                         دسترسی ترکیبی $reporter['name'] + $reporter->count هر دو غلط بود →
+                         «برترین گزارش‌دهندگان» همیشه نام خالی و شمارش رد می‌داد. -->
+                    <li class="bx-info-row bx-info-row--padded">
+                        <span><?php echo e($reporter['full_name'] ?? '—'); ?></span>
+                        <span class="bx-td-amount"><?php echo (int)($reporter['count'] ?? 0); ?></span>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+    </div>
+</div>
+
+<?php
+$content = ob_get_clean();
+
+include view_path('layouts.admin');
+?>

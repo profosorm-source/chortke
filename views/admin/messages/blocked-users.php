@@ -2,63 +2,74 @@
 /**
  * لیست کاربران مسدود
  */
+$title = 'کاربران مسدودشده'; /* 🛡️ FIX-T30-41: عنوان معنادار به‌جای «مدیریت» عمومی */
+ob_start();
 ?>
 
-<div class="container mx-auto px-4 py-8">
-    <div class="max-w-6xl mx-auto">
-        <div class="bg-white rounded-lg shadow-sm border p-6 mb-6">
-            <div class="flex justify-between items-center">
-                <div>
-                    <h1 class="text-2xl font-bold text-gray-900">کاربران مسدود</h1>
-                    <p class="text-gray-600 mt-1">مدیریت بین کاربران و بررسی بلاک‌ها</p>
-                </div>
-                <a href="/admin/messages/reports" class="text-blue-600 hover:text-blue-800">بازگشت به گزارش‌ها</a>
-            </div>
+<div class="bx-page-header">
+    <div class="bx-page-header__left">
+        <div class="bx-page-header__icon bx-page-header__icon--red"><i class="material-icons">block</i></div>
+        <div>
+            <h1 class="bx-page-header__title">کاربران مسدود</h1>
+            <p class="bx-page-header__sub">مدیریت بین کاربران و بررسی بلاک‌ها</p>
         </div>
-
-        <div class="bg-white rounded-lg shadow-sm border overflow-hidden">
-            <table class="w-full text-right">
-                <thead class="bg-gray-50 border-b">
-                    <tr>
-                        <th class="px-6 py-3 text-sm font-semibold text-gray-900">#</th>
-                        <th class="px-6 py-3 text-sm font-semibold text-gray-900">مسدود کننده</th>
-                        <th class="px-6 py-3 text-sm font-semibold text-gray-900">مسدود شده</th>
-                        <th class="px-6 py-3 text-sm font-semibold text-gray-900">دلیل</th>
-                        <th class="px-6 py-3 text-sm font-semibold text-gray-900">تاریخ</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y">
-                    <?php if (empty($blocked)): ?>
-                        <tr>
-                            <td colspan="5" class="px-6 py-8 text-center text-gray-500">هیچ رکوردی یافت نشد.</td>
-                        </tr>
-                    <?php else: ?>
-                        <?php foreach ($blocked as $item): ?>
-                            <tr class="hover:bg-gray-50">
-                                <td class="px-6 py-4 text-sm text-gray-900"><?php echo $item['id']; ?></td>
-                                <td class="px-6 py-4 text-sm text-gray-900"><?php echo e($item['blocker_name']); ?></td>
-                                <td class="px-6 py-4 text-sm text-gray-900"><?php echo e($item['blocked_name']); ?></td>
-                                <td class="px-6 py-4 text-sm text-gray-700"><?php echo e($item['reason']); ?></td>
-                                <td class="px-6 py-4 text-sm text-gray-500"><?php echo format_time($item['created_at']); ?></td>
-                            </tr>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
-                </tbody>
-            </table>
-        </div>
-
-        <?php if ($total_pages > 1): ?>
-            <div class="mt-6 flex justify-center gap-2">
-                <?php if ($page > 1): ?>
-                    <a href="?page=<?php echo $page - 1; ?>" class="px-3 py-2 border rounded-lg hover:bg-gray-50">قبلی</a>
-                <?php endif; ?>
-                <?php for ($i = 1; $i <= $total_pages; $i++): ?>
-                    <a href="?page=<?php echo $i; ?>" class="px-3 py-2 border rounded-lg <?php echo $i === $page ? 'bg-blue-600 text-white' : 'hover:bg-gray-50'; ?>"><?php echo $i; ?></a>
-                <?php endfor; ?>
-                <?php if ($page < $total_pages): ?>
-                    <a href="?page=<?php echo $page + 1; ?>" class="px-3 py-2 border rounded-lg hover:bg-gray-50">بعدی</a>
-                <?php endif; ?>
-            </div>
-        <?php endif; ?>
+    </div>
+    <div class="bx-page-header__actions">
+        <a href="<?= url('/admin/messages/reports') ?>" class="bx-btn bx-btn--secondary bx-btn--sm"><i class="material-icons">arrow_back</i>بازگشت به گزارش‌ها</a>
     </div>
 </div>
+
+<div class="bx-table-card">
+    <div class="bx-table-card__header"><h3><i class="material-icons">block</i>لیست بلاک‌ها</h3></div>
+    <div class="bx-table-wrap">
+        <table class="bx-table">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>مسدود کننده</th>
+                    <th>مسدود شده</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php if (empty($blocked)): ?>
+                    <tr><td colspan="3"><?php $__bkTitle = $title ?? null; $icon = 'block'; $title = 'هیچ رکوردی یافت نشد'; $text = 'در حال حاضر کاربر مسدودی برای نمایش وجود ندارد.'; include view_path('partials.empty-state'); $title = $__bkTitle; ?></td></tr>
+                <?php else: ?>
+                    <?php
+                    // 🛡️ FIX-M27P-04 (N23 — بستن پنل مدرسیون پیام، راند ۴۷):
+                    // ستون‌های id/reason/created_at قبلاً خوانده می‌شدند ولی نه در
+                    // کوئری getBlockedUsers انتخاب می‌شوند و نه در جدول user_blocks
+                    // (PK ترکیبی blocker_id+blocked_id) وجود دارند؛ جدول اکنون فقط
+                    // ستون‌هایی را نشان می‌دهد که واقعاً هست. ایمیل‌ها از لایهٔ
+                    // سرویس redact شده‌اند (MEDIUM-08 + FIX-M27P-04).
+                    $rowNum = ((int)($page ?? 1) - 1) * (int)($per_page ?? 20) + 1;
+                    ?>
+                    <?php foreach ($blocked as $item): ?>
+                        <tr>
+                            <td><span class="bx-td-num"><?php echo (int)$rowNum++; ?></span></td>
+                            <td>
+                                <div class="bx-user-info">
+                                    <strong><?php echo e($item['blocker_name'] ?? ''); ?></strong>
+                                    <small>#<?php echo (int)($item['blocker_id'] ?? 0); ?> · <?php echo e($item['blocker_email'] ?? ''); ?></small>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="bx-user-info">
+                                    <strong><?php echo e($item['blocked_name'] ?? ''); ?></strong>
+                                    <small>#<?php echo (int)($item['blocked_id'] ?? 0); ?> · <?php echo e($item['blocked_email'] ?? ''); ?></small>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<?php if ((int)($total_pages ?? 1) > 1): $totalPages = (int)($total_pages ?? 1); include view_path('partials.pagination'); endif; ?>
+
+<?php
+$content = ob_get_clean();
+
+include view_path('layouts.admin');
+?>

@@ -1,4 +1,4 @@
-<?php $title = 'مدیریت قرعه‌کشی'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'مدیریت قرعه‌کشی';  ob_start(); ?>
 
 <div class="content-header">
     <h4><i class="material-icons">casino</i> مدیریت قرعه‌کشی</h4>
@@ -29,7 +29,7 @@
     <div class="stat-card stat-purple">
         <div class="stat-info">
             <span class="stat-label">کل جوایز</span>
-            <span class="stat-value"><?= number_format($stats->total_prizes ?? 0) ?></span>
+            <span class="stat-value"><?= fa_number(number_format($stats->total_prizes ?? 0)) ?></span>
         </div>
     </div>
 </div>
@@ -65,7 +65,7 @@
                     <tr>
                         <td><?= e($r->id) ?></td>
                         <td><a href="<?= url('/admin/lottery/' . $r->id) ?>"><?= e($r->title) ?></a></td>
-                        <td><?= number_format($r->prize_amount) ?></td>
+                        <td><?= fa_number(number_format($r->prize_amount)) ?></td>
                         <td><?= e($pCount) ?></td>
                         <td><span class="badge <?= e($sl[1]) ?>"><?= e($sl[0]) ?></span></td>
                         <td><?= e($r->winner_name ?? '-') ?></td>
@@ -84,4 +84,4 @@
     </div>
 </div>
 
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

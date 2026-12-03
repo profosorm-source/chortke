@@ -1,6 +1,6 @@
-<?php $title = 'مدیریت SEO Ad'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'مدیریت SEO Ad';  ob_start(); ?>
 
-<div class="container-fluid">
+<div class="container-fluid" id="adminSeoAdsRoot" data-base="<?= e(url('/admin/seo-ad')) ?>">
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
       <h4 class="page-title mb-1">
@@ -52,7 +52,12 @@
         <div class="col-md-3">
           <select name="status" class="form-select form-select-sm">
             <option value="">همه وضعیت‌ها</option>
-            <option value="pending"   <?= ($status??'')==='pending'   ?'selected':'' ?>>در انتظار تایید</option>
+            <?php /* 🛡️ FIX-R52-T23-09: وضعیت واقعی صف بررسی AdsStatus::PendingReview
+                     (= مقداری که SeoAdAdapter برای کمپین‌های نیازمند بررسی می‌نویسد)
+                     به فیلتر اضافه شد؛ گزینهٔ قدیمی «pending» مقدار legacy جداگانه
+                     است و برای داده‌های قدیمی نگه داشته می‌شود. */ ?>
+            <option value="pending_review" <?= ($status??'')==='pending_review' ?'selected':'' ?>>در انتظار بررسی</option>
+            <option value="pending"   <?= ($status??'')==='pending'   ?'selected':'' ?>>در انتظار تایید (قدیمی)</option>
             <option value="active"    <?= ($status??'')==='active'    ?'selected':'' ?>>فعال</option>
             <option value="paused"    <?= ($status??'')==='paused'    ?'selected':'' ?>>متوقف</option>
             <option value="rejected"  <?= ($status??'')==='rejected'  ?'selected':'' ?>>رد شده</option>
@@ -73,7 +78,7 @@
     <div class="card-body p-0">
       <?php if(empty($items)): ?>
         <div class="text-center py-5 text-muted">
-          <span class="material-icons" style="font-size:48px;">manage_search</span>
+          <span class="material-icons">manage_search</span>
           <div class="mt-2">موردی یافت نشد.</div>
         </div>
       <?php else: ?>
@@ -95,8 +100,8 @@
           <tbody>
             <?php foreach($items as $item): ?>
             <?php
-              $sc = ['pending'=>'warning','active'=>'success','paused'=>'secondary','rejected'=>'danger','exhausted'=>'dark'];
-              $sl = ['pending'=>'در انتظار','active'=>'فعال','paused'=>'متوقف','rejected'=>'رد شده','exhausted'=>'تمام'];
+              $sc = ['pending'=>'warning','pending_review'=>'warning','active'=>'success','approved'=>'success','paused'=>'secondary','rejected'=>'danger','exhausted'=>'dark','completed'=>'primary','cancelled'=>'secondary','expired'=>'danger'];
+              $sl = ['pending'=>'در انتظار','pending_review'=>'در انتظار','active'=>'فعال','approved'=>'تأیید شده','paused'=>'متوقف','rejected'=>'رد شده','exhausted'=>'تمام','completed'=>'تکمیل‌شده','cancelled'=>'لغو شده','expired'=>'منقضی'];
               $st = $item->status ?? 'pending';
               $spent = ($item->budget ?? 0) - ($item->remaining_budget ?? 0);
             ?>
@@ -108,43 +113,49 @@
               </td>
               <td>
                 <span class="badge bg-info mb-1"><?= e($item->keyword) ?></span><br>
-                <a href="<?= e($item->site_url) ?>" target="_blank"
-                   class="text-truncate d-inline-block small" style="max-width:180px;">
+                <a href="<?= sanitize_url($item->site_url) ?>" rel="noopener noreferrer" target="_blank"
+                   class="text-truncate d-inline-block small aggr-cleaned">
                   <?= e($item->site_url) ?>
                 </a>
               </td>
               <td>
-                <div class="small"><?= number_format($item->budget ?? 0) ?></div>
-                <div style="width:80px;">
+                <!-- 🛡️ FIX-M23R-10 (T23-10): بودجه/پاداش با ارز خود کمپین — money_label منبع واحد نمایشی -->
+                <div class="small"><?= money_label((float)($item->budget ?? 0), (strtolower(trim((string)($item->currency ?? ''))) === 'usdt') ? 'usdt' : 'irt') ?></div>
+                <div >
                   <?php $pct = ($item->budget ?? 0) > 0 ? ($spent / $item->budget) * 100 : 0; ?>
-                  <div class="progress" style="height:4px;">
-                    <div class="progress-bar bg-danger" style="width:<?= min(100,$pct) ?>%"></div>
+                  <div class="progress">
+                    <!-- FIX-M-VIEW-PBAR: نوار بدون width همیشه خالی رندر می‌شد — الگوی فیکس راند ۲ (analytics) -->
+                    <div class="progress-bar bg-danger" role="progressbar" style="width: <?= e(max(0, min(100, (float)$pct))) ?>%;" aria-valuenow="<?= e(round((float)$pct, 1)) ?>" aria-valuemin="0" aria-valuemax="100"></div>
                   </div>
                 </div>
               </td>
               <td>
-                <div class="small">حداقل: <?= number_format($item->min_payout ?? 0) ?></div>
-                <div class="small">حداکثر: <?= number_format($item->max_payout ?? 0) ?></div>
+                <div class="small">حداقل: <?= money_label((float)($item->min_payout ?? 0), (strtolower(trim((string)($item->currency ?? ''))) === 'usdt') ? 'usdt' : 'irt') ?></div>
+                <div class="small">حداکثر: <?= money_label((float)($item->max_payout ?? 0), (strtolower(trim((string)($item->currency ?? ''))) === 'usdt') ? 'usdt' : 'irt') ?></div>
               </td>
               <td>
-                <div class="small"><?= number_format($item->executions_count ?? 0) ?></div>
+                <div class="small"><?= fa_number(number_format($item->executions_count ?? 0)) ?></div>
               </td>
               <td>
-                <span class="badge bg-<?= $sc[$st] ?>"><?= $sl[$st] ?></span>
+                <span class="badge bg-<?= $sc[$st] ?? 'secondary' ?>"><?= $sl[$st] ?? e($st) ?></span>
               </td>
-              <td style="font-size:11px;"><?= e(substr($item->created_at ?? '', 0, 10)) ?></td>
+              <td ><?= e(to_jalali(strtotime($item->created_at ?? '') ?: null, 'Y/m/d') ?: '—') ?></td>
               <td>
                 <div class="d-flex gap-1">
-                  <?php if($st === 'pending'): ?>
+                  <?php /* 🛡️ FIX-Q4-SEO23-05: pending_review هم دکمهٔ تأیید/رد می‌گیرد —
+                     قبلاً فقط $st === 'pending' بود و کمپینِ در صف بررسی (وقتی
+                     seo_ad_requires_admin_review روشن است) بدون هیچ اکشنی رندر
+                     می‌شد و بودجهٔ قفل‌شده آزاد نمی‌شد؛ JS از قبل با کلاس بایند است */ ?>
+                  <?php if(in_array($st, ['pending', 'pending_review'], true)): ?>
                   <button class="btn btn-success btn-sm btn-approve" data-id="<?= e($item->id) ?>" title="تایید">
-                    <span class="material-icons" style="font-size:14px;">check</span>
+                    <span class="material-icons">check</span>
                   </button>
                   <button class="btn btn-danger btn-sm btn-reject" data-id="<?= e($item->id) ?>" title="رد">
-                    <span class="material-icons" style="font-size:14px;">close</span>
+                    <span class="material-icons">close</span>
                   </button>
                   <?php elseif($st === 'active'): ?>
                   <button class="btn btn-warning btn-sm btn-pause-ad" data-id="<?= e($item->id) ?>" title="توقف">
-                    <span class="material-icons" style="font-size:14px;">pause</span>
+                    <span class="material-icons">pause</span>
                   </button>
                   <?php endif; ?>
                 </div>
@@ -154,6 +165,15 @@
           </tbody>
         </table>
       </div>
+      <?php
+      // 🛡️ FIX-Q4-SEO23-06: صفحه‌بندی پنل ادمین سئو — قبلاً همیشه ۳۰ ردیف اول
+      // می‌آمد (adminList(30, 0)) و بدون pager؛ کمپین‌های قدیمی‌تر از دید ادمین
+      // خارج می‌شدند. قرارداد partial موجود: $page/$totalPages.
+      if (($totalPages ?? 1) > 1) {
+          $page = $currentPage ?? 1;
+          include view_path('partials.pagination');
+      }
+      ?>
       <?php endif; ?>
     </div>
   </div>
@@ -178,48 +198,11 @@
   </div>
 </div>
 
-<script>
-function csrf() { return document.querySelector('meta[name=csrf-token]')?.content || ''; }
-let rejectId = null;
 
-document.querySelectorAll('.btn-approve').forEach(btn => {
-  btn.addEventListener('click', function() {
-    if(!confirm('تایید این آگهی؟')) return;
-    fetch(`/admin/seo-ad/${this.dataset.id}/approve`, {
-      method:'POST', headers:{'X-CSRF-Token': csrf()}
-    }).then(r=>r.json()).then(d => { if(d.success) location.reload(); else alert('خطا'); });
-  });
-});
 
-document.querySelectorAll('.btn-reject').forEach(btn => {
-  btn.addEventListener('click', function() {
-    rejectId = this.dataset.id;
-    document.getElementById('rejectReason').value = '';
-    new bootstrap.Modal(document.getElementById('rejectModal')).show();
-  });
-});
+<?php
+$content = ob_get_clean();
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/seoadindex.js') . '"></script>';
+include view_path('layouts.admin');
+?>
 
-document.getElementById('btnConfirmReject')?.addEventListener('click', function() {
-  const reason = document.getElementById('rejectReason').value.trim();
-  if(!reason) { alert('دلیل رد الزامی است.'); return; }
-  const fd = new FormData();
-  fd.append('reason', reason);
-  fetch(`/admin/seo-ad/${rejectId}/reject`, {
-    method:'POST', headers:{'X-CSRF-Token': csrf()}, body: fd
-  }).then(r=>r.json()).then(d => {
-    if(d.success) location.reload();
-    else alert('خطا');
-  });
-});
-
-document.querySelectorAll('.btn-pause-ad').forEach(btn => {
-  btn.addEventListener('click', function() {
-    if(!confirm('توقف این آگهی؟')) return;
-    fetch(`/admin/seo-ad/${this.dataset.id}/pause`, {
-      method:'POST', headers:{'X-CSRF-Token': csrf()}
-    }).then(r=>r.json()).then(d => { if(d.success) location.reload(); else alert('خطا'); });
-  });
-});
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

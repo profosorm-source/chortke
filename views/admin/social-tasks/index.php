@@ -8,6 +8,9 @@ $total      = $total      ?? 0;
 $totalPages = $totalPages ?? 1;
 ob_start();
 ?>
+<div id="socialTasksRoot" data-tasks-base="<?= url('/admin/social-tasks') ?>" data-executions-base="<?= url('/admin/social-executions') ?>" data-trust-base="<?= url('/admin/social-trust/user') ?>"></div>
+<?php
+?>
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h4 class="mb-0"><i class="material-icons align-middle me-1">campaign</i> آگهی‌های اجتماعی</h4>
     <div class="d-flex gap-2">
@@ -24,7 +27,7 @@ ob_start();
         ['label'=>'فعال',           'val'=>$stats->active ?? 0,       'color'=>'success'],
         ['label'=>'در انتظار تأیید','val'=>$stats->pending ?? 0,      'color'=>'warning'],
         ['label'=>'رد شده',         'val'=>$stats->rejected ?? 0,     'color'=>'danger'],
-        ['label'=>'بودجه کل (ت)',   'val'=>number_format($stats->total_budget ?? 0), 'color'=>'info'],
+        ['label'=>'بودجه کل (ت)',   'val'=>fa_number(number_format($stats->total_budget ?? 0)), 'color'=>'info'],
     ] as $k): ?>
         <div class="col-6 col-md-2">
             <div class="card text-center p-3">
@@ -91,7 +94,7 @@ ob_start();
                         </td>
                         <td><span class="badge bg-info text-dark"><?= e($ad->platform ?? '') ?></span></td>
                         <td class="small"><?= e($ad->task_type ?? '') ?></td>
-                        <td class="small"><?= number_format($ad->reward ?? 0) ?></td>
+                        <td class="small"><?= fa_number(number_format($ad->reward ?? 0)) ?></td>
                         <td class="small">
                             <?= (int)($ad->total_execs ?? 0) ?> /
                             <?= (int)($ad->max_slots ?? 0) ?>
@@ -99,30 +102,30 @@ ob_start();
                         <td>
                             <?php $s = $ad->status ?? ''; ?>
                             <span class="badge bg-<?= $s==='active'?'success':($s==='pending_review'?'warning':($s==='rejected'?'danger':'secondary')) ?>">
-                                <?= $s==='active'?'فعال':($s==='pending_review'?'در انتظار':($s==='rejected'?'رد':$s)) ?>
+                                <?= $s==='active'?'فعال':($s==='pending_review'?'در انتظار':($s==='rejected'?'رد':e($s))) ?>
                             </span>
                         </td>
-                        <td class="text-muted small"><?= e(substr($ad->created_at??'',0,10)) ?></td>
+                        <td class="text-muted small"><?= to_jalali($ad->created_at ?? null, 'Y/m/d') ?: '—' ?></td>
                         <td>
                             <div class="d-flex gap-1">
                                 <a href="<?= url('/admin/social-tasks/'.(int)$ad->id) ?>"
                                    class="btn btn-outline-secondary btn-sm" title="جزئیات">
-                                    <i class="material-icons" style="font-size:14px;">visibility</i>
+                                    <i class="material-icons">visibility</i>
                                 </a>
                                 <?php if ($s === 'pending_review'): ?>
                                     <button class="btn btn-success btn-sm btn-approve" data-id="<?= (int)$ad->id ?>" title="تأیید">
-                                        <i class="material-icons" style="font-size:14px;">check</i>
+                                        <i class="material-icons">check</i>
                                     </button>
                                     <button class="btn btn-danger btn-sm btn-reject" data-id="<?= (int)$ad->id ?>" title="رد">
-                                        <i class="material-icons" style="font-size:14px;">close</i>
+                                        <i class="material-icons">close</i>
                                     </button>
                                 <?php elseif ($s === 'active'): ?>
                                     <button class="btn btn-warning btn-sm btn-pause" data-id="<?= (int)$ad->id ?>" title="توقف">
-                                        <i class="material-icons" style="font-size:14px;">pause</i>
+                                        <i class="material-icons">pause</i>
                                     </button>
                                 <?php elseif ($s === 'paused'): ?>
                                     <button class="btn btn-success btn-sm btn-resume" data-id="<?= (int)$ad->id ?>" title="ادامه">
-                                        <i class="material-icons" style="font-size:14px;">play_arrow</i>
+                                        <i class="material-icons">play_arrow</i>
                                     </button>
                                 <?php endif; ?>
                             </div>
@@ -135,55 +138,23 @@ ob_start();
     </div>
 </div>
 
-<?php if ($totalPages > 1): ?>
+<?php
+/* FIX-R28C: pager دست‌ساز btn-sm (حلقهٔ for روی همهٔ صفحات) حذف شد → partial مشترک
+   (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). دقیقاً مثل قبل: فقط فیلترهای غیرخالی
+   status/platform/search با array_filter در URL می‌مانند ($pageUrl کلوژر، base url()). */
+$totalPages = (int)($totalPages ?? 1);
+if ($totalPages > 1):
+    $pgFilters = is_array($filters ?? null) ? $filters : [];
+    $pageUrl   = static function (int $i) use ($pgFilters): string {
+        return url('/admin/social-tasks') . '?' . http_build_query(array_filter(array_merge($pgFilters, ['page' => $i])));
+    };
+?>
     <div class="d-flex gap-1 mt-3 flex-wrap">
-        <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-            <a href="?page=<?= $i ?>&<?= http_build_query(array_filter($filters)) ?>"
-               class="btn btn-sm <?= $i===$page?'btn-primary':'btn-outline-secondary' ?>"><?= $i ?></a>
-        <?php endfor; ?>
+        <?php include view_path('partials.pagination'); ?>
     </div>
 <?php endif; ?>
 
-<script>
-const csrf = '<?= csrf_token() ?>';
 
-function adminPost(url, body = {}) {
-    return fetch(url, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
-        body: JSON.stringify(body)
-    }).then(r => r.json());
-}
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/socialtasks.js') . '"></script>';
+include view_path('layouts.admin'); ?>
 
-document.querySelectorAll('.btn-approve').forEach(btn => {
-    btn.addEventListener('click', async function() {
-        if (!confirm('تأیید و فعال‌سازی آگهی؟')) return;
-        const d = await adminPost(`<?= url('/admin/social-tasks') ?>/${this.dataset.id}/approve`);
-        d.success ? location.reload() : alert(d.message);
-    });
-});
-
-document.querySelectorAll('.btn-reject').forEach(btn => {
-    btn.addEventListener('click', async function() {
-        const reason = prompt('دلیل رد:');
-        if (!reason) return;
-        const d = await adminPost(`<?= url('/admin/social-tasks') ?>/${this.dataset.id}/reject`, {reason});
-        d.success ? location.reload() : alert(d.message);
-    });
-});
-
-document.querySelectorAll('.btn-pause').forEach(btn => {
-    btn.addEventListener('click', async function() {
-        const d = await adminPost(`<?= url('/admin/social-tasks') ?>/${this.dataset.id}/pause`);
-        d.success ? location.reload() : alert(d.message);
-    });
-});
-
-document.querySelectorAll('.btn-resume').forEach(btn => {
-    btn.addEventListener('click', async function() {
-        const d = await adminPost(`<?= url('/admin/social-tasks') ?>/${this.dataset.id}/resume`);
-        d.success ? location.reload() : alert(d.message);
-    });
-});
-</script>
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>

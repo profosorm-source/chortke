@@ -1,7 +1,9 @@
 <?php
-ob_start();
 $title = 'مدیریت برداشت‌ها';
-$layout = 'admin';
+ob_start();
+?>
+<div id="withdrawalsRoot" data-base="<?= url('/admin/withdrawals') ?>"></div>
+<?php
 $statusFilter   = $status   ?? '';
 $currencyFilter = $currency ?? '';
 $stMap  = ['pending'=>'badge-warning','processing'=>'badge-info','completed'=>'badge-success','rejected'=>'badge-danger'];
@@ -14,37 +16,46 @@ $gradients = ['linear-gradient(135deg,#5b8af5,#7c3aed)','linear-gradient(135deg,
     <div class="bx-page-header__icon bx-page-header__icon--orange"><i class="material-icons">account_balance_wallet</i></div>
     <div>
       <h1 class="bx-page-header__title">مدیریت برداشت‌ها</h1>
-      <p class="bx-page-header__sub">مجموع <strong><?= number_format($total ?? 0) ?></strong> درخواست</p>
+      <p class="bx-page-header__sub">مجموع <strong><?= fa_number(number_format($total ?? 0)) ?></strong> درخواست</p>
     </div>
   </div>
 </div>
 
 <?php if (($summary['pending'] ?? 0) > 0): ?>
-<div class="bx-alert bx-alert--orange" style="margin-bottom:20px">
+<div class="bx-alert bx-alert--orange">
   <i class="material-icons">warning_amber</i>
   <strong><?= $summary['pending'] ?> درخواست برداشت</strong>&nbsp;در انتظار تأیید شما است.
-  <a href="?status=pending" class="btn btn-warning btn-sm" style="margin-right:auto">مشاهده</a>
+  <a href="?status=pending" class="bx-btn bx-btn--warn bx-btn--sm">مشاهده</a>
 </div>
 <?php endif; ?>
 
 <div class="bx-stats-row">
   <div class="bx-stat bx-stat--orange">
     <div class="bx-stat__icon"><i class="material-icons">schedule</i></div>
-    <div class="bx-stat__body"><span class="bx-stat__num"><?= number_format($summary['pending'] ?? 0) ?></span><span class="bx-stat__lbl">در انتظار</span></div>
+    <div class="bx-stat__body"><span class="bx-stat__num"><?= fa_number(number_format($summary['pending'] ?? 0)) ?></span><span class="bx-stat__lbl">در انتظار</span></div>
   </div>
   <div class="bx-stat bx-stat--blue">
     <div class="bx-stat__icon"><i class="material-icons">autorenew</i></div>
-    <div class="bx-stat__body"><span class="bx-stat__num"><?= number_format($summary['processing'] ?? 0) ?></span><span class="bx-stat__lbl">پردازش</span></div>
+    <div class="bx-stat__body"><span class="bx-stat__num"><?= fa_number(number_format($summary['processing'] ?? 0)) ?></span><span class="bx-stat__lbl">پردازش</span></div>
   </div>
   <div class="bx-stat bx-stat--green">
     <div class="bx-stat__icon"><i class="material-icons">check_circle</i></div>
-    <div class="bx-stat__body"><span class="bx-stat__num"><?= number_format($summary['completed'] ?? 0) ?></span><span class="bx-stat__lbl">تکمیل شده</span></div>
+    <div class="bx-stat__body"><span class="bx-stat__num"><?= fa_number(number_format($summary['completed'] ?? 0)) ?></span><span class="bx-stat__lbl">تکمیل شده</span></div>
   </div>
   <div class="bx-stat bx-stat--gold">
     <div class="bx-stat__icon"><i class="material-icons">payments</i></div>
-    <div class="bx-stat__body"><span class="bx-stat__num"><?= number_format($summary['total_amount'] ?? 0) ?></span><span class="bx-stat__lbl">مجموع پرداخت (تومان)</span></div>
+    <!-- FIX-CYB (بچ تومان): مجموع پرداخت per-currency — جمع تختِ دو ارز بی‌معنا بود -->
+    <div class="bx-stat__body"><span class="bx-stat__num"><?= fa_number(number_format((float)($summary['total_amount_irt'] ?? $summary['total_amount'] ?? 0))) ?></span><span class="bx-stat__lbl">مجموع پرداخت (تومان)<?= (($summary['total_amount_usdt'] ?? 0) > 0) ? ' · ' . fa_number(number_format((float)$summary['total_amount_usdt'], 2)) . ' تتر' : '' ?></span></div>
   </div>
 </div>
+
+<?php // FIX-X183 (راند ۴۷): شمارندهٔ صف SLA برداشت — وعده‌دارها و شکست‌خوردگان، همان لحظه ?>
+<?php if (($slaCounters['promised'] ?? 0) > 0): ?>
+<div class="bx-alert bx-alert--orange" style="display:flex;align-items:center;gap:10px;">
+  <i class="material-icons">timer</i>
+  <span><strong><?= fa_number((int)($slaCounters['promised'] ?? 0)) ?> درخواست</strong> با وعدهٔ پردازش (withdrawal_sla_minutes) در صف است<?php if (($slaCounters['breached'] ?? 0) > 0): ?> — <strong style="color:#b91c1c;"><?= fa_number((int)($slaCounters['breached'] ?? 0)) ?> مورد از وعدهٔ خود گذشته</strong><?php endif; ?>.</span>
+</div>
+<?php endif; ?>
 
 <form method="GET" action="<?= url('/admin/withdrawals') ?>">
 <div class="bx-filter-bar">
@@ -63,9 +74,9 @@ $gradients = ['linear-gradient(135deg,#5b8af5,#7c3aed)','linear-gradient(135deg,
     </select>
   </div>
   <div class="bx-filter-bar__actions">
-    <button type="submit" class="btn btn-primary btn-sm"><i class="material-icons">filter_list</i>فیلتر</button>
+    <button type="submit" class="bx-btn bx-btn--primary bx-btn--sm"><i class="material-icons">filter_list</i>فیلتر</button>
     <?php if ($statusFilter || $currencyFilter): ?>
-    <a href="<?= url('/admin/withdrawals') ?>" class="btn btn-secondary btn-sm"><i class="material-icons">close</i>پاک</a>
+    <a href="<?= url('/admin/withdrawals') ?>" class="bx-btn bx-btn--secondary bx-btn--sm"><i class="material-icons">close</i>پاک</a>
     <?php endif; ?>
   </div>
 </div>
@@ -76,7 +87,7 @@ $gradients = ['linear-gradient(135deg,#5b8af5,#7c3aed)','linear-gradient(135deg,
     <h3><i class="material-icons">list</i>لیست درخواست‌ها</h3>
   </div>
   <div class="bx-table-wrap">
-    <table class="bx-table">
+    <table class="bx-table" data-sortable>
       <thead>
         <tr>
           <th>#</th>
@@ -86,7 +97,7 @@ $gradients = ['linear-gradient(135deg,#5b8af5,#7c3aed)','linear-gradient(135deg,
           <th>روش</th>
           <th>وضعیت</th>
           <th>تاریخ</th>
-          <th>عملیات</th>
+          <th data-no-sort>عملیات</th>
         </tr>
       </thead>
       <tbody>
@@ -100,33 +111,44 @@ $gradients = ['linear-gradient(135deg,#5b8af5,#7c3aed)','linear-gradient(135deg,
           <td><code>#<?= e($w->id) ?></code></td>
           <td>
             <div class="bx-user-cell">
-              <div class="bx-user-avatar" style="background:<?= $g ?>;width:28px;height:28px;font-size:11px"><?= mb_substr($w->full_name ?? 'ک', 0, 1, 'UTF-8') ?></div>
+              <div class="bx-user-avatar"><?= e(initial_letter($w->full_name ?? null)) ?></div>
               <div class="bx-user-info">
                 <strong><?= e($w->full_name ?? '-') ?></strong>
                 <small><?= e($w->user_email ?? '') ?></small>
+                <?php if (in_array((int)($w->user_id ?? 0), $boostedUserIds ?? [], true)): ?>
+                  <span class="bx-badge badge-danger" title="این درخواست با بوستِ پشتیبانی به صدر صف آمده است (FIX-X117)">بوست فعال</span>
+                <?php endif; ?>
               </div>
             </div>
           </td>
-          <td class="bx-td-amount bx-td-amount--neg"><?= number_format((float)($w->amount ?? 0)) ?></td>
+          <?php /* FIX-S34-B14-F05: دقت ارزآگاه — USDT بدون اعشار گرد می‌شد (۱٬۰۰۰٫۷۵ → ۱٬۰۰۱) و تصمیم پرداخت دستی را گمراه می‌کرد */ ?>
+          <td class="bx-td-amount bx-td-amount--neg"><?php $wdAmt = (float)($w->amount ?? 0); $wdDec = strtolower($w->currency ?? '') === 'usdt' ? 4 : 0; $wdFmt = number_format($wdAmt, $wdDec, '.', ','); echo fa_number(rtrim(rtrim($wdFmt, '0'), '.')) ?></td>
           <td><span class="bx-badge <?= strtolower($w->currency??'')==='usdt'?'badge-info':'badge-primary' ?>"><?= strtoupper($w->currency ?? 'IRT') ?></span></td>
-          <td style="font-size:12px;color:var(--fg-muted)"><?= e($w->method ?? '—') ?></td>
+          <td ><?= e($w->method ?? '—') ?></td>
           <td>
             <div class="bx-status-cell">
               <span class="bx-status-dot bx-status-dot--<?= $w->status==='completed'?'active':($w->status==='rejected'?'banned':'suspended') ?>"></span>
-              <span class="bx-badge <?= $stMap[$w->status] ?? 'badge-muted' ?>"><?= $stLbl[$w->status] ?? $w->status ?></span>
+              <span class="bx-badge <?= $stMap[$w->status] ?? 'badge-muted' ?>"><?= e($stLbl[$w->status] ?? (string)$w->status) ?></span>
+              <?php // FIX-X183 (راند ۴۷): وعدهٔ SLA هر ردیف — الگوی KYC/X165 ?>
+              <?php if (($w->sla_remaining_minutes ?? null) !== null): ?>
+                <br><span class="bx-badge <?= !empty($w->sla_breached) ? 'badge-danger' : 'badge-warning' ?>" title="وعدهٔ پردازش مُهرشده در لحظهٔ ثبت درخواست (FIX-X183)">⏳ <?= fa_number(max(0, (int)$w->sla_remaining_minutes)) ?> دقیقه تا پایان وعده<?= !empty($w->sla_breached) ? ' — شکست ✗' : '' ?></span>
+              <?php elseif (($w->sla_response_minutes ?? null) !== null): ?>
+                <br><span class="bx-badge <?= ((int)$w->sla_response_minutes <= (int)($w->sla_promised_minutes ?? 0)) ? 'badge-success' : 'badge-danger' ?>" title="زمان واقعی پردازش در برابر وعدهٔ مُهرشده (FIX-X183)">پردازش در <?= fa_number(max(0, (int)$w->sla_response_minutes)) ?> دقیقه <?= ((int)$w->sla_response_minutes <= (int)($w->sla_promised_minutes ?? 0)) ? '✓' : '✗' ?></span>
+              <?php endif; ?>
             </div>
           </td>
           <td class="bx-td-date"><?= jdate('Y/m/d H:i', strtotime($w->created_at ?? 'now')) ?></td>
           <td>
             <div class="bx-action-group">
-              <a href="<?= url('/admin/withdrawals/'.$w->id) ?>" class="bx-action-btn bx-action-btn--view" title="بررسی">
+              <?php /* FIX-R15B (H-29): /admin/withdrawals/{id} روت ندارد (404)؛ مسیر واقعی بررسی GET /admin/withdrawals/review?id= است */ ?>
+              <a href="<?= url('/admin/withdrawals/review') ?>?id=<?= (int)$w->id ?>" class="bx-action-btn bx-action-btn--view" data-tip="بررسی" aria-label="بررسی درخواست برداشت">
                 <i class="material-icons">visibility</i>
               </a>
               <?php if ($w->status === 'pending'): ?>
-              <button class="bx-action-btn bx-action-btn--success js-w-approve" data-id="<?= e($w->id) ?>" title="تأیید سریع">
+              <button class="bx-action-btn bx-action-btn--success js-w-approve" data-id="<?= e($w->id) ?>" data-tip="تأیید سریع" aria-label="تأیید سریع درخواست">
                 <i class="material-icons">check</i>
               </button>
-              <button class="bx-action-btn bx-action-btn--danger js-w-reject" data-id="<?= e($w->id) ?>" title="رد">
+              <button class="bx-action-btn bx-action-btn--danger js-w-reject" data-id="<?= e($w->id) ?>" data-tip="رد" aria-label="رد درخواست">
                 <i class="material-icons">close</i>
               </button>
               <?php endif; ?>
@@ -138,33 +160,12 @@ $gradients = ['linear-gradient(135deg,#5b8af5,#7c3aed)','linear-gradient(135deg,
       </tbody>
     </table>
   </div>
-  <?php if (($totalPages ?? 1) > 1): ?>
-  <div class="bx-table-footer">
-    <div class="bx-pagination">
-      <?php for ($i=1;$i<=min($totalPages,10);$i++): ?>
-      <a class="bx-page-btn <?= $i==($currentPage??1)?'active':'' ?>" href="?page=<?= $i ?>&status=<?= urlencode($statusFilter) ?>&currency=<?= urlencode($currencyFilter) ?>"><?= $i ?></a>
-      <?php endfor; ?>
-    </div>
-  </div>
-  <?php endif; ?>
+  <?php if (($totalPages ?? 1) > 1): $currentPage = (int)($currentPage ?? 1); $totalPages = (int)$totalPages; /* FIX-R24: cap حذف شد؛ partial مشترک با پنجرهٔ ±۳ و حفظ فیلترهای GET */ include view_path('partials.pagination'); endif; ?>
 </div>
 
-<script>
-const csrf = '<?= csrf_token() ?>';
-document.querySelectorAll('.js-w-approve').forEach(btn => {
-  btn.addEventListener('click', function() {
-    const id = this.dataset.id;
-    Swal.fire({title:'تأیید برداشت',html:'<input type="text" id="swal-track" class="swal2-input" placeholder="شماره پیگیری...">',icon:'question',showCancelButton:true,confirmButtonText:'✅ تأیید',cancelButtonText:'انصراف',confirmButtonColor:'#0ECB81',preConfirm:()=>{const v=document.getElementById('swal-track').value.trim();if(!v){Swal.showValidationMessage('شماره پیگیری الزامی است');}return v;}})
-    .then(r=>{if(!r.isConfirmed)return;fetch(`<?= url('/admin/withdrawals') ?>/${id}/approve`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({tracking_code:r.value})}).then(r=>r.json()).then(d=>{if(d.success){notyf.success(d.message);setTimeout(()=>location.reload(),900);}else{notyf.error(d.message);}});});
-  });
-});
-document.querySelectorAll('.js-w-reject').forEach(btn => {
-  btn.addEventListener('click', function() {
-    const id = this.dataset.id;
-    Swal.fire({title:'رد درخواست برداشت',input:'textarea',inputPlaceholder:'دلیل رد...',icon:'warning',showCancelButton:true,confirmButtonText:'⛔ رد',cancelButtonText:'انصراف',confirmButtonColor:'#F6465D'})
-    .then(r=>{if(!r.isConfirmed)return;fetch(`<?= url('/admin/withdrawals') ?>/${id}/reject`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({reason:r.value})}).then(r=>r.json()).then(d=>{if(d.success){notyf.success(d.message);setTimeout(()=>location.reload(),900);}else{notyf.error(d.message);}});});
-  });
-});
-</script>
 
-<?php $content = ob_get_clean(); require_once view_path('layouts.admin'); ?>
+
+<?php $content = ob_get_clean();
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/withdrawals.js') . '"></script>';
+include view_path('layouts.admin'); ?>
+

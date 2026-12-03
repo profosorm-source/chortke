@@ -6,8 +6,9 @@ $weekly      = $weekly      ?? [];
 $history     = $history     ?? [];
 $restriction = $restriction ?? ['level'=>'clean','task_ratio'=>1,'reward_ratio'=>1];
 ob_start();
-if (!$user) { redirect(url('/admin/social-trust')); exit; }
 ?>
+<div id="socialTasksRoot" data-tasks-base="<?= url('/admin/social-tasks') ?>" data-executions-base="<?= url('/admin/social-executions') ?>" data-trust-base="<?= url('/admin/social-trust/user') ?>" data-user-id="<?= (int)$user->id ?>"></div>
+<?php /* FIX-R27-C: گارد null + redirect + فلش به SocialTaskController::userTrust منتقل شد — $user تضمیناً غیرتهی است؛ data-root بالا امن است */ ?>
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h4 class="mb-0">Trust کاربر: <?= e($user->full_name??'') ?></h4>
@@ -21,9 +22,9 @@ if (!$user) { redirect(url('/admin/social-trust')); exit; }
         <div class="card text-center p-4">
             <div class="text-muted mb-2">Trust Score</div>
             <div class="display-4 fw-bold text-<?= $trust>=60?'success':($trust>=40?'warning':'danger') ?>"><?= $trust ?></div>
-            <div class="progress mt-2" style="height:8px;">
-                <div class="progress-bar bg-<?= $trust>=60?'success':($trust>=40?'warning':'danger') ?>"
-                     style="width:<?= $trust ?>%"></div>
+            <div class="progress mt-2">
+                <!-- FIX-M-VIEW-PBAR: نوار بدون width همیشه خالی رندر می‌شد — الگوی فیکس راند ۲ (analytics) -->
+                <div class="progress-bar bg-<?= $trust>=60?'success':($trust>=40?'warning':'danger') ?> aggr-cleaned" role="progressbar" style="width: <?= e(max(0, min(100, (float)$trust))) ?>%;" aria-valuenow="<?= e((float)$trust) ?>" aria-valuemin="0" aria-valuemax="100"></div>
             </div>
             <div class="mt-3">
                 <span class="badge bg-<?= $restriction['level']==='clean'?'success':($restriction['level']==='low'?'info':($restriction['level']==='medium'?'warning':'danger')) ?> fs-6">
@@ -46,7 +47,7 @@ if (!$user) { redirect(url('/admin/social-trust')); exit; }
                     'تسک خوب (score≥70)'  => $weekly['good_tasks']??0,
                     'رد شده'              => $weekly['rejected']??0,
                     'soft_approved'       => $weekly['soft_approved']??0,
-                    'میانگین امتیاز'      => number_format($weekly['avg_score']??0,1),
+                    'میانگین امتیاز'      => fa_number(number_format($weekly['avg_score']??0,1)),
                 ] as $l=>$v): ?>
                     <div class="d-flex justify-content-between border-bottom py-1">
                         <span class="text-muted"><?= $l ?></span>
@@ -102,7 +103,7 @@ if (!$user) { redirect(url('/admin/social-trust')); exit; }
                             <?php $meta = json_decode($h->meta_json??'{}', true); ?>
                             <?= e($meta['reason'] ?? ($meta['decision'] ?? '')) ?>
                         </td>
-                        <td class="small text-muted"><?= e(substr($h->created_at??'',0,16)) ?></td>
+                        <td class="small text-muted"><?= to_jalali($h->created_at ?? null, 'Y/m/d H:i') ?: '—' ?></td>
                     </tr>
                 <?php endforeach; ?>
             <?php endif; ?>
@@ -111,27 +112,7 @@ if (!$user) { redirect(url('/admin/social-trust')); exit; }
     </div>
 </div>
 
-<script>
-const csrf   = '<?= csrf_token() ?>';
-const userId = <?= (int)$user->id ?>;
 
-document.getElementById('btn-adjust').addEventListener('click', async function() {
-    const delta  = parseFloat(document.getElementById('trust-delta').value);
-    const reason = document.getElementById('trust-reason').value.trim();
-    if (!reason) { alert('دلیل الزامی است'); return; }
-    if (isNaN(delta) || delta === 0) { alert('مقدار معتبر وارد کنید'); return; }
-    this.disabled = true;
-    const fd = new FormData();
-    fd.append('delta', delta); fd.append('reason', reason);
-    const res = await fetch(`<?= url('/admin/social-trust/user') ?>/${userId}/adjust`, {
-        method:'POST', headers:{'X-CSRF-Token':csrf}, body: fd
-    });
-    const d = await res.json();
-    const el = document.getElementById('adjust-result');
-    el.className = d.success ? 'mt-2 small text-success' : 'mt-2 small text-danger';
-    el.textContent = d.success ? `Trust جدید: ${d.new_trust}` : d.message;
-    if (d.success) setTimeout(()=>location.reload(), 1500);
-    this.disabled = false;
-});
-</script>
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/socialtasks.js') . '"></script>';
+include view_path('layouts.admin'); ?>
+

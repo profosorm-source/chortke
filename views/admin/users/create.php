@@ -1,6 +1,6 @@
 <?php
 $title = 'افزودن کاربر جدید';
-$layout = 'admin';
+
 ob_start();
 ?>
 
@@ -9,7 +9,7 @@ ob_start();
         <h5 class="mb-0">افزودن کاربر جدید</h5>
     </div>
     <div class="card-body">
-        <form id="createUserForm">
+        <form id="createUserForm" data-action-url="<?= url('/admin/users/store') ?>">
             <?= csrf_field() ?>
 
             <div class="row g-3">
@@ -55,7 +55,7 @@ ob_start();
 
             <div class="mt-4">
                 <button type="submit" class="btn btn-primary">
-                    <i class="material-icons" style="font-size: 18px; vertical-align: middle;">save</i>
+                    <i class="material-icons">save</i>
                     ذخیره
                 </button>
                 <a href="<?= url('/admin/users') ?>" class="btn btn-secondary">انصراف</a>
@@ -64,52 +64,10 @@ ob_start();
     </div>
 </div>
 
-<script>
-document.getElementById('createUserForm').addEventListener('submit', async function(e) {
-    e.preventDefault();
 
-    // پاک کردن خطاهای قبلی
-    document.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
-
-    const formData = new FormData(this);
-    const data = Object.fromEntries(formData);
-
-    try {
-        const response = await fetch('<?= url('/admin/users/store') ?>', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': data._token
-            },
-            body: JSON.stringify(data)
-        });
-
-        const result = await response.json();
-
-        if (result.success) {
-            showToast(result.message, 'success');
-            if (result.redirect) {
-                setTimeout(() => window.location.href = result.redirect, 1000);
-            }
-        } else {
-            if (result.errors) {
-                Object.keys(result.errors).forEach(field => {
-                    const input = document.querySelector(`[name="${field}"]`);
-                    if (input) {
-                        input.classList.add('is-invalid');
-                        input.nextElementSibling.textContent = result.errors[field][0];
-                    }
-                });
-            }
-            showToast(result.message || 'خطا در ایجاد کاربر', 'error');
-        }
-    } catch (error) {
-        showToast('خطا در ارتباط با سرور', 'error');
-    }
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/userscreate.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

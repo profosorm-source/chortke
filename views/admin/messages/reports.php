@@ -2,146 +2,116 @@
 /**
  * لیست گزارش‌های پیام
  */
+$title = 'گزارش‌های پیام‌ها'; /* 🛡️ FIX-T30-41: عنوان معنادار به‌جای «مدیریت» عمومی */
+ob_start();
 ?>
 
-<div class="container mx-auto px-4 py-8">
-    <div class="max-w-7xl mx-auto">
-        <!-- Header -->
-        <div class="bg-white rounded-lg shadow-sm border p-6 mb-6">
-            <div class="flex justify-between items-center">
-                <div>
-                    <h1 class="text-2xl font-bold text-gray-900">گزارش‌های پیام</h1>
-                    <p class="text-gray-600 mt-1">مدیریت گزارش‌های نامناسب یا تخلفات</p>
-                </div>
-                <div class="flex gap-2">
-                    <button class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                        آمار
-                    </button>
-                </div>
-            </div>
+<div class="bx-page-header">
+    <div class="bx-page-header__left">
+        <div class="bx-page-header__icon bx-page-header__icon--blue"><i class="material-icons">flag</i></div>
+        <div>
+            <h1 class="bx-page-header__title">گزارش‌های پیام</h1>
+            <p class="bx-page-header__sub">مدیریت گزارش‌های نامناسب یا تخلفات</p>
         </div>
-
-        <!-- Filters -->
-        <div class="bg-white rounded-lg shadow-sm border p-4 mb-6">
-            <div class="flex gap-4">
-                <div class="flex-1">
-                    <select id="status-filter" class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                        <option value="all">همه وضعیت‌ها</option>
-                        <option value="pending" <?php echo $status === 'pending' ? 'selected' : ''; ?>>در انتظار</option>
-                        <option value="investigating">بررسی‌ در دست</option>
-                        <option value="resolved">حل‌شده</option>
-                        <option value="dismissed">رد‌شده</option>
-                    </select>
-                </div>
-                <input type="text" placeholder="جستجو..." class="border border-gray-300 rounded-lg px-3 py-2 w-64">
-                <button class="px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg">جستجو</button>
-            </div>
-        </div>
-
-        <!-- Stats -->
-        <div class="grid grid-cols-4 gap-4 mb-6">
-            <div class="bg-white rounded-lg shadow-sm border p-4">
-                <p class="text-sm text-gray-600">کل گزارش‌ها</p>
-                <p class="text-2xl font-bold text-gray-900 mt-1">145</p>
-            </div>
-            <div class="bg-white rounded-lg shadow-sm border p-4">
-                <p class="text-sm text-gray-600">در انتظار</p>
-                <p class="text-2xl font-bold text-red-600 mt-1">32</p>
-            </div>
-            <div class="bg-white rounded-lg shadow-sm border p-4">
-                <p class="text-sm text-gray-600">بررسی‌ درحال</p>
-                <p class="text-2xl font-bold text-yellow-600 mt-1">18</p>
-            </div>
-            <div class="bg-white rounded-lg shadow-sm border p-4">
-                <p class="text-sm text-gray-600">حل‌شده</p>
-                <p class="text-2xl font-bold text-green-600 mt-1">95</p>
-            </div>
-        </div>
-
-        <!-- Reports Table -->
-        <div class="bg-white rounded-lg shadow-sm border overflow-hidden">
-            <table class="w-full">
-                <thead class="bg-gray-50 border-b">
-                    <tr>
-                        <th class="px-6 py-3 text-right text-sm font-semibold text-gray-900">شناسه</th>
-                        <th class="px-6 py-3 text-right text-sm font-semibold text-gray-900">گزارش‌دهنده</th>
-                        <th class="px-6 py-3 text-right text-sm font-semibold text-gray-900">دلیل</th>
-                        <th class="px-6 py-3 text-right text-sm font-semibold text-gray-900">وضعیت</th>
-                        <th class="px-6 py-3 text-right text-sm font-semibold text-gray-900">تاریخ</th>
-                        <th class="px-6 py-3 text-right text-sm font-semibold text-gray-900">اقدام</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y">
-                    <?php if (empty($reports)): ?>
-                        <tr>
-                            <td colspan="6" class="px-6 py-8 text-center text-gray-500">
-                                هیچ گزارشی یافت نشد
-                            </td>
-                        </tr>
-                    <?php else: ?>
-                        <?php foreach ($reports as $report): ?>
-                            <tr class="hover:bg-gray-50">
-                                <td class="px-6 py-4 text-sm text-gray-900">#<?php echo $report['id']; ?></td>
-                                <td class="px-6 py-4 text-sm">
-                                    <div>
-                                        <p class="font-medium text-gray-900"><?php echo e($report['reporter_name']); ?></p>
-                                        <p class="text-gray-500"><?php echo e($report['reporter_email']); ?></p>
-                                    </div>
-                                </td>
-                                 <td class="px-6 py-4 text-sm text-gray-900"><?php echo e($report['reason']); ?></td>
-                                <td class="px-6 py-4 text-sm">
-                                    <span class="px-2 py-1 rounded-full text-xs font-medium
-                                        <?php
-                                        switch($report['status']) {
-                                            case 'pending': echo 'bg-red-100 text-red-800'; break;
-                                            case 'investigating': echo 'bg-yellow-100 text-yellow-800'; break;
-                                            case 'resolved': echo 'bg-green-100 text-green-800'; break;
-                                            case 'dismissed': echo 'bg-gray-100 text-gray-800'; break;
-                                        }
-                                        ?>
-                                    ">
-                                        <?php echo e($report['status']); ?>
-                                    </span>
-                                </td>
-                                <td class="px-6 py-4 text-sm text-gray-600">
-                                    <?php echo format_time($report['created_at']); ?>
-                                </td>
-                                <td class="px-6 py-4 text-sm">
-                                    <a href="/admin/messages/reports/<?php echo $report['id']; ?>" class="text-blue-600 hover:text-blue-800 font-medium">
-                                        بررسی
-                                    </a>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
-                </tbody>
-            </table>
-        </div>
-
-        <!-- Pagination -->
-        <?php if ($total_pages > 1): ?>
-            <div class="mt-6 flex justify-center gap-2">
-                <?php if ($page > 1): ?>
-                    <a href="?page=<?php echo $page - 1; ?>&status=<?php echo $status; ?>" class="px-3 py-2 border rounded-lg hover:bg-gray-50">قبلی</a>
-                <?php endif; ?>
-                
-                <?php for ($i = 1; $i <= $total_pages; $i++): ?>
-                    <a href="?page=<?php echo $i; ?>&status=<?php echo $status; ?>" 
-                       class="px-3 py-2 border rounded-lg <?php echo $i === $page ? 'bg-blue-600 text-white' : 'hover:bg-gray-50'; ?>">
-                        <?php echo $i; ?>
-                    </a>
-                <?php endfor; ?>
-                
-                <?php if ($page < $total_pages): ?>
-                    <a href="?page=<?php echo $page + 1; ?>&status=<?php echo $status; ?>" class="px-3 py-2 border rounded-lg hover:bg-gray-50">بعدی</a>
-                <?php endif; ?>
-            </div>
-        <?php endif; ?>
+    </div>
+    <div class="bx-page-header__actions">
+        <?php /* U0 (25-a): روت /admin/messages/stats زنده است (routes/admin.php:548 → MessageModerationController::stats که admin/messages/stats را رندر می‌کند)؛ دکمهٔ «آمار» که در 24-c همراه دکمهٔ مرده حذف شده بود، اکنون به‌صورت لینک واقعی بازگردانده شد. */ ?>
+        <a href="<?= url('/admin/messages/stats') ?>" class="bx-btn bx-btn--secondary bx-btn--sm"><i class="material-icons">bar_chart</i>آمار</a>
     </div>
 </div>
 
-<script>
-document.getElementById('status-filter').addEventListener('change', (e) => {
-    window.location.href = '?status=' + e.target.value;
-});
-</script>
+<!-- Filters (messagesreports.js روی #status-filter سوار است — id حفظ شد) -->
+<div class="bx-filter-bar">
+    <div class="bx-filter-bar__fields">
+        <select id="status-filter" class="bx-filter-bar__select">
+            <option value="all" <?php echo $status === 'all' ? 'selected' : ''; ?>>همه وضعیت‌ها</option>
+            <option value="pending" <?php echo $status === 'pending' ? 'selected' : ''; ?>>در انتظار</option>
+            <option value="resolved" <?php echo $status === 'resolved' ? 'selected' : ''; ?>>حل‌شده</option>
+            <option value="dismissed" <?php echo $status === 'dismissed' ? 'selected' : ''; ?>>ردشده</option>
+        </select>
+    </div>
+</div>
+
+<!-- Stats (FIX-X34: اعداد واقعی از دیتابیس) -->
+<?php $statusCounts = $status_counts ?? ['total' => 0, 'pending' => 0, 'resolved' => 0, 'dismissed' => 0]; ?>
+<div class="bx-stats-row">
+    <div class="bx-stat bx-stat--gold">
+        <div class="bx-stat__icon"><i class="material-icons">flag</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)($statusCounts['total'] ?? 0))); ?></span><span class="bx-stat__lbl">کل گزارش‌ها</span></div>
+    </div>
+    <div class="bx-stat bx-stat--orange">
+        <div class="bx-stat__icon"><i class="material-icons">hourglass_top</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)($statusCounts['pending'] ?? 0))); ?></span><span class="bx-stat__lbl">در انتظار</span></div>
+    </div>
+    <div class="bx-stat bx-stat--green">
+        <div class="bx-stat__icon"><i class="material-icons">check_circle</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)($statusCounts['resolved'] ?? 0))); ?></span><span class="bx-stat__lbl">حل‌شده</span></div>
+    </div>
+    <div class="bx-stat bx-stat--blue">
+        <div class="bx-stat__icon"><i class="material-icons">block</i></div>
+        <div class="bx-stat__body"><span class="bx-stat__num"><?php echo fa_number(number_format((int)($statusCounts['dismissed'] ?? 0))); ?></span><span class="bx-stat__lbl">ردشده</span></div>
+    </div>
+</div>
+
+<!-- Reports Table -->
+<div class="bx-table-card">
+    <div class="bx-table-card__header"><h3><i class="material-icons">list</i>لیست گزارش‌ها</h3></div>
+    <div class="bx-table-wrap">
+        <table class="bx-table">
+            <thead>
+                <tr>
+                    <th>شناسه</th>
+                    <th>گزارش‌دهنده</th>
+                    <th>دلیل</th>
+                    <th>وضعیت</th>
+                    <th>تاریخ</th>
+                    <th>اقدام</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php if (empty($reports)): ?>
+                    <tr><td colspan="6"><?php $__bkTitle = $title ?? null; $icon = 'flag'; $title = 'هیچ گزارشی یافت نشد'; $text = 'در حال حاضر گزارشی برای بررسی وجود ندارد.'; include view_path('partials.empty-state'); $title = $__bkTitle; ?></td></tr>
+                <?php else: ?>
+                    <?php foreach ($reports as $report): ?>
+                        <tr>
+                            <td><span class="bx-td-num">#<?php echo $report['id']; ?></span></td>
+                            <td>
+                                <div class="bx-user-info">
+                                    <strong><?php echo e($report['reporter_name']); ?></strong>
+                                    <small><?php echo e($report['reporter_email']); ?></small>
+                                </div>
+                            </td>
+                            <td><?php echo e($report['reason']); ?></td>
+                            <td><span class="bx-badge
+                                <?php
+                                $statusLabels = ['pending' => 'در انتظار', 'resolved' => 'حل‌شده', 'dismissed' => 'ردشده'];
+                                switch($report['status']) {
+                                    case 'pending': echo 'badge-warning'; break;
+                                    case 'resolved': echo 'badge-success'; break;
+                                    case 'dismissed': echo 'badge-muted'; break;
+                                }
+                                ?>
+                                "><?php echo e($statusLabels[$report['status']] ?? (string)$report['status']); ?></span></td>
+                            <td class="bx-td-date"><?php echo format_time($report['created_at']); ?></td>
+                            <td>
+                                <a href="<?= url('/admin/messages/reports/' . (int)$report['id']) ?>" class="bx-action-btn bx-action-btn--view" title="بررسی">
+                                    <i class="material-icons">visibility</i>
+                                </a>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Pagination (controller صفحات را در $total_pages می‌فرستد — قرارداد partial: $totalPages/$page) -->
+<?php if ((int)($total_pages ?? 1) > 1): $totalPages = (int)($total_pages ?? 1); include view_path('partials.pagination'); endif; ?>
+
+<?php
+$content = ob_get_clean();
+
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/messagesreports.js') . '"></script>';
+include view_path('layouts.admin');
+?>

@@ -1,135 +1,68 @@
-<?php ob_start(); ?>
+<?php
+$sportTypes = $sportTypes ?? [];
+$rolloverReserve = (float)($rolloverReserve ?? 0);
+$old = $old ?? [];
+$errors = $errors ?? [];
+$h = static fn($v): string => e((string)($v ?? ''));
+$money = static fn($v, int $dec = 4): string => fa_number(number_format((float)($v ?? 0), $dec));
+$value = static fn(string $key, $default = '') => $old[$key] ?? $default;
 
-<div class="container-fluid">
-  <div class="d-flex justify-content-between align-items-center mb-4">
+ob_start();
+?>
+<div class="pa-wrap pa-create">
+  <section class="pa-hero">
     <div>
-      <h4 class="page-title mb-1">
-        <span class="material-icons text-primary" style="vertical-align:middle;">add_circle</span>
-        تعریف بازی جدید
-      </h4>
-      <p class="text-muted mb-0" style="font-size:12px;">کاربران بر روی نتیجه بازی USDT شرط می‌بندند</p>
+      <div class="pa-kicker"><span class="material-icons">add_circle</span> تعریف بازی جدید</div>
+      <h1>ساخت بازی پیش‌بینی</h1>
+      <p>قبل از انتشار، زمان بازی، مهلت ثبت، محدوده مبلغ و کمیسیون را دقیق وارد کنید. ذخیره انتقالی فعلی به اولین بازی جدید اضافه می‌شود.</p>
     </div>
-    <a href="<?= url('/admin/prediction') ?>" class="btn btn-outline-secondary btn-sm">
-      <span class="material-icons" style="font-size:16px;vertical-align:middle;">arrow_back</span> بازگشت
-    </a>
-  </div>
+    <div class="pa-hero-actions">
+      <a href="<?= e(url('/admin/prediction')) ?>" class="pa-btn pa-btn-ghost"><span class="material-icons">arrow_back</span> بازگشت به لیست</a>
+    </div>
+  </section>
 
-  <?php if($errors = session_flash('errors')): ?>
-    <div class="alert alert-danger">
-      <ul class="mb-0 ps-3">
-        <?php foreach((array)$errors as $e): ?><li><?= e($e) ?></li><?php endforeach; ?>
-      </ul>
-    </div>
+  <?php if($errors): ?>
+    <div class="pa-alert err"><span class="material-icons">error</span><div><?php foreach((array)$errors as $err): ?><p><?= e(is_array($err) ? implode('، ', $err) : (string)$err) ?></p><?php endforeach; ?></div></div>
   <?php endif; ?>
 
-  <?php $old = session_flash('old') ?? []; ?>
-
-  <div class="row justify-content-center">
-    <div class="col-md-8">
-      <div class="card">
-        <div class="card-body">
-          <form method="POST" action="<?= url('/admin/prediction/store') ?>">
-            <?= csrf_field() ?>
-
-            <div class="mb-3">
-              <label class="form-label fw-semibold">عنوان بازی <span class="text-danger">*</span></label>
-              <input type="text" name="title" class="form-control"
-                     placeholder="مثال: نیمه‌نهایی جام جهانی ۲۰۲۶ — ایران vs آرژانتین"
-                     value="<?= e($old['title'] ?? '') ?>" required maxlength="200">
-            </div>
-
-            <div class="row mb-3">
-              <div class="col-md-5">
-                <label class="form-label fw-semibold">تیم خانه <span class="text-danger">*</span></label>
-                <input type="text" name="team_home" class="form-control"
-                       placeholder="مثال: ایران" value="<?= e($old['team_home'] ?? '') ?>" required maxlength="100">
-              </div>
-              <div class="col-md-2 d-flex align-items-end justify-content-center pb-2">
-                <span class="badge bg-secondary px-3 py-2">VS</span>
-              </div>
-              <div class="col-md-5">
-                <label class="form-label fw-semibold">تیم مهمان <span class="text-danger">*</span></label>
-                <input type="text" name="team_away" class="form-control"
-                       placeholder="مثال: ژاپن" value="<?= e($old['team_away'] ?? '') ?>" required maxlength="100">
-              </div>
-            </div>
-
-            <div class="row mb-3">
-              <div class="col-md-6">
-                <label class="form-label fw-semibold">نوع ورزش <span class="text-danger">*</span></label>
-                <select name="sport_type" class="form-select" required>
-                  <?php foreach($sportTypes as $k => $v): ?>
-                    <option value="<?= $k ?>" <?= ($old['sport_type'] ?? 'football') === $k ? 'selected' : '' ?>><?= $v ?></option>
-                  <?php endforeach; ?>
-                </select>
-              </div>
-              <div class="col-md-6">
-                <label class="form-label fw-semibold">درصد کمیسیون سایت</label>
-                <div class="input-group">
-                  <input type="number" name="commission_percent" class="form-control"
-                         value="<?= e($old['commission_percent'] ?? setting('prediction_commission_percent', 5)) ?>"
-                         min="0" max="30" step="0.5">
-                  <span class="input-group-text">٪</span>
-                </div>
-                <small class="text-muted">از کل استخر کسر می‌شود</small>
-              </div>
-            </div>
-
-            <div class="row mb-3">
-              <div class="col-md-6">
-                <label class="form-label fw-semibold">تاریخ و ساعت بازی <span class="text-danger">*</span></label>
-                <input type="datetime-local" name="match_date" class="form-control"
-                       value="<?= e($old['match_date'] ?? '') ?>" required>
-              </div>
-              <div class="col-md-6">
-                <label class="form-label fw-semibold">ددلاین ثبت شرط <span class="text-danger">*</span></label>
-                <input type="datetime-local" name="bet_deadline" class="form-control"
-                       value="<?= e($old['bet_deadline'] ?? '') ?>" required>
-                <small class="text-muted">معمولاً ۳۰–۶۰ دقیقه قبل از بازی</small>
-              </div>
-            </div>
-
-            <div class="row mb-3">
-              <div class="col-md-6">
-                <label class="form-label fw-semibold">حداقل شرط (USDT)</label>
-                <input type="number" name="min_bet_usdt" class="form-control"
-                       value="<?= e($old['min_bet_usdt'] ?? '1') ?>" min="0.1" step="0.1">
-              </div>
-              <div class="col-md-6">
-                <label class="form-label fw-semibold">حداکثر شرط (USDT)</label>
-                <input type="number" name="max_bet_usdt" class="form-control"
-                       value="<?= e($old['max_bet_usdt'] ?? '1000') ?>" min="1" step="1">
-              </div>
-            </div>
-
-            <div class="mb-4">
-              <label class="form-label fw-semibold">توضیحات (اختیاری)</label>
-              <textarea name="description" class="form-control" rows="2"
-                        placeholder="اطلاعات تکمیلی درباره بازی..."><?= e($old['description'] ?? '') ?></textarea>
-            </div>
-
-            <div class="alert alert-info d-flex gap-2 align-items-start" style="font-size:13px;">
-              <span class="material-icons text-info" style="font-size:18px;">info</span>
-              <div>
-                <strong>نحوه کار (Pari-Mutuel Pool):</strong><br>
-                همه شرط‌ها یک استخر مشترک تشکیل می‌دهند. پس از پایان بازی، ادمین نتیجه را ثبت می‌کند و
-                سیستم <strong>به صورت خودکار</strong> استخر را (پس از کسر کمیسیون) بین برندگان به نسبت
-                مبلغ شرطشان تقسیم می‌کند. اگر برنده‌ای نباشد، شرط‌ها برگشت داده می‌شوند.
-              </div>
-            </div>
-
-            <div class="d-flex gap-2 justify-content-end">
-              <a href="<?= url('/admin/prediction') ?>" class="btn btn-outline-secondary">انصراف</a>
-              <button type="submit" class="btn btn-primary">
-                <span class="material-icons" style="font-size:16px;vertical-align:middle;">save</span>
-                ثبت بازی
-              </button>
-            </div>
-          </form>
+  <div class="pa-create-grid">
+    <section class="pa-card">
+      <div class="pa-card-head"><h2><span class="material-icons">edit_calendar</span> اطلاعات بازی</h2><p>این اطلاعات در Hub کاربر نمایش داده می‌شود.</p></div>
+      <form method="POST" action="<?= e(url('/admin/prediction/store')) ?>" class="pa-form">
+        <?= csrf_field() ?>
+        <label class="wide"><span>عنوان بازی <b>*</b></span><input type="text" name="title" value="<?= $h($value('title')) ?>" required placeholder="مثلاً فینال جام باشگاه‌ها"></label>
+        <div class="pa-form-grid">
+          <label><span>تیم میزبان <b>*</b></span><input type="text" name="team_home" value="<?= $h($value('team_home')) ?>" required placeholder="نام تیم میزبان"></label>
+          <label><span>تیم مهمان <b>*</b></span><input type="text" name="team_away" value="<?= $h($value('team_away')) ?>" required placeholder="نام تیم مهمان"></label>
+          <label><span>نوع ورزش <b>*</b></span><select name="sport_type" required><?php foreach($sportTypes as $key=>$label): ?><option value="<?= e($key) ?>" <?= ((string)$value('sport_type','football')===(string)$key)?'selected':'' ?>><?= e($label) ?></option><?php endforeach; ?></select></label>
+          <label><span>کمیسیون از پول بازنده‌ها <b>*</b></span><input type="number" name="commission_percent" min="0" max="30" step="0.01" value="<?= $h($value('commission_percent', setting('prediction_commission_percent', 5))) ?>" required></label>
+          <label><span>زمان بازی <b>*</b></span><input type="datetime-local" name="match_date" value="<?= $h($value('match_date')) ?>" required></label>
+          <label><span>مهلت ثبت پیش‌بینی <b>*</b></span><input type="datetime-local" name="bet_deadline" value="<?= $h($value('bet_deadline')) ?>" required></label>
+          <label><span>حداقل مبلغ (USDT) <b>*</b></span><input type="number" name="min_bet_usdt" min="0.01" step="0.01" value="<?= $h($value('min_bet_usdt', 1)) ?>" required></label>
+          <label><span>حداکثر مبلغ (USDT) <b>*</b></span><input type="number" name="max_bet_usdt" min="0.01" step="0.01" value="<?= $h($value('max_bet_usdt', 1000)) ?>" required></label>
         </div>
-      </div>
-    </div>
+        <label class="wide"><span>توضیح اختیاری برای کاربر</span><textarea name="description" rows="4" placeholder="توضیح کوتاه درباره بازی، منبع نتیجه یا نکته مهم..."><?= $h($value('description')) ?></textarea></label>
+        <div class="pa-form-actions">
+          <button type="submit" class="pa-btn pa-btn-primary"><span class="material-icons">save</span> ثبت و انتشار بازی</button>
+          <a href="<?= e(url('/admin/prediction')) ?>" class="pa-btn pa-btn-ghost">انصراف</a>
+        </div>
+      </form>
+    </section>
+
+    <aside class="pa-card pa-rules-aside">
+      <div class="pa-card-head"><h2><span class="material-icons">rule</span> قوانین مالی فعال</h2></div>
+      <div class="pa-reserve-box"><small>ذخیره انتقالی آماده مصرف</small><strong><?= $money($rolloverReserve, 4) ?> USDT</strong><p>هنگام ثبت بازی جدید، این مبلغ به پاداش همان بازی اضافه و ذخیره صفر می‌شود.</p></div>
+      <ol class="pa-rules-list">
+        <li><strong>کمیسیون فقط از بازنده‌هاست.</strong><span>اصل مبلغ برنده‌ها مشمول کمیسیون نیست.</span></li>
+        <li><strong>همه درست بگویند:</strong><span>اصل مبلغ‌ها برمی‌گردد، سود و کمیسیون صفر است.</span></li>
+        <li><strong>بدون برنده:</strong><span>۵۰٪ استخر به چرخه بعدی و ۵۰٪ سهم سایت می‌شود.</span></li>
+        <li><strong>لغو بازی:</strong><span>همه مبالغ در انتظار نتیجه کامل برگشت می‌خورند.</span></li>
+      </ol>
+    </aside>
   </div>
 </div>
-
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/adminprediction.css') . '?v=' . e(config('app.version','1.0.0')) . '">';
+include view_path('layouts.admin');
+?>

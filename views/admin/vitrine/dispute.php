@@ -1,7 +1,12 @@
-<?php $title = 'رسیدگی اختلاف — ویترین'; $layout = 'admin'; ob_start();
+<?php
+$title = 'رسیدگی اختلاف — ویترین';
+ob_start();
+// BUGFIX-BUSINESS-LOGIC-IN-VIEW: $sellerNet و $commissionPercent اکنون در
+// Admin\VitrineController::showDispute() با Core\ValueObjects\Money محاسبه و
+// به این view پاس داده می‌شوند؛ این فایل دیگر خودش محاسبه‌ی مالی انجام نمی‌دهد.
 $amount = $listing->offer_price_usdt ?? $listing->price_usdt;
-$commission = (float) setting('vitrine_commission_percent', '5') / 100;
-$sellerNet  = round($amount * (1 - $commission), 6);
+$sellerNet = $sellerNet ?? 0;
+$commissionPercent = $commissionPercent ?? setting('vitrine_commission_percent', '5');
 ?>
 
 <div class="container-fluid">
@@ -13,7 +18,7 @@ $sellerNet  = round($amount * (1 - $commission), 6);
       </h4>
     </div>
     <a href="<?= url('/admin/vitrine?status=disputed') ?>" class="btn btn-outline-secondary btn-sm">
-      <span class="material-icons" style="font-size:16px;vertical-align:middle;">arrow_forward</span> بازگشت
+      <span class="material-icons">arrow_forward</span> بازگشت
     </a>
   </div>
 
@@ -42,7 +47,7 @@ $sellerNet  = round($amount * (1 - $commission), 6);
           </div>
           <div class="mb-3">
             <div class="text-muted small mb-1">توضیحات آگهی</div>
-            <div class="bg-light rounded p-3 small" style="white-space:pre-wrap;">
+            <div class="bg-light rounded p-3 small">
               <?= nl2br(e($listing->description)) ?>
             </div>
           </div>
@@ -61,21 +66,21 @@ $sellerNet  = round($amount * (1 - $commission), 6);
           <h6 class="card-title mb-0">تاریخچه زمانی</h6>
         </div>
         <div class="card-body">
-          <ul class="list-unstyled mb-0" style="border-right:2px solid #dee2e6; padding-right:16px;">
+          <ul class="list-unstyled mb-0">
             <li class="mb-3 position-relative">
-              <div class="position-absolute" style="width:10px;height:10px;background:#6c757d;border-radius:50%;right:-21px;top:4px;"></div>
+              <div class="position-absolute"></div>
               <div class="small text-muted"><?= e(substr($listing->created_at ?? '', 0, 16)) ?></div>
               <div>ثبت آگهی توسط فروشنده</div>
             </li>
             <?php if ($listing->escrow_locked_at): ?>
             <li class="mb-3 position-relative">
-              <div class="position-absolute" style="width:10px;height:10px;background:#0d6efd;border-radius:50%;right:-21px;top:4px;"></div>
+              <div class="position-absolute"></div>
               <div class="small text-muted"><?= e(substr($listing->escrow_locked_at, 0, 16)) ?></div>
               <div>پرداخت خریدار — قفل escrow</div>
             </li>
             <?php endif; ?>
             <li class="mb-0 position-relative">
-              <div class="position-absolute" style="width:10px;height:10px;background:#dc3545;border-radius:50%;right:-21px;top:4px;"></div>
+              <div class="position-absolute"></div>
               <div class="small text-muted"><?= e(substr($listing->updated_at ?? '', 0, 16)) ?></div>
               <div class="text-danger fw-medium">ثبت اختلاف</div>
             </li>
@@ -91,7 +96,7 @@ $sellerNet  = round($amount * (1 - $commission), 6);
       <div class="card mb-3 border-success border-opacity-50">
         <div class="card-header bg-success bg-opacity-10">
           <h6 class="card-title mb-0 text-success">
-            <span class="material-icons align-middle" style="font-size:18px;">sell</span>
+            <span class="material-icons align-middle">sell</span>
             فروشنده
           </h6>
         </div>
@@ -100,13 +105,13 @@ $sellerNet  = round($amount * (1 - $commission), 6);
           <div class="small text-muted">ID: <?= e($listing->seller_id) ?></div>
           <?php if (($listing->seller_kyc ?? '') === 'verified'): ?>
           <span class="badge bg-success mt-1">
-            <span class="material-icons" style="font-size:11px;vertical-align:middle;">verified</span> KYC
+            <span class="material-icons">verified</span> KYC
           </span>
           <?php endif; ?>
           <hr class="my-2">
           <div class="small text-muted">در صورت رأی به نفع فروشنده:</div>
-          <div class="fw-bold text-success"><?= number_format($sellerNet, 2) ?> USDT</div>
-          <div class="small text-muted">(پس از <?= e(setting('vitrine_commission_percent', '5')) ?>٪ کمیسیون)</div>
+          <div class="fw-bold text-success"><?= fa_number(number_format((float)$sellerNet, 2)) ?> USDT</div>
+          <div class="small text-muted">(پس از <?= e($commissionPercent) ?>٪ کمیسیون)</div>
         </div>
       </div>
 
@@ -114,7 +119,7 @@ $sellerNet  = round($amount * (1 - $commission), 6);
       <div class="card mb-3 border-info border-opacity-50">
         <div class="card-header bg-info bg-opacity-10">
           <h6 class="card-title mb-0 text-info">
-            <span class="material-icons align-middle" style="font-size:18px;">shopping_cart</span>
+            <span class="material-icons align-middle">shopping_cart</span>
             خریدار
           </h6>
         </div>
@@ -123,12 +128,12 @@ $sellerNet  = round($amount * (1 - $commission), 6);
           <div class="small text-muted">ID: <?= e($listing->buyer_id ?? '—') ?></div>
           <?php if (($listing->buyer_kyc ?? '') === 'verified'): ?>
           <span class="badge bg-success mt-1">
-            <span class="material-icons" style="font-size:11px;vertical-align:middle;">verified</span> KYC
+            <span class="material-icons">verified</span> KYC
           </span>
           <?php endif; ?>
           <hr class="my-2">
           <div class="small text-muted">در صورت رأی به نفع خریدار:</div>
-          <div class="fw-bold text-info"><?= number_format((float)$amount, 2) ?> USDT</div>
+          <div class="fw-bold text-info"><?= fa_number(number_format((float)$amount, 2)) ?> USDT</div>
           <div class="small text-muted">(استرداد کامل)</div>
         </div>
       </div>
@@ -137,7 +142,7 @@ $sellerNet  = round($amount * (1 - $commission), 6);
       <div class="card mb-3">
         <div class="card-body text-center">
           <div class="text-muted small">مبلغ قفل شده در Escrow</div>
-          <div class="h3 fw-bold text-primary"><?= number_format((float)$amount, 2) ?> USDT</div>
+          <div class="h3 fw-bold text-primary"><?= fa_number(number_format((float)$amount, 2)) ?> USDT</div>
         </div>
       </div>
 
@@ -151,12 +156,12 @@ $sellerNet  = round($amount * (1 - $commission), 6);
             این تصمیم غیرقابل بازگشت است. لطفاً توضیحات و شواهد هر دو طرف را بررسی کنید.
           </p>
           <div class="d-grid gap-2">
-            <button class="btn btn-success" onclick="resolveDispute('seller')">
-              <span class="material-icons align-middle" style="font-size:18px;">sell</span>
+            <button class="btn btn-success" data-click="resolveDispute" data-args="seller">
+              <span class="material-icons align-middle">sell</span>
               فروشنده برنده است — پرداخت وجه
             </button>
-            <button class="btn btn-info text-white" onclick="resolveDispute('buyer')">
-              <span class="material-icons align-middle" style="font-size:18px;">shopping_cart</span>
+            <button class="btn btn-info text-white" data-click="resolveDispute" data-args="buyer">
+              <span class="material-icons align-middle">shopping_cart</span>
               خریدار برنده است — استرداد وجه
             </button>
           </div>
@@ -167,28 +172,13 @@ $sellerNet  = round($amount * (1 - $commission), 6);
   </div>
 </div>
 
-<script>
-const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || '';
-const ID   = <?= (int)$listing->id ?>;
+<?php // FIX-W2G F-A20-01: تگ دادهٔ JSON برای vitrinedispute.js (قرارداد data-tag هم‌سایر ویوهای ادمین) —
+      // [0]=شناسهٔ آگهی، [1]=خالص فروشنده، [2]=استرداد خریدار؛ بدون این تگ POST /admin/vitrine/undefined/resolve می‌خورد. ?>
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="vitrine-dispute-data"><?= json_encode([(int)$listing->id, (float)$sellerNet, (float)$amount], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 
-function resolveDispute(winner) {
-  const msg = winner === 'seller'
-    ? `وجه ${<?= number_format($sellerNet, 2) ?>} USDT به فروشنده پرداخت شود؟`
-    : `وجه ${<?= number_format((float)$amount, 2) ?>} USDT به خریدار استرداد شود؟`;
 
-  if (!confirm(msg + '\n\nاین عمل غیرقابل بازگشت است.')) return;
 
-  fetch(`/admin/vitrine/${ID}/resolve`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
-    body: JSON.stringify({ winner })
-  })
-  .then(r => r.json())
-  .then(d => {
-    alert(d.success ? '✅ ' + (d.message || 'انجام شد') : '❌ ' + (d.message || 'خطا'));
-    if (d.success) window.location.href = '/admin/vitrine?status=disputed';
-  });
-}
-</script>
 
-<?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/vitrinedispute.js') . '"></script>';
+include view_path('layouts.admin'); ?>
+

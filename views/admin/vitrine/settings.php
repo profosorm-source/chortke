@@ -1,4 +1,4 @@
-<?php $title = 'تنظیمات ویترین'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'تنظیمات ویترین';  ob_start(); ?>
 
 <div class="container-fluid">
   <div class="d-flex justify-content-between align-items-center mb-4">
@@ -7,12 +7,12 @@
         <span class="material-icons text-primary align-middle">settings</span>
         تنظیمات ویترین
       </h4>
-      <p class="text-muted mb-0" style="font-size:12px;">
+      <p class="text-muted mb-0">
         پیکربندی کامل سرویس خرید و فروش متنی
       </p>
     </div>
     <a href="<?= url('/admin/vitrine') ?>" class="btn btn-outline-secondary btn-sm">
-      <span class="material-icons" style="font-size:16px;vertical-align:middle;">arrow_forward</span> مدیریت آگهی‌ها
+      <span class="material-icons">arrow_forward</span> مدیریت آگهی‌ها
     </a>
   </div>
 
@@ -38,10 +38,9 @@
                   <?= $vitrineEnabled ? 'فعال' : 'غیرفعال' ?>
                 </span>
                 <div class="form-check form-switch mb-0">
-                  <input class="form-check-input" type="checkbox"
-                         name="vitrine_enabled" value="1"
-                         id="vitrineToggle" style="width:3rem;height:1.5rem;"
-                         <?= $vitrineEnabled ? 'checked' : '' ?>>
+                  <!-- FIX-M-VIEW-CKBOX: hidden-0 تا عدم تیک‌زدن مقدار 0 بفرستد (غیرفعال‌سازی ویترین بدون آن ذخیره نمی‌شد) -->
+                  <input type="hidden" name="vitrine_enabled" value="0">
+                  <input class="form-check-input" type="checkbox" name="vitrine_enabled" value="1" id="vitrineToggle" <?= $vitrineEnabled ? 'checked' : '' ?>>
                   <label class="form-check-label" for="vitrineToggle"></label>
                 </div>
               </div>
@@ -55,7 +54,7 @@
         <div class="card h-100">
           <div class="card-header">
             <h6 class="card-title mb-0">
-              <span class="material-icons align-middle" style="font-size:18px;">payments</span>
+              <span class="material-icons align-middle">payments</span>
               تنظیمات مالی
             </h6>
           </div>
@@ -64,7 +63,7 @@
             <div class="mb-3">
               <label class="form-label fw-medium">
                 کمیسیون ویترین (٪)
-                <span class="badge bg-info ms-1" style="font-size:11px;">از مبلغ معامله</span>
+                <span class="badge bg-info ms-1">از مبلغ معامله</span>
               </label>
               <div class="input-group">
                 <input type="number" name="vitrine_commission_percent"
@@ -104,7 +103,7 @@
         <div class="card h-100">
           <div class="card-header">
             <h6 class="card-title mb-0">
-              <span class="material-icons align-middle" style="font-size:18px;">tune</span>
+              <span class="material-icons align-middle">tune</span>
               تنظیمات عملیاتی
             </h6>
           </div>
@@ -124,6 +123,17 @@
                 پس از این مدت، اگر خریدار تایید نکند، وجه خودکار به فروشنده پرداخت می‌شود.
                 مقدار پیش‌فرض: ۳ روز
               </div>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label fw-medium">مهلت پرداخت خریدار پس از پذیرش (ساعت)</label>
+              <div class="input-group">
+                <input type="number" name="vitrine_payment_window_hours"
+                       class="form-control" min="1" max="720"
+                       value="<?= e($paymentWindowHours ?? 24) ?>">
+                <span class="input-group-text">ساعت</span>
+              </div>
+              <div class="form-text">اگر خریدار پذیرفته‌شده در این مدت پرداخت نکند، آگهی دوباره فعال می‌شود. پیش‌فرض: ۲۴ ساعت</div>
             </div>
 
             <div class="mb-3">
@@ -167,17 +177,17 @@
         <div class="card bg-light border-0">
           <div class="card-body">
             <h6 class="fw-medium mb-2">
-              <span class="material-icons align-middle" style="font-size:18px;">schedule</span>
-              تنظیم Cron Job (تایید خودکار اسکرو)
+              <span class="material-icons align-middle">schedule</span>
+              تسویهٔ خودکار اسکرو و آزادسازی رزرو
             </h6>
             <p class="small text-muted mb-2">
-              برای تایید خودکار اسکروهای منقضی، این دستور را در crontab سرور اضافه کنید:
+              این کارها توسط زمان‌بند اصلی برنامه (cron.php هر دقیقه، Kernel) به‌صورت ساعتی اجرا می‌شوند و نیازی به crontab جداگانه نیست؛ فقط اطمینان حاصل کنید cron.php روی سرور فعال است:
             </p>
             <code class="d-block bg-dark text-light rounded p-3 small" dir="ltr">
-              0 */6 * * * /usr/bin/php <?= base_path('storage/cron/vitrine_auto_confirm.php') ?> >> /var/log/vitrine-cron.log 2>&1
+              * * * * * /usr/bin/php <?= base_path("cron.php") ?> >> /var/log/cron.log 2>&1
             </code>
             <div class="small text-muted mt-2">
-              هر ۶ ساعت یکبار اجرا می‌شود — آگهی‌هایی که مهلتشان تمام شده و خریدار تایید نکرده را به‌صورت خودکار تسویه می‌کند.
+              هر ساعت: آگهی‌هایی که مهلت تایید خریدار تمام شده تسویه و آگهی‌های منتظر پرداخت بیش از ۲۴ ساعت آزاد می‌شوند.
             </div>
           </div>
         </div>
@@ -186,7 +196,7 @@
       <!-- دکمه ذخیره -->
       <div class="col-12">
         <button type="submit" class="btn btn-primary px-5">
-          <span class="material-icons align-middle" style="font-size:18px;">save</span>
+          <span class="material-icons align-middle">save</span>
           ذخیره تنظیمات
         </button>
       </div>

@@ -1,6 +1,6 @@
 <?php
 $title = 'جزئیات خطا';
-$layout = 'admin';
+
 ob_start();
 ?>
 
@@ -8,15 +8,15 @@ ob_start();
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
-            <a href="/admin/logs/errors" class="btn btn-sm btn-outline-secondary mb-2">
-                <i class="material-icons align-middle" style="font-size: 18px;">arrow_back</i>
+            <a href="<?= url('/admin/logs/errors') ?>" class="btn btn-sm btn-outline-secondary mb-2">
+                <i class="material-icons align-middle">arrow_back</i>
                 بازگشت
             </a>
-            <h2 class="mb-0">🔍 جزئیات خطا #<?= $error->id ?></h2>
+            <h2 class="mb-0">🔍 جزئیات خطا #<?= e($error->id /* FIX-R31R2 (N9-info): escape عددی id */) ?></h2>
         </div>
         <div>
             <?php if (!$error->is_resolved): ?>
-                <button class="btn btn-success" onclick="document.getElementById('resolveForm').submit()">
+                <button class="btn btn-success" data-submit="#resolveForm">
                     <i class="material-icons align-middle">check_circle</i>
                     علامت به عنوان حل شده
                 </button>
@@ -79,7 +79,7 @@ ob_start();
                         </h5>
                     </div>
                     <div class="card-body">
-                        <pre class="bg-dark text-light p-3 rounded" style="max-height: 400px; overflow-y: auto;"><code><?= e($error->trace) ?></code></pre>
+                        <pre class="bg-dark text-light p-3 rounded"><code><?= e($error->trace) ?></code></pre>
                     </div>
                 </div>
             <?php endif; ?>
@@ -96,19 +96,20 @@ ob_start();
                             </h5>
                         </div>
                         <div class="card-body">
-                            <pre class="bg-light p-3 rounded mb-0"><code><?= json_encode($context, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) ?></code></pre>
+                            <pre class="bg-light p-3 rounded mb-0"><code><?= e(json_encode($context, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) ?? '') ?></code></pre>
                         </div>
                     </div>
                 <?php endif; ?>
             <?php endif; ?>
 
             <!-- خطاهای مشابه -->
-            <?php if (!empty($similarErrors) && count($similarErrors) > 1): ?>
+            <?php if (!empty($similarErrors)): ?>
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white">
                         <h5 class="mb-0">
                             <i class="material-icons align-middle">content_copy</i>
-                            خطاهای مشابه (<?= count($similarErrors) - 1 ?> مورد)
+                            <!-- 🛡️ FIX-S31-34: مشابه‌ها = رویدادهای همان اثر انگشت در ۲۴ ساعت اخیر -->
+                            خطاهای مشابه (<?= fa_number((string)count($similarErrors)) ?> مورد)
                         </h5>
                     </div>
                     <div class="card-body p-0">
@@ -127,10 +128,10 @@ ob_start();
                                         <?php if ($similar->id != $error->id): ?>
                                             <tr>
                                                 <td>
-                                                    <small><?= date('Y-m-d H:i:s', strtotime($similar->created_at)) ?></small>
+                                                    <small dir="ltr"><?= e($similar->created_at ? to_jalali($similar->created_at, 'Y/m/d H:i:s') : '-') ?></small>
                                                 </td>
                                                 <td>
-                                                    <?= $similar->user_id ? "کاربر #{$similar->user_id}" : '-' ?>
+                                                    <?= e($similar->user_id /* FIX-R31R2 (N9-info): escape عددی user_id */ ? "کاربر #{$similar->user_id}" : '-') ?>
                                                 </td>
                                                 <td>
                                                     <code><?= e($similar->ip_address) ?></code>
@@ -172,15 +173,15 @@ ob_start();
                         </div>
                         <div class="d-flex justify-content-between mb-1">
                             <span class="text-muted">تعداد تکرار:</span>
-                            <strong class="text-danger">×<?= number_format($error->occurrence_count) ?></strong>
+                            <strong class="text-danger">×<?= fa_number(number_format($error->occurrence_count)) ?></strong>
                         </div>
                         <div class="d-flex justify-content-between mb-1">
                             <span class="text-muted">اولین بار:</span>
-                            <small><?= date('Y-m-d H:i', strtotime($error->first_occurred_at)) ?></small>
+                            <small><?= to_jalali($error->first_occurred_at ?? '', 'Y/m/d H:i') ?></small>
                         </div>
                         <div class="d-flex justify-content-between mb-1">
                             <span class="text-muted">آخرین بار:</span>
-                            <small><?= date('Y-m-d H:i', strtotime($error->last_occurred_at)) ?></small>
+                            <small><?= to_jalali($error->last_occurred_at ?? '', 'Y/m/d H:i') ?></small>
                         </div>
                     </div>
                 </div>
@@ -205,7 +206,7 @@ ob_start();
                         <div class="mb-3">
                             <label class="text-muted small">خط:</label>
                             <div>
-                                <span class="badge bg-secondary"><?= $error->line_number ?></span>
+                                <span class="badge bg-secondary"><?= e($error->line_number /* FIX-R31R2 (N9-info): escape عددی */) ?></span>
                             </div>
                         </div>
                     <?php endif; ?>
@@ -252,8 +253,8 @@ ob_start();
                         <div class="mb-2">
                             <label class="text-muted small">کاربر:</label>
                             <div>
-                                <a href="/admin/users/view/<?= $error->user_id ?>">
-                                    کاربر #<?= $error->user_id ?>
+                                <a href="<?= url('/admin/users/' . (int)$error->user_id . '/edit') /* FIX-R11-5: /admin/users/view/{id} روتی نداشت (404) */ ?>">
+                                    کاربر #<?= e($error->user_id /* FIX-R31R2 (N9-info): escape عددی user_id */) ?>
                                 </a>
                             </div>
                         </div>
@@ -291,13 +292,13 @@ ob_start();
                     <div class="card-body">
                         <?php if ($error->resolved_by): ?>
                             <p class="mb-1">
-                                <strong>توسط:</strong> کاربر #<?= $error->resolved_by ?>
+                                <strong>توسط:</strong> کاربر #<?= e($error->resolved_by /* FIX-R31R2 (N9-info): escape عددی */) ?>
                             </p>
                         <?php endif; ?>
                         <?php if ($error->resolved_at): ?>
                             <p class="mb-1">
                                 <strong>زمان:</strong> 
-                                <?= date('Y-m-d H:i', strtotime($error->resolved_at)) ?>
+                                <?= to_jalali($error->resolved_at ?? '', 'Y/m/d H:i') ?>
                             </p>
                         <?php endif; ?>
                         <?php if ($error->resolution_note): ?>
@@ -314,12 +315,15 @@ ob_start();
 </div>
 
 <!-- فرم حل خطا -->
-<form id="resolveForm" method="POST" action="/admin/logs/resolve-error" style="display: none;">
-    <input type="hidden" name="error_id" value="<?= $error->id ?>">
+<form id="resolveForm" method="POST" action="<?= url('/admin/logs/resolve-error') ?>">
+            <?= csrf_field() ?>
+    <!-- 🛡️ FIX-S31-34: نام فیلد id شد — resolveError() فقط «id» را می‌خواند؛
+         error_id قبلی همیشه به 400 «شناسه لاگ نامعتبر» ختم می‌شد -->
+    <input type="hidden" name="id" value="<?= e($error->id /* FIX-R31R2 (N9-info): escape عددی id در attribute */) ?>">
     <input type="hidden" name="note" value="حل شد از طریق پنل">
 </form>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+include view_path('layouts.admin');
 ?>

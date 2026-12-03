@@ -1,24 +1,42 @@
 <?php
 $title = 'لاگ فعالیت‌ها';
-$layout = 'admin';
+
 ob_start();
 
 // اگر کنترلر متغیر را با نام دیگری پاس داد، سازگار کنیم
 $logs = $logs ?? ($activities ?? []);
+// 🛡️ FIX-S31-34: نوع فعال (پیش از استفاده در عنوان/تب‌ها تعریف می‌شود)
+$activeType = $activeType ?? 'activity';
 ?>
 
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center">
-        <h5 class="mb-0">لاگ فعالیت‌ها</h5>
+        <!-- 🛡️ FIX-S31-34: عنوان داینامیک — با تبِ نوعِ فعال هم‌نام -->
+        <h5 class="mb-0"><?= e($types[$activeType] ?? 'لاگ فعالیت‌ها') ?></h5>
         <small class="text-muted">
-            تعداد: <?= e(to_jalali((string)\count($logs), '', true)) ?>
+            تعداد: <?= e(fa_number((string)\count($logs)) /* FIX-M-VIEW-JALALI: to_jalali روی تعداد → خالی؛ شمارنده با fa_number */) ?>
         </small>
+    </div>
+
+    <?php /* 🛡️ FIX-S31-34: تب‌های نوع لاگ — پارامتر ?type= حالا واقعاً فیلتر می‌کند
+           (سفیدلیست کنترلر؛ نگاشت type→جدول در LogService::query) */ ?>
+    <div class="card-header bg-white border-top-0 pt-0 pb-2">
+        <ul class="nav nav-pills flex-wrap gap-1">
+            <?php foreach (($types ?? []) as $typeKey => $typeLabel): ?>
+                <li class="nav-item">
+                    <a class="nav-link py-1 px-3 <?= $activeType === $typeKey ? 'active' : '' ?>"
+                       href="<?= url('/admin/logs') ?>?type=<?= e($typeKey) ?>">
+                        <?= e($typeLabel) ?>
+                    </a>
+                </li>
+            <?php endforeach; ?>
+        </ul>
     </div>
 
     <div class="card-body p-0">
         <?php if (empty($logs)): ?>
             <div class="text-center py-5">
-                <i class="material-icons text-muted" style="font-size: 60px;">receipt_long</i>
+                <i class="material-icons text-muted">receipt_long</i>
                 <p class="text-muted mt-3 mb-0">هیچ لاگی ثبت نشده است</p>
             </div>
         <?php else: ?>
@@ -69,8 +87,8 @@ $logs = $logs ?? ($activities ?? []);
 // تاریخ شمسی
 $jalaliDate = to_jalali(\date('Y-m-d', $ts));
 
-// ساعت واقعی از created_at
-$time = \date('H:i', $ts);
+// ساعت واقعی با ثانیه از created_at (راند ۷۶: HH:MM:SS برای هم‌بستگی دقیق لاگ)
+$time = \date('H:i:s', $ts);
 
 // تبدیل اعداد ساعت به فارسی
 $timeFa = fa_digits($time);
@@ -108,11 +126,15 @@ $dateTime = $jalaliDate . ' ' . $timeFa;
                     </tbody>
                 </table>
             </div>
+            <?php /* 🛡️ FIX-S31-RVB-4: صفحه‌بندی — کنترلر page/perPage/total/totalPages را
+                   محاسبه و پاس می‌داد ولی ویو نادیده می‌گرفت (صفحات ۲+ غیرقابل‌دسترس).
+                   partial مشترک فیلترهای GET (type) را در لینک‌ها حفظ می‌کند. */ ?>
+            <?php if ((int)($totalPages ?? 1) > 1): include view_path('partials.pagination'); endif; ?>
         <?php endif; ?>
     </div>
 </div>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+include view_path('layouts.admin');
 ?>

@@ -4,11 +4,11 @@ $deposits = $deposits ?? [];
 $currentPage = $currentPage ?? 1;
 $totalPages = $totalPages ?? 1;
 $total = $total ?? 0;
-$status = $status ?? '';
-$layout = 'admin';
+$status = e($status ?? ''); // FIX-S20-V8: escape تک‌نقطه‌ای در ورودیِ view (whitelist اصلی در کنترلر است)
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/admin-manual-deposits.css') ?>">
+<div id="depositsRoot" data-base="<?= url('/admin/manual-deposits') ?>" data-verify-url="<?= url('/admin/manual-deposits/verify') ?>" data-reject-url="<?= url('/admin/manual-deposits/reject') ?>"></div>
 
 
 <div class="main-content">
@@ -18,10 +18,18 @@ ob_start();
         <div class="header-stats">
             <div class="stat-badge pending">
                 <i class="material-icons">schedule</i>
-                <span><?= to_jalali($total, '', true) ?> در انتظار</span>
+                <span><?= fa_number((string)$total) /* FIX-M-VIEW-JALALI: to_jalali روی عدد → خالی/1970؛ شمارنده با fa_number */ ?> در انتظار</span>
             </div>
         </div>
     </div>
+
+    <?php // FIX-X183 (راند ۴۷): شمارندهٔ صف SLA واریز دستی — الگوی KYC/X167 ?>
+    <?php if (($slaCounters['promised'] ?? 0) > 0): ?>
+    <div class="alert alert-warning" style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+        <i class="material-icons">timer</i>
+        <span><strong><?= fa_number((string)(int)($slaCounters['promised'] ?? 0)) ?> واریز</strong> با وعدهٔ تأیید (manual_deposit_sla_minutes) در صف است<?php if (($slaCounters['breached'] ?? 0) > 0): ?> — <strong style="color:#b91c1c;"><?= fa_number((string)(int)($slaCounters['breached'] ?? 0)) ?> مورد از وعدهٔ خود گذشته</strong><?php endif; ?>.</span>
+    </div>
+    <?php endif; ?>
 
     <!-- فیلترها -->
     <div class="filters-card">
@@ -31,8 +39,7 @@ ob_start();
                 <select name="status" class="form-control">
                     <option value="">همه</option>
                     <option value="pending" <?= $status === 'pending' ? 'selected' : '' ?>>در انتظار</option>
-                    <option value="under_review" <?= $status === 'under_review' ? 'selected' : '' ?>>در حال بررسی</option>
-                    <option value="verified" <?= $status === 'verified' ? 'selected' : '' ?>>تأیید شده</option>
+                    <option value="approved" <?= $status === 'approved' ? 'selected' : '' ?>>تأیید شده</option>
                     <option value="rejected" <?= $status === 'rejected' ? 'selected' : '' ?>>رد شده</option>
                 </select>
             </div>
@@ -81,40 +88,54 @@ ob_start();
                             <div class="user-info">
                                 <strong><?= e($deposit->full_name ?? 'نامشخص') ?></strong>
                                 <small><?= e($deposit->email ?? '') ?></small>
+                                <?php if (in_array((int)($deposit->user_id ?? 0), $boostedUserIds ?? [], true)): ?>
+                                  <span class="status-badge pending" title="این واریزی با بوستِ پشتیبانی به صدر صف آمده است (FIX-X117)">بوست فعال</span>
+                                <?php endif; ?>
                             </div>
                         </td>
                         <td>
                             <span class="amount-badge">
-                                <?= number_format($deposit->amount) ?> تومان
+                                <?= fa_number(number_format($deposit->amount)) ?> تومان
                             </span>
                         </td>
                         <td>
+                            <?php if (!empty($deposit->card_number_masked)): ?>
                             <code class="card-number">
-                                <?= substr($deposit->card_number, 0, 4) ?>-****-****-<?= substr($deposit->card_number, -4) ?>
+                                <?= e($deposit->card_number_masked) ?>
                             </code>
-                            <small class="bank-name"><?= e($deposit->bank_name) ?></small>
+                            <?php else: ?>
+                            <code class="card-number">—</code>
+                            <?php endif; ?>
+                            <small class="bank-name"><?= e($deposit->bank_name ?? '') ?></small>
                         </td>
                         <td>
                             <code class="tracking-code"><?= e($deposit->tracking_code) ?></code>
                         </td>
                         <td>
-                            <span class="date-badge"><?= to_jalali($deposit->deposit_date) ?></span>
+                            <span class="date-badge"><?php // FIX-X223 (راند 59): جدول manual_deposits ستون deposit_date ندارد — زمان واقعی ثبت درخواست = created_at (ایسوی #25/#49) ?><?= to_jalali($deposit->created_at ?? null) ?></span>
                         </td>
                         <td>
-                            <span class="time-badge" dir="ltr"><?= e($deposit->deposit_time) ?></span>
+                            <span class="time-badge" dir="ltr"><?= e($deposit->created_at ? date('H:i', strtotime($deposit->created_at)) : '—') ?></span>
                         </td>
                         <td>
                             <?php
+                            // FIX: vocabulary همگام با enum دیتابیس (pending/approved/rejected)؛
+                            // قبلاً «verified» فیلتر می‌شد و هیچ‌وقت رکورد تأییدشده دیده نمی‌شد
                             $statusLabels = [
-                                'pending' => 'در انتظار',
-                                'under_review' => 'در حال بررسی',
-                                'verified' => 'تأیید شده',
+                                'pending'  => 'در انتظار',
+                                'approved' => 'تأیید شده',
                                 'rejected' => 'رد شده',
                             ];
                             ?>
                             <span class="status-badge <?= e($deposit->status) ?>">
                                 <?= e($statusLabels[$deposit->status] ?? $deposit->status) ?>
                             </span>
+                            <?php // FIX-X183 (راند ۴۷): وعدهٔ SLA هر ردیف — الگوی KYC/X165 ?>
+                            <?php if (($deposit->sla_remaining_minutes ?? null) !== null): ?>
+                                <br><span class="status-badge <?= !empty($deposit->sla_breached) ? 'rejected' : 'pending' ?>" title="وعدهٔ تأیید مُهرشده در لحظهٔ ثبت واریز (FIX-X183)">⏳ <?= fa_number((string)max(0, (int)$deposit->sla_remaining_minutes)) ?> دقیقه تا پایان وعده<?= !empty($deposit->sla_breached) ? ' — شکست ✗' : '' ?></span>
+                            <?php elseif (($deposit->sla_response_minutes ?? null) !== null): ?>
+                                <br><span class="status-badge <?= ((int)$deposit->sla_response_minutes <= (int)($deposit->sla_promised_minutes ?? 0)) ? 'approved' : 'rejected' ?>" title="زمان واقعی پاسخ در برابر وعدهٔ مُهرشده (FIX-X183)">پاسخ در <?= fa_number((string)max(0, (int)$deposit->sla_response_minutes)) ?> دقیقه <?= ((int)$deposit->sla_response_minutes <= (int)($deposit->sla_promised_minutes ?? 0)) ? '✓' : '✗' ?></span>
+                            <?php endif; ?>
                         </td>
                         <td>
                             <div class="action-buttons">
@@ -125,12 +146,12 @@ ob_start();
                                 </a>
                                 <?php if ($deposit->status === 'pending' || $deposit->status === 'under_review'): ?>
                                 <button class="btn-icon success" 
-                                        onclick="verifyDeposit(<?= e($deposit->id) ?>)" 
+                                        data-click="verifyDeposit" data-args="<?= e($deposit->id) ?>" 
                                         title="تأیید">
                                     <i class="material-icons">check_circle</i>
                                 </button>
                                 <button class="btn-icon danger" 
-                                        onclick="showRejectModal(<?= e($deposit->id) ?>)" 
+                                        data-click="showRejectModal" data-args="<?= e($deposit->id) ?>" 
                                         title="رد">
                                     <i class="material-icons">cancel</i>
                                 </button>
@@ -143,28 +164,19 @@ ob_start();
             </table>
         </div>
 
-        <!-- Pagination -->
-        <?php if ($totalPages > 1): ?>
-        <div class="pagination">
-            <?php if ($currentPage > 1): ?>
-            <a href="?page=<?= $currentPage - 1 ?><?= $status ? '&status=' . $status : '' ?>" class="page-link">
-                <i class="material-icons">chevron_right</i>
-            </a>
-            <?php endif; ?>
-
-            <?php for ($i = max(1, $currentPage - 2); $i <= min($totalPages, $currentPage + 2); $i++): ?>
-            <a href="?page=<?= e($i) ?><?= $status ? '&status=' . $status : '' ?>" 
-               class="page-link <?= $i === $currentPage ? 'active' : '' ?>">
-                <?= to_jalali($i, '', true) ?>
-            </a>
-            <?php endfor; ?>
-
-            <?php if ($currentPage < $totalPages): ?>
-            <a href="?page=<?= $currentPage + 1 ?><?= $status ? '&status=' . $status : '' ?>" class="page-link">
-                <i class="material-icons">chevron_left</i>
-            </a>
-            <?php endif; ?>
-        </div>
+        <!-- Pagination — FIX-R28B: pager دست‌ساز div.pagination (پنجرهٔ ±۲، فیلتر status با چسباندن خام
+             رشته) حذف شد → partial مشترک (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). همان منطق قدیمی «فقط مقدار
+             truthy» ($status ? ...) با array_filter بازسازی شد؛ status با http_build_query (query-encoded)
+             در $pageUrl کلوژر حفظ می‌شود — هم‌قرارداد RAW خروجی partial. -->
+        <?php
+        $totalPages = (int)($totalPages ?? 1);
+        if ($totalPages > 1):
+            $pgFilters = array_filter(['status' => $status ?? null]);
+            $pageUrl   = static function (int $i) use ($pgFilters): string {
+                return url('/admin/manual-deposits') . '?' . http_build_query(array_merge($pgFilters, ['page' => $i]));
+            };
+        ?>
+        <?php include view_path('partials.pagination'); ?>
         <?php endif; ?>
         <?php endif; ?>
     </div>
@@ -175,7 +187,7 @@ ob_start();
     <div class="modal-content">
         <div class="modal-header">
             <h3>رد واریز دستی</h3>
-            <button class="modal-close" onclick="closeRejectModal()">
+            <button class="modal-close" data-click="closeRejectModal">
                 <i class="material-icons">close</i>
             </button>
         </div>
@@ -197,23 +209,23 @@ ob_start();
 
                 <div class="common-reasons">
                     <strong>دلایل متداول:</strong>
-                    <button type="button" class="reason-btn" onclick="setReason('شماره پیگیری نامعتبر است')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="شماره پیگیری نامعتبر است">
                         شماره پیگیری نادرست
                     </button>
-                    <button type="button" class="reason-btn" onclick="setReason('مبلغ واریزی با مبلغ ثبت شده مطابقت ندارد')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="مبلغ واریزی با مبلغ ثبت شده مطابقت ندارد">
                         عدم تطابق مبلغ
                     </button>
-                    <button type="button" class="reason-btn" onclick="setReason('واریز از کارت دیگری انجام شده است')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="واریز از کارت دیگری انجام شده است">
                         کارت نامتعلق
                     </button>
-                    <button type="button" class="reason-btn" onclick="setReason('اطلاعات ثبت شده صحیح نیست')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="اطلاعات ثبت شده صحیح نیست">
                         اطلاعات نادرست
                     </button>
                 </div>
             </div>
 
             <div class="modal-footer">
-                <button type="button" class="btn btn-outline" onclick="closeRejectModal()">انصراف</button>
+                <button type="button" class="btn btn-outline" data-click="closeRejectModal">انصراف</button>
                 <button type="submit" class="btn btn-danger">
                     <i class="material-icons">cancel</i>
                     رد واریز
@@ -223,91 +235,10 @@ ob_start();
     </div>
 </div>
 
-<script>
-function verifyDeposit(depositId) {
-    Swal.fire({
-        title: 'تأیید واریز',
-        html: `
-            <p>آیا از تأیید این واریز اطمینان دارید؟</p>
-            <div style="margin-top: 15px; padding: 15px; background: #fff3e0; border-radius: 8px; text-align: right;">
-                <strong style="color: #f57c00;">توجه:</strong>
-                <p style="margin: 5px 0 0 0; font-size: 13px; color: #666;">
-                    پس از تأیید، مبلغ به کیف پول کاربر افزوده می‌شود و این عملیات غیرقابل بازگشت است.
-                </p>
-            </div>
-        `,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonColor: '#4caf50',
-        cancelButtonColor: '#999',
-        confirmButtonText: 'بله، تأیید شود',
-        cancelButtonText: 'انصراف'
-    }).then((result) => {
-        if (result.isConfirmed) {
-            const formData = new FormData();
-            formData.append('deposit_id', depositId);
-            formData.append('<?= csrf_token() ?>', '<?= csrf_token() ?>');
 
-            fetch('<?= url('/admin/manual-deposits/verify') ?>', {
-                method: 'POST',
-                body: formData
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    notyf.success(data.message);
-                    setTimeout(() => location.reload(), 1500);
-                } else {
-                    notyf.error(data.message);
-                }
-            })
-            .catch(err => {
-                notyf.error('خطا در ارتباط با سرور');
-            });
-        }
-    });
-}
-
-function showRejectModal(depositId) {
-    document.getElementById('reject_deposit_id').value = depositId;
-    document.getElementById('rejection_reason').value = '';
-    document.getElementById('rejectModal').classList.add('show');
-}
-
-function closeRejectModal() {
-    document.getElementById('rejectModal').classList.remove('show');
-}
-
-function setReason(reason) {
-    document.getElementById('rejection_reason').value = reason;
-}
-
-document.getElementById('rejectForm').addEventListener('submit', function(e) {
-    e.preventDefault();
-    
-    const formData = new FormData(this);
-    
-    fetch('<?= url('/admin/manual-deposits/reject') ?>', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            closeRejectModal();
-            notyf.success(data.message);
-            setTimeout(() => location.reload(), 1000);
-        } else {
-            notyf.error(data.message);
-        }
-    })
-    .catch(err => {
-        notyf.error('خطا در ارتباط با سرور');
-    });
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/deposits.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

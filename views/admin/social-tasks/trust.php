@@ -18,7 +18,7 @@ ob_start();
         ['label'=>'Trust بالا (≥60)','val'=>$trustStats->high_trust??0, 'color'=>'success'],
         ['label'=>'Trust متوسط',  'val'=>$trustStats->mid_trust??0,    'color'=>'warning'],
         ['label'=>'Trust پایین (<40)','val'=>$trustStats->low_trust??0,'color'=>'danger'],
-        ['label'=>'میانگین Trust', 'val'=>number_format($trustStats->avg_trust??0,1), 'color'=>'info'],
+        ['label'=>'میانگین Trust', 'val'=>fa_number(number_format($trustStats->avg_trust??0,1)), 'color'=>'info'],
     ] as $k): ?>
         <div class="col-6 col-md-2">
             <div class="card text-center p-3">
@@ -47,15 +47,16 @@ ob_start();
                         </td>
                         <td>
                             <div class="d-flex align-items-center gap-2">
-                                <div class="progress flex-grow-1" style="height:6px;min-width:60px;">
-                                    <div class="progress-bar bg-danger" style="width:<?= min(100,(int)($u->trust_score??0)) ?>%"></div>
+                                <div class="progress flex-grow-1">
+                                    <!-- FIX-M-VIEW-PBAR: نوار بدون width همیشه خالی رندر می‌شد — الگوی فیکس راند ۲ (analytics) -->
+                                    <div class="progress-bar bg-danger" role="progressbar" style="width: <?= e(max(0, min(100, (float)($u->trust_score ?? 0)))) ?>%;" aria-valuenow="<?= e((int)($u->trust_score ?? 0)) ?>" aria-valuemin="0" aria-valuemax="100"></div>
                                 </div>
                                 <span class="badge bg-danger"><?= (int)($u->trust_score??0) ?></span>
                             </div>
                         </td>
                         <td><?= (int)($u->total_execs??0) ?></td>
                         <td class="text-danger fw-bold"><?= (int)($u->rejected_execs??0) ?></td>
-                        <td class="text-muted small"><?= e(substr($u->updated_at??'',0,10)) ?></td>
+                        <td class="text-muted small"><?= to_jalali($u->updated_at ?? null, 'Y/m/d') ?: '—' ?></td>
                         <td>
                             <a href="<?= url('/admin/social-trust/user/'.(int)$u->user_id) ?>"
                                class="btn btn-outline-secondary btn-sm">جزئیات</a>
@@ -68,11 +69,13 @@ ob_start();
     </div>
 </div>
 
-<?php if ($totalPages > 1): ?>
+<?php
+/* FIX-R28C: pager دست‌ساز btn-sm حذف شد → partial مشترک (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی).
+   URL عیناً مثل قبل: مسیر جاری + فقط page (این صفحه فیلتر GET دیگری ندارد → fallback $_GET خود partial). */
+$totalPages = (int)($totalPages ?? 1);
+if ($totalPages > 1): ?>
     <div class="d-flex gap-1 mt-3 flex-wrap">
-        <?php for ($i=1; $i<=$totalPages; $i++): ?>
-            <a href="?page=<?= $i ?>" class="btn btn-sm <?= $i===$page?'btn-primary':'btn-outline-secondary' ?>"><?= $i ?></a>
-        <?php endfor; ?>
+        <?php include view_path('partials.pagination'); ?>
     </div>
 <?php endif; ?>
 <?php $content = ob_get_clean(); include view_path('layouts.admin'); ?>
