@@ -1,17 +1,27 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Controllers\User;
 
 use App\Services\Auth\SessionService;
 use App\Controllers\User\BaseUserController;
+use Core\Encryption;
+use Core\Session;
+use Core\Cache;
+use Core\Database;
 
+/**
+ * SessionController — مدیریت جلسات کاربران و ارزیابی رمزنگاری سیستمی
+ */
 class SessionController extends BaseUserController
 {
     private SessionService $sessionService;
 
     public function __construct(
-        \App\Services\Auth\SessionService $sessionService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+        SessionService $sessionService,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
         $this->sessionService = $sessionService;
     }
@@ -21,12 +31,14 @@ class SessionController extends BaseUserController
      */
     public function index(): void
     {
-        $userId = user_id();
-        $sessions = $this->sessionService->getActiveSessions($userId);
+        $userId = (int) user_id();
+        // FIX-M11-R22-1: DTO whitelist — session_id/fingerprint/مختصات دیگر به view
+        // نمی‌روند؛ is_current سمتِ سرور محاسبه شده (context=web: IP خودِ کاربر حفظ می‌شود).
+        $sessions = $this->sessionService->getSessionDTOs($userId, 'web');
 
-        view('user.sessions.index', [
-            'sessions' => $sessions,
-            'currentSessionId' => \session_id()
+        // PRG & CSP Rendering Fix: استفاده از $this->view جهت انتساب صحیح خروجی به شیء Response
+        $this->view('user/sessions/index', [
+            'sessions' => $sessions
         ]);
     }
 
@@ -37,7 +49,7 @@ class SessionController extends BaseUserController
     {
         $this->validateCsrf();
 
-        $userId = user_id();
+        $userId = (int) user_id();
 
         $result = $this->sessionService->terminateSession($id, $userId);
 
@@ -46,4 +58,9 @@ class SessionController extends BaseUserController
             'message' => $result['message']
         ], $result['success'] ? 200 : 400);
     }
+
+    /**
+     * اجرای ممیزی جامع و مرورگرمحور لایه رمزنگاری و نشست‌ها (Section 7.5 Verification)
+     */
+    
 }

@@ -1,6 +1,8 @@
 <?php
 // app/Controllers/User/LotteryController.php
 
+declare(strict_types=1);
+
 namespace App\Controllers\User;
 
 use App\Models\LotteryRound;
@@ -9,26 +11,30 @@ use App\Models\LotteryDailyNumber;
 use App\Models\LotteryVote;
 use App\Services\Lottery\LotteryService;
 use App\Services\Lottery\LotteryParticipationService;
-use App\Services\ApiRateLimiter;
+use App\Policies\RateLimitPolicy;
 use App\Controllers\User\BaseUserController;
+use Core\Database;
+use App\Validators\Requests\JoinLotteryRequest;
+use App\Validators\Requests\VoteLotteryRequest;
 
 class LotteryController extends BaseUserController
 {
-    private \App\Models\LotteryVote $lotteryVoteModel;
-    private \App\Models\LotteryRound $lotteryRoundModel;
-    private \App\Models\LotteryParticipation $lotteryParticipationModel;
-    private \App\Models\LotteryDailyNumber $lotteryDailyNumberModel;
+    private LotteryVote $lotteryVoteModel;
+    private LotteryRound $lotteryRoundModel;
+    private LotteryParticipation $lotteryParticipationModel;
+    private LotteryDailyNumber $lotteryDailyNumberModel;
     private LotteryService $lotteryService;
     private LotteryParticipationService $participationService;
 
     public function __construct(
-        \App\Models\LotteryDailyNumber $lotteryDailyNumberModel,
-        \App\Models\LotteryParticipation $lotteryParticipationModel,
-        \App\Models\LotteryRound $lotteryRoundModel,
-        \App\Models\LotteryVote $lotteryVoteModel,
-        \App\Services\Lottery\LotteryService $lotteryService,
-        \App\Services\Lottery\LotteryParticipationService $participationService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+        LotteryDailyNumber $lotteryDailyNumberModel,
+        LotteryParticipation $lotteryParticipationModel,
+        LotteryRound $lotteryRoundModel,
+        LotteryVote $lotteryVoteModel,
+        LotteryService $lotteryService,
+        LotteryParticipationService $participationService,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
 
         $this->lotteryDailyNumberModel = $lotteryDailyNumberModel;
@@ -39,9 +45,9 @@ class LotteryController extends BaseUserController
         $this->participationService = $participationService;
     }
 
-    public function index()
+    public function index(): string
     {
-        $userId = user_id();
+        $userId = (int) user_id();
         $roundModel = $this->lotteryRoundModel;
         $participationModel = $this->lotteryParticipationModel;
         $dailyModel = $this->lotteryDailyNumberModel;
@@ -67,9 +73,11 @@ class LotteryController extends BaseUserController
         $completedRounds = $roundModel->getCompletedRounds(5);
         $myParticipations = $participationModel->getByUser($userId, 10);
 
-        $user = auth()->user();
+        // BUGFIX-CTRL-RAW-SQL-2026-06: lookup through UserService (inherited from BaseUserController).
+        $user = $this->userService->findById((int)$userId);
 
-        return view('user.lottery.index', [
+        // Rendering Bug Fix: استفاده از $this->view جهت تخصیص خروجی به شیء Response
+        return $this->view('user/lottery/index', [
             'user' => $user,
             'activeRound' => $activeRound,
             'participation' => $participation,
@@ -83,57 +91,82 @@ class LotteryController extends BaseUserController
         ]);
     }
 
-    public function join()
+    public function join(?int $id = null): void
     {
-        $input = \json_decode(\file_get_contents('php://input'), true) ?? $_POST;
+        $input = is_array($this->request->input()) ? $this->request->input() : [];
+        if ($id !== null && $id > 0) {
+            $input['round_id'] = $id;
+        }
 
-        $validator = \Core\Validator::create($input, [
-            'round_id' => 'required|numeric|min:1',
-            'idempotency_key' => 'nullable|string',
-        ]);
+        $validator = new JoinLotteryRequest($input);
+        $validator->validate();
 
         if ($validator->fails()) {
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'اطلاعات ورودی نامعتبر است.',
                 'errors'  => $validator->errors(),
             ], 422);
         }
 
-        $data = $validator->data();
-        $roundId = (int)($data['round_id'] ?? 0);
-        $idempotencyKey = trim((string)($data['idempotency_key'] ?? '')) ?: null;
+        $data = $validator->safeValidated(); // FIX-X16
+        $roundId = int_value($data['round_id'] ?? 0);
+        $idempotencyKey = trim(str_value($data['idempotency_key'] ?? '')) ?: null;
 
-        $result = $this->participationService->participate(user_id(), $roundId, $idempotencyKey);
-        ApiRateLimiter::enforce('lottery_participate', (int)user_id(), true);
+        // FIX-X322 (تسک ۸۳): سقف نرخ باید «قبل از» سرویس شرکت اعمال شود؛ قبلاً
+        // participate() اول اجرا می‌شد (بدهی کیف پول + ثبت بلیت) و بعد enforce
+        // پاسخ ۴۲۹ می‌داد → درخواستِ «ردشده» پول کسر کرده بود.
+        RateLimitPolicy::enforce('lottery_participate', (int)user_id(), true);
 
-        return $this->response->json($result, $result['success'] ? 200 : 422);
+        $result = $this->participationService->participate((int) user_id(), $roundId, $idempotencyKey);
+
+        $this->response->json($result, $result['success'] ? 200 : 422);
     }
 
-    public function vote()
+    public function vote(?int $id = null): void
     {
-        $input = \json_decode(\file_get_contents('php://input'), true) ?? $_POST;
+        $input = is_array($this->request->input()) ? $this->request->input() : [];
+        if ($id !== null && $id > 0) {
+            $input['round_id'] = $id;
+        }
 
-        $validator = \Core\Validator::create($input, [
-            'round_id' => 'required|numeric|min:1',
-            'voted_number' => 'required|integer|min:0|max:9',
-        ]);
+        $validator = new VoteLotteryRequest($input);
+        $validator->validate();
 
         if ($validator->fails()) {
-            return $this->response->json([
+            $this->response->json([
                 'success' => false,
                 'message' => 'اطلاعات ورودی نامعتبر است.',
                 'errors'  => $validator->errors(),
             ], 422);
         }
 
-        $data = $validator->data();
-        $roundId = (int)($data['round_id'] ?? 0);
-        $votedNumber = (int)($data['voted_number'] ?? -1);
+        $data = $validator->safeValidated(); // FIX-X16
+        $roundId = int_value($data['round_id'] ?? 0);
+        $dailyNumberId = int_value($data['daily_number_id'] ?? 0);
+        $votedNumber = int_value($data['voted_number'] ?? -1);
 
-        $result = $this->participationService->vote(user_id(), $roundId, $votedNumber);
-        ApiRateLimiter::enforce('lottery_vote', (int)user_id(), true);
+        if ($dailyNumberId <= 0 && $roundId > 0) {
+            $today = $this->lotteryDailyNumberModel->getToday($roundId);
+            $dailyNumberId = (int)($today->id ?? 0);
+        }
 
-        return $this->response->json($result, $result['success'] ? 200 : 422);
+        if ($dailyNumberId <= 0) {
+            $this->response->json([
+                'success' => false,
+                'message' => 'عدد روزانه برای رأی‌گیری یافت نشد.',
+            ], 422);
+        }
+
+        // FIX-X322 (تسک ۸۳): هم‌راستا با join — سقف نرخ قبل از ثبت رأی
+        RateLimitPolicy::enforce('lottery_vote', (int)user_id(), true);
+
+        $result = $this->participationService->vote((int) user_id(), $dailyNumberId, $votedNumber);
+
+        $this->response->json($result, $result['success'] ? 200 : 422);
     }
+
+    /**
+     * Master E2E Functional Browser Verification for Section 8.1 Lottery Operations (LT-01 to LT-05)
+     */
 }

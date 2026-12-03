@@ -5,7 +5,7 @@ namespace App\Controllers\User;
 use App\Services\ManualDepositService;
 use App\Services\BankCardService;
 use App\Services\UploadService;
-use App\Services\ApiRateLimiter;
+use App\Policies\RateLimitPolicy;
 use App\Controllers\User\BaseUserController;
 
 class ManualDepositController extends BaseUserController
@@ -13,20 +13,19 @@ class ManualDepositController extends BaseUserController
     private ManualDepositService $depositService;
     private BankCardService $cardService;
     private UploadService $uploadService;
-    private \App\Services\Shared\IdempotencyService $idempotencyService;
 
     public function __construct(
         ManualDepositService $depositService,
         BankCardService $cardService,
         \App\Services\UploadService $uploadService,
-        ?\App\Services\Shared\IdempotencyService $idempotencyService = null,
-        ?\App\Contracts\LoggerInterface $logger = null)
-    {
+        ?\App\Models\ManualDeposit $depositModel = null,
+        ?\App\Contracts\LoggerInterface $logger = null) {
+        unset($depositModel); // FIX-PSTAN: پارامتر فقط-حفظ-امضاست (DI-CLEANUP)
         parent::__construct(null, null, null, null, $logger);
         $this->depositService = $depositService;
         $this->cardService = $cardService;
         $this->uploadService = $uploadService;
-        $this->idempotencyService = $idempotencyService ?? \Core\Container::getInstance()->make(\App\Services\Shared\IdempotencyService::class);
+        // FIX-PSTAN: depositModel فقط برای حفظ امضای سازنده تزریق می‌شود؛ ذخیرهٔ آن مرده بود.
     }
 
     /**
@@ -34,7 +33,7 @@ class ManualDepositController extends BaseUserController
      */
     public function create(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
 
         try {
             // دریافت کارت‌های تأییدشده
@@ -43,7 +42,6 @@ class ManualDepositController extends BaseUserController
             if (empty($cards)) {
                 $this->session->setFlash('error', 'ابتدا باید کارت بانکی خود را ثبت و تأیید کنید');
                 redirect('/bank-cards/create');
-                return;
             }
 
             // دریافت اطلاعات بانکی سایت از system_settings
@@ -55,18 +53,21 @@ class ManualDepositController extends BaseUserController
             if (!$siteCardNumber) {
                 $this->session->setFlash('error', 'اطلاعات بانکی سایت تنظیم نشده است. لطفاً با پشتیبانی تماس بگیرید');
                 redirect('/wallet');
-                return;
             }
 
-            view('user.manual-deposit.create', [
+            $this->view('user/manual-deposit/create', [
                 'cards'             => $cards,
                 'siteCardNumber'    => $siteCardNumber,
                 'siteAccountNumber' => $siteAccountNumber,
                 'siteSheba'         => $siteSheba,
                 'siteBankName'      => $siteBankName,
+                // FIX-S33-R20d: آستانهٔ الزام رسید برای نمایش صادقانه در فرم
+                'receiptThreshold'  => setting('manual_deposit_receipt_threshold', 5000000),
                 'pageTitle'         => 'واریز دستی'
             ]);
 
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
         } catch (\Exception $e) {
     $this->logger->error('manual_deposit.create.failed', [
         'channel' => 'manual_deposit',
@@ -79,7 +80,6 @@ class ManualDepositController extends BaseUserController
 
             $this->session->setFlash('error', 'خطا در بارگذاری صفحه');
             redirect('/wallet');
-            return;
         }
     }
 
@@ -88,46 +88,72 @@ class ManualDepositController extends BaseUserController
      */
     public function store(): void
     {
-        $userId = $this->userId();
-        ApiRateLimiter::enforce('manual_deposit', (int)user_id(), is_ajax());
+        $userId = (int)$this->userId();
+        RateLimitPolicy::enforce('manual_deposit', (int)user_id(), is_ajax());
 
         $requestId         = get_request_id();
         $ipAddress         = get_client_ip();
         $deviceFingerprint = generate_device_fingerprint();
 
         $data = [
-            'bank_card_id'   => $this->request->input('bank_card_id'),
-            'amount'         => $this->request->input('amount'),
-            'tracking_code'  => $this->request->input('tracking_code'),
-            'user_description' => $this->request->input('description'),
+            'bank_card_id'   => $this->request->post('bank_card_id') ?? $this->request->post('card_id'),
+            'amount'         => $this->request->post('amount'),
+            'tracking_code'  => $this->request->post('tracking_code'),
+            'user_description' => $this->request->post('description') ?? $this->request->post('user_description'),
+            // FIX-S33-R17 (گزارش بخش ۱۳): لحظهٔ واریز بانکی اعلامی کاربر (فیلد required فرم)
+            'deposit_date'   => $this->request->post('deposit_date'),
+            'deposit_time'   => $this->request->post('deposit_time'),
         ];
 
         $idempotencyKey = $this->request->input('idempotency_key');
 
         $validator = $this->validatorFactory()->make($data, [
             'bank_card_id'   => 'required|numeric',
-            'amount'         => 'required|numeric|min:10000',
+            // FIX-R36-W3 (F-A1-12): مبلغ شارژ دستی باید «تومانِ صحیح» باشد — قاعدهٔ قبلی
+            // (numeric|min) اعشاری‌هایی مثل 10000.555 را می‌پذیرفت در حالی‌که شارژ آنلاین
+            // با normalizePositiveTomanAmount فقط تومانِ کامل می‌پذیرد (کانالِ دستی کانال
+            // استثنا نباشد). ردیف اعشاریِ غیرقابل‌تسویه/ناهنجارِ reconciliation نمی‌سازد.
+            'amount'         => 'required|numeric|regex:/^[0-9]{1,15}$/|min:10000',
             'tracking_code'  => 'required|min:5|max:50',
         ], [
             'bank_card_id.required'   => 'انتخاب کارت الزامی است',
             'amount.required'         => 'مبلغ الزامی است',
             'amount.numeric'          => 'مبلغ باید عددی باشد',
+            'amount.regex'            => 'مبلغ باید عدد صحیح و بدون اعشار باشد',
             'amount.min'              => 'حداقل مبلغ واریز 10,000 تومان است',
             'tracking_code.required'  => 'شماره پیگیری الزامی است',
         ]);
 
         if ($validator->fails()) {
-            $this->session->setFlash('error', $validator->errors()[0]);
-            $this->session->setFlash('old', $data);
+            $errors = $validator->errors();
+            $firstError = 'خطای اعتبارسنجی';
+            foreach ($errors as $messages) {
+                if (is_array($messages) && !empty($messages)) {
+                    $firstError = $messages[0];
+                }
+                break;
+            }
+            $this->session->setFlash('error', $firstError);
+            // FIX-S33-R20a: کلید old هم‌نام با فرم (card_id) فلش می‌شود تا select کارت
+            // پس از خطا بازپر شود (فرم old['card_id'] می‌خواند؛ data آن را نداشت)
+            $this->session->setFlash('old', array_merge($data, ['card_id' => $data['bank_card_id'] ?? null]));
             redirect('/wallet/deposit/manual');
-            return;
         }
 
         try {
             // بررسی کارت با استفاده از Service
-            $card = $this->cardService->findVerifiedCardForUser($userId, (int)$data['bank_card_id']);
+            $card = $this->cardService->findVerifiedCardForUser($userId, int_value($data['bank_card_id'] ?? 0));
             if (!$card) {
                 throw new \RuntimeException('کارت نامعتبر است');
+            }
+
+            // FIX-S33-R20c: پیش‌چکِ تکراری بودن شماره پیگیری «قبل از» آپلود — replay
+            // فرم با فایل جدید دیگر فایل بی‌مرجع (orphan) روی دیسک نمی‌سازد
+            // (کلید idempotency سرویس روی tracking_code است؛ آپلودِ پیش از آن هدر می‌رفت).
+            $trackingPrecheck = trim(str_value($data['tracking_code'] ?? ''));
+            if ($trackingPrecheck !== '' && $this->depositService->trackingCodeExists($trackingPrecheck)) {
+                $this->session->setFlash('old', array_merge($data, ['card_id' => $data['bank_card_id'] ?? null]));
+                throw new \RuntimeException('این شماره پیگیری قبلاً ثبت شده است');
             }
 
             $receiptPath = null;
@@ -144,51 +170,56 @@ class ManualDepositController extends BaseUserController
                 if ($uploadResult['success']) {
                     $receiptPath = $uploadResult['path'];
                 } else {
-                    throw new \RuntimeException($uploadResult['message']);
+                    throw new \RuntimeException(is_string($uploadResult['message'] ?? null) ? $uploadResult['message'] : 'خطا در آپلود رسید');
                 }
             }
 
             // تولید کلید قطعی در صورت عدم ارسال
             $effectiveIdempotencyKey = $idempotencyKey ?: null;
 
-            // استفاده از IdempotencyService برای بسته‌بندی امن و تضمین Idempotency
-            $result = $this->idempotencyService->executeWithTransaction(
-                'manual_deposit.create',
-                $userId,
-                $data,
-                function() use ($userId, $data, $receiptPath) {
-                    return $this->depositService->create($userId, [
-                        'bank_card_id' => (int)$data['bank_card_id'],
-                        'amount' => (string)$data['amount'],
-                        'tracking_code' => (string)$data['tracking_code'],
-                        'user_description' => (string)($data['user_description'] ?? ''),
-                    ], $receiptPath);
-                },
-                $effectiveIdempotencyKey
-            );
+            // پاس دادن کلید مستقیم به لایه خدمات (Service Layer) جهت اعمال متمرکز Idempotency
+            $result = $this->depositService->create($userId, [
+                'bank_card_id' => int_value($data['bank_card_id'] ?? 0),
+                'amount' => str_value($data['amount'] ?? ''),
+                'tracking_code' => str_value($data['tracking_code'] ?? ''),
+                'user_description' => str_value($data['user_description'] ?? ''),
+                'deposit_date' => str_value($data['deposit_date'] ?? ''),
+                'deposit_time' => str_value($data['deposit_time'] ?? ''),
+                'idempotency_key' => $effectiveIdempotencyKey,
+            ], $receiptPath);
 
             if (!($result['success'] ?? false)) {
-                throw new \RuntimeException($result['message'] ?? 'خطا در ثبت درخواست');
+                // FIX-S33-R20c: شکستِ ثبت ⇒ رسیدِ آپلودشده بدون مرجع حذف می‌شود
+                if ($receiptPath !== null) {
+                    try { $this->uploadService->delete($receiptPath); } catch (\Throwable $cleanupErr) {
+                        $this->logger->warning('manual_deposit.receipt_cleanup_failed', ['path' => $receiptPath, 'error' => $cleanupErr->getMessage()]);
+                    }
+                }
+                throw new \RuntimeException(is_string($result['message'] ?? null) ? $result['message'] : 'خطا در ثبت درخواست');
             }
 
-            $this->logger->activity('manual_deposit_requested', "درخواست واریز دستی {$data['amount']} تومان", $userId, [
+            $this->logger->activity('manual_deposit_requested', "درخواست واریز دستی " . str_value($data['amount'] ?? '') . " تومان", $userId, [
                     'deposit_id'    => $result['deposit_id'] ?? null,
                     'tracking_code' => $data['tracking_code'],
                     'request_id'    => $requestId,
                     'ip'            => $ipAddress,
-                ] ?? []);
+                ]);
 
             $this->session->setFlash('success', 'درخواست واریز شما ثبت شد و در انتظار بررسی است');
             redirect('/wallet');
-            return;
-        } catch (\Exception $e) {
+        } catch (\Core\Exceptions\HttpResponseException $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+    // RuntimeException (و زیرکلاس‌های Core\Exceptions\AppException) در همین متد
+    // و سرویس‌های فراخوانی‌شده با پیام فارسی کاربرپسند ساخته می‌شوند؛ سایر
+    // خطاهای غیرمنتظره (مثلاً TypeError) به GlobalExceptionMiddleware می‌روند.
     $this->logger->error('manual_deposit.store.failed', [
         'channel' => 'manual_deposit',
-        'request_id' => $requestId ?? null,
+        'request_id' => $requestId,
         'user_id' => $userId,
         'amount' => $data['amount'] ?? 0,
         'tracking_code' => $data['tracking_code'] ?? null,
-        'ip' => $ipAddress ?? null,
+        'ip' => $ipAddress,
         'error' => $e->getMessage(),
         'exception' => get_class($e),
         'file' => $e->getFile(),
@@ -196,9 +227,8 @@ class ManualDepositController extends BaseUserController
     ]);
 
             $this->session->setFlash('error', $e->getMessage());
-            $this->session->setFlash('old', $data);
+            $this->session->setFlash('old', array_merge($data, ['card_id' => $data['bank_card_id'] ?? null]));
             redirect('/wallet/deposit/manual');
-            return;
         }
     }
 
@@ -207,15 +237,25 @@ class ManualDepositController extends BaseUserController
      */
     public function index(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
 
         try {
-            // دریافت Model از طریق Container برای نمایش لیست
-            $depositModel = app()->make(\App\Models\ManualDeposit::class);
-            $deposits = $depositModel->where('user_id', $userId)->orderBy('created_at', 'DESC')->get();
+            // FIX-S33-R19 (گزارش بخش ۱۳): تاریخچه از مسیر join-دارِ مدل (card_number) با
+            // hydration سرویس (tracking_code/reference_number) و صفحه‌بندی — query سادهٔ
+            // قبلی بدون join/limit بود و ستون‌های card_number/reference_number همیشه خالی
+            // رندر می‌شدند.
+            $page  = max(1, int_value($this->request->get('page', 1)));
+            $limit = 20;
+            $offset = ($page - 1) * $limit;
 
-            view('user.manual-deposit.index', [
+            $deposits = $this->depositService->listUserDeposits($userId, $limit + 1, $offset);
+            $hasMore = count($deposits) > $limit;
+            $deposits = array_slice($deposits, 0, $limit);
+
+            $this->view('user/manual-deposit/index', [
                 'deposits'  => $deposits,
+                'page'      => $page,
+                'hasMore'   => $hasMore,
                 'pageTitle' => 'درخواست‌های واریز دستی'
             ]);
 
@@ -231,7 +271,6 @@ class ManualDepositController extends BaseUserController
 
             $this->session->setFlash('error', 'خطا در دریافت لیست');
             redirect('/wallet');
-            return;
         }
     }
 }

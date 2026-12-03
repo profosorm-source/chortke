@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers\User;
 
 use App\Controllers\BaseController;
+use App\Models\Dispute;
 use App\Services\Shared\DisputeService;
 
 /**
@@ -13,10 +14,12 @@ use App\Services\Shared\DisputeService;
 class DisputeController extends BaseController
 {
     private DisputeService $disputeService;
+    private Dispute $disputeModel;
     public function __construct(
         DisputeService $disputeService
+    , Dispute $disputeModel
     , ?\App\Contracts\LoggerInterface $logger = null) {        $this->disputeService = $disputeService;
-
+        $this->disputeModel = $disputeModel;
         parent::__construct(null, null, null, null, $logger);
     }
 
@@ -25,8 +28,8 @@ class DisputeController extends BaseController
      */
     public function index(): string
     {
-        $userId = user_id();
-        $page = max(1, (int)$this->request->get('page', 1));
+        $userId = (int) user_id();
+        $page = max(1, $this->request->int('page', 1));
         $limit = 20;
         $offset = ($page - 1) * $limit;
 
@@ -39,16 +42,17 @@ class DisputeController extends BaseController
             'total' => $total,
             'page' => $page,
             'limit' => $limit,
+            // FIX-S20-V3: view به statusLabel()/CLOSED_STATUSES مدل نیاز دارد — قرارداد از کنترلر پاس می‌شود
+            'model' => $this->disputeModel,
         ]);
     }
 
     /**
      * نمایش جزئیات و چت یک پرونده اختلاف
      */
-    public function show(): string
+    public function show(int $id): string
     {
-        $id = (int)$this->request->param('id');
-        $userId = user_id();
+        $userId = (int) user_id();
 
         // Get dispute from service
         $dispute = $this->disputeService->find($id);
@@ -57,7 +61,7 @@ class DisputeController extends BaseController
         if (!$dispute || ((int)$dispute->user_id !== $userId && (int)($dispute->target_user_id ?? 0) !== $userId)) {
             $this->session->setFlash('error', 'شما دسترسی به این پرونده ندارید.');
             $this->response->redirect(url('/disputes'));
-            exit;
+            return '';
         }
 
         // Get messages from service
@@ -74,10 +78,10 @@ class DisputeController extends BaseController
      */
     public function addMessage(): void
     {
-        $id = (int)$this->request->param('id');
-        $userId = user_id();
+        $id = $this->request->int('id') ?: (int)($this->request->param('id') ?? 0);
+        $userId = (int) user_id();
         $body = $this->request->body();
-        $text = trim($body['message'] ?? '');
+        $text = trim(str_value($body['message'] ?? ''));
 
         if (!$text) {
             $this->session->setFlash('error', 'متن پیام الزامی است.');

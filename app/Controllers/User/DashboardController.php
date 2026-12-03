@@ -15,15 +15,14 @@ class DashboardController extends BaseUserController
 {
     private UserDashboardService $dashboardService;
 
-    public function __construct(UserDashboardService $dashboardService, ?\App\Contracts\LoggerInterface $logger = null)
-    {
+    public function __construct(UserDashboardService $dashboardService, ?\App\Contracts\LoggerInterface $logger = null) {
         parent::__construct(null, null, null, null, $logger);
         $this->dashboardService = $dashboardService;
     }
 
    public function index(): void
 {
-    $userId = $this->userId();
+    $userId = (int)$this->userId();
     if (!$userId) {
         $this->response->redirect(url('/login'));
         return;
@@ -78,11 +77,23 @@ class DashboardController extends BaseUserController
         ],
     ];
 
+    $recentTaskExecutions = [];
+    // M-15b (بخش ۳۲): خطای سرویس دیگر صفرهای گمراه‌کننده نیست — فلگ خطا به
+    // ویو پاس می‌شود تا بنر «داده‌ها موقتاً در دسترس نیست» نمایش دهد.
+    $dashboardError = false;
+    // Task 4-c (یافتهٔ ۱): دادهٔ ویجت‌های کارت کلیدی (سرمایه‌گذاری/لاتاری/پیج‌ها)
+    $widgetData = [];
+
     try {
-        $dashboardData = $this->dashboardService->getFullDashboardData($userId);
-        $stats = $dashboardData['stats'] ?? [];
-        $recentTaskExecutions = $dashboardData['recent_executions'] ?? [];
-        $openTicketCount = $dashboardData['ticket_count'] ?? 0;
+        $dashboardValue = $this->dashboardService->getFullDashboardData($userId);
+        $dashboardData = is_array($dashboardValue) ? $dashboardValue : [];
+        $stats = is_array($dashboardData['stats'] ?? null) ? $dashboardData['stats'] : [];
+        $recentTaskExecutions = is_array($dashboardData['recent_executions'] ?? null)
+            ? $dashboardData['recent_executions']
+            : [];
+        $widgetData = is_array($dashboardData['widgets'] ?? null)
+            ? $dashboardData['widgets']
+            : [];
 
         if (!empty($stats)) {
             // ... rest of data mapping logic ...
@@ -100,9 +111,9 @@ class DashboardController extends BaseUserController
                 $data['transactions'] = is_object($stats['transactions']) ? $stats['transactions'] : (object)$stats['transactions'];
             } else {
                 $data['transactions'] = (object)[
-                    'total_deposits_irt' => (float)($stats['today_deposit'] ?? 0),
-                    'total_withdraws_irt' => (float)($stats['today_withdraw'] ?? 0),
-                    'pending_count' => (int)($stats['pending_tx'] ?? 0),
+                    'total_deposits_irt' => float_value($stats['today_deposit'] ?? 0),
+                    'total_withdraws_irt' => float_value($stats['today_withdraw'] ?? 0),
+                    'pending_count' => int_value($stats['pending_tx'] ?? 0),
                     'recent' => $stats['last_transactions'] ?? [],
                 ];
             }
@@ -115,7 +126,19 @@ class DashboardController extends BaseUserController
             }
         }
     } catch (\Throwable $e) {
+        // M-15b (بخش ۳۲): قبلاً فقط لاگ می‌شد و موجودی/تسک‌ها با «۰» رندر می‌شدند
+        // (عدد نادرست برای دادهٔ مالی). اکنون فلگ خطا ست می‌شود و ویو بنر خطا
+        // نشان می‌دهد؛ مقادیر پیش‌فرض فقط fallback نمایشی باقی می‌مانند.
         $this->logger->error('dashboard.data.load.failed', ['error' => $e->getMessage()]);
+        $dashboardError = true;
+
+        // Task 4-c (یافتهٔ ۱): ویجت‌ها دامنهٔ خطای جدا دارند — حتی وقتی stats خطا
+        // داد، کارت‌های سرمایه‌گذاری/لاتاری/پیج‌ها دادهٔ واقعی نشان می‌دهند.
+        try {
+            $widgetData = $this->dashboardService->getWidgetData($userId);
+        } catch (\Throwable $widgetError) {
+            $widgetData = [];
+        }
     }
 
     $wallet = $data['wallet'];
@@ -124,15 +147,47 @@ class DashboardController extends BaseUserController
     $campaigns = $data['campaigns'];
     $level = $data['level'];
     $referral = $data['referral'];
-    $notifications = $data['notifications'];
     $charts = $data['charts'];
 
-    view('user/dashboard', [
+    // 🛡️ FIX-X145: خواندن مجموع XP و ضریب سطح از منبع واقعی (score_events + user_levels)
+    $levelXp = 0.0;
+    $levelXpMultiplier = 1.0;
+    try {
+        $lvlProgress = app(\App\Services\User\UserLevelQueryService::class)->getProgress($userId);
+        $levelXp = (float)($lvlProgress->total_xp ?? 0);
+        $levelXpMultiplier = (float)($lvlProgress->xp_multiplier ?? 1.0);
+
+        // 🛡️ X190 (راند ۴۸) — DASH-LEVEL-PROGRESS-HONEST: کارت سطح داشبورد «تا سطح بعد»
+        // همیشه ۰٪ می‌دید — UserDashboardService::stats.level را با progress=0 و next=null
+        // هاردکد برمی‌گرداند و کنترلر آن را روی دادهٔ زنده می‌گذاشت. حالا نام فارسی،
+        // درصد واقعی (همان معیار موتور ارتقا — B1/X134) و سطح بعدی از همان getProgress
+        // (منبع واحد حقیقتِ صفحهٔ سطح) روی بلوک level نوشته می‌شود.
+        $dashLevel = $data['level'] instanceof \stdClass ? $data['level'] : new \stdClass(); // 🛡️ FIX-PS-C2
+        $dashLevel->name     = (string)($lvlProgress->current->name ?? ($dashLevel->name ?? 'SILVER'));
+        $dashLevel->slug     = (string)($lvlProgress->current->slug ?? ($dashLevel->slug ?? 'silver'));
+        $dashLevel->progress = (int)($lvlProgress->progress ?? 0);
+        $dashLevel->is_max   = (bool)($lvlProgress->is_max ?? false);
+        $dashLevel->current  = $lvlProgress->current ?? null;
+        $dashLevel->next     = $lvlProgress->next ?? null;
+        $dashLevel->details  = is_array($lvlProgress->details ?? null) ? $lvlProgress->details : [];
+        $data['level'] = $dashLevel;
+    } catch (\Throwable $lvlError) {
+        // بدون پیشرفت = صفر؛ داشبورد هرگز به‌خاطر این کارت نمی‌شکند
+    }
+
+    $this->view('user/dashboard', [
         'title' => 'داشبورد',
+
+        // M-15b (بخش ۳۲): فلگ خطا برای بنر «داده‌ها موقتاً در دسترس نیست»
+        'dashboardError' => $dashboardError,
+
+        // 🛡️ FIX-X145 (B3 — راند 37): نمایش مجموع XP و ضریب سطح در داشبورد —
+        // کاربر قبلاً هیچ‌جا مجموع امتیاز خودش را نمی‌دید (حلقهٔ انگیزشی ناقص).
+        'levelXp' => $levelXp,
+        'levelXpMultiplier' => $levelXpMultiplier,
 
         'walletBalance' => $wallet->balance_irt ?? 0,
         'walletBalanceUsdt' => $wallet->balance_usdt ?? 0,
-        'lockedBalance' => $wallet->locked_irt ?? 0,
 
         'tasksCompleted' => $tasks->completed ?? 0,
         'tasksPending' => $tasks->pending ?? 0,
@@ -145,23 +200,17 @@ class DashboardController extends BaseUserController
         'pendingTxCount' => $transactions->pending_count ?? 0,
         'recentTransactions' => $transactions->recent ?? [],
 
-        'activeCampaigns' => $campaigns->total ?? 0,
         'recentAds' => $campaigns->recent ?? [],
 
+        // L-01 (بخش ۳۲): متغیرهای ارسالی ولی استفاده‌نشدهٔ ویو (levelSlug،
+        // levelCurrent، levelNext، levelDetails، notifCount، topNotifications،
+        // openTicketCount، lockedBalance، activeCampaigns، referralEarnings،
+        // referralPending) حذف شدند — ویو هیچ‌کدام را رندر نمی‌کند.
         'currentLevel' => $level->name ?? 'SILVER',
-        'levelSlug' => $level->slug ?? 'silver',
         'levelProgress' => $level->progress ?? 0,
         'levelIsMax' => $level->is_max ?? false,
-        'levelCurrent' => $level->current ?? null,
-        'levelNext' => $level->next ?? null,
-        'levelDetails' => $level->details ?? [],
 
         'referralCount' => $referral->referred_count ?? 0,
-        'referralEarnings' => $referral->total_earned_irt ?? 0,
-        'referralPending' => $referral->pending_irt ?? 0,
-
-        'notifCount' => $notifications->unread_count ?? 0,
-        'topNotifications' => $notifications->latest ?? [],
 
         'chartLabels' => $charts->earnings['labels'] ?? [],
         'chartData' => $charts->earnings['values'] ?? [],
@@ -170,7 +219,18 @@ class DashboardController extends BaseUserController
 
         'totalEarnings' => $tasks->earned ?? 0,
         'recentTaskExecutions' => $recentTaskExecutions,
-        'openTicketCount' => $openTicketCount,
+
+        // Task 4-c (یافتهٔ ۱ — ویجت‌های مرده): سه کارت کلیدی داشبورد قبلاً هیچ
+        // منبع داده‌ای نداشتند (سرمایه‌گذاری فعال/لاتاری فعال/پیج‌های اجتماعی).
+        // نام متغیرها دقیقاً همان چیست که ویو با گارد ?? می‌خواند؛ بدون داده → null/[]
+        // تا حالت خالی صادقانهٔ خود ویو رندر شود (نه «داده نمونه» جعلی).
+        'activeInvestment' => $widgetData['active_investment'] ?? null,
+        'lotteryRound' => $widgetData['lottery_round'] ?? null,
+        'todayDailyNumber' => $widgetData['today_daily_number'] ?? null,
+        'userTodayVote' => $widgetData['user_today_vote'] ?? null,
+        'todayVoteCounts' => is_array($widgetData['today_vote_counts'] ?? null) ? $widgetData['today_vote_counts'] : [],
+        'totalDailyVotes' => (int)($widgetData['total_daily_votes'] ?? 0),
+        'socialPages' => is_array($widgetData['social_pages'] ?? null) ? $widgetData['social_pages'] : [],
     ]);
 }
 }

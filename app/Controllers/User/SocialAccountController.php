@@ -5,39 +5,37 @@ namespace App\Controllers\User;
 
 use App\Services\SocialAccountService;
 use App\Services\UploadService;
-use App\Services\ApiRateLimiter;
+use App\Policies\RateLimitPolicy;
 use App\Controllers\User\BaseUserController;
+use App\Enums\SocialPlatform;
+use App\Validators\Requests\StoreSocialAccountRequest;
 
 class SocialAccountController extends BaseUserController
 {
-    private \App\Services\SocialAccountService $socialAccountService;
     private \App\Services\SocialAccountService $service;
 
     public function __construct(
-        \App\Services\SocialAccountService $socialAccountService
-    , ?\App\Contracts\LoggerInterface $logger = null) {
+        SocialAccountService $socialAccountService,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
-        $this->socialAccountService = $socialAccountService;
         $this->service = $socialAccountService;
     }
 
     /**
      * لیست حساب‌های کاربر
      */
-    public function index()
+    public function index(): void
     {
-        $userId = user_id();
+        $userId = (int) user_id();
         $accounts = $this->service->getByUser($userId);
 
-        $platforms = [
-            'instagram' => 'اینستاگرام',
-            'youtube'   => 'یوتیوب',
-            'telegram'  => 'تلگرام',
-            'tiktok'    => 'تیک‌تاک',
-            'twitter'   => 'توییتر (X)',
-        ];
+        // FIX-F21-02-LT (بستهٔ ۷): منبع واحد — درپ‌داون و allow-list والیدیتور
+        // هر دو از SocialPlatform می‌آیند (forSelect ↔ validationRule)؛
+        // نسخهٔ قبلی این آرایهٔ هاردکد بود که با validator دریفت می‌کرد.
+        $platforms = SocialPlatform::forSelect();
 
-        return view('user.social-accounts.index', [
+        view('user.social-accounts.index', [
             'accounts'  => $accounts,
             'platforms' => $platforms,
         ]);
@@ -46,17 +44,12 @@ class SocialAccountController extends BaseUserController
     /**
      * فرم ثبت حساب جدید
      */
-    public function showCreate()
+    public function showCreate(): void
     {
-        $platforms = [
-            'instagram' => 'اینستاگرام',
-            'youtube'   => 'یوتیوب',
-            'telegram'  => 'تلگرام',
-            'tiktok'    => 'تیک‌تاک',
-            'twitter'   => 'توییتر (X)',
-        ];
+        // FIX-F21-02-LT (بستهٔ ۷): همان منبع واحد — کپی دومِ آرایهٔ هاردکد حذف شد.
+        $platforms = SocialPlatform::forSelect();
 
-        return view('user.social-accounts.create', [
+        view('user.social-accounts.create', [
             'platforms' => $platforms,
         ]);
     }
@@ -64,53 +57,61 @@ class SocialAccountController extends BaseUserController
     /**
      * ثبت حساب جدید — POST
      */
-    public function store()
+    public function store(): void
     {
                 
         $data = $this->request->body();
-        $validator = \Core\Validator::create($data, [
-            'provider' => 'required|in:instagram,telegram,youtube,twitter',
-            'provider_user_id' => 'required|string|min:3|max:100',
-            'access_token' => 'nullable|string',
-        ]);
+        $validator = new StoreSocialAccountRequest($data);
+        $validator->validate();
 
         if ($validator->fails()) {
             $errors = $validator->errors();
-            $this->session->setFlash('error', $errors[array_key_first($errors)][0] ?? 'اطلاعات ورودی نامعتبر است.');
-            return redirect(url('/social-accounts/create'));
+            $firstKey = array_key_first($errors);
+            $messages = $firstKey !== null && is_array($errors[$firstKey] ?? null) ? $errors[$firstKey] : [];
+            $this->session->setFlash('error', is_string($messages[0] ?? null) ? $messages[0] : 'اطلاعات ورودی نامعتبر است.');
+            redirect(url('/social-accounts/create'));
         }
 
-        $result = $this->service->register(user_id(), $validator->data());
-        ApiRateLimiter::enforce('social_account_add', (int)user_id(), true);
+        // 🛡️ FIX-S15-2: ترتیب گارد و نوشتن. شکل قبلی register() (INSERT) را اجرا
+        // می‌کرد و بعد enforce() ممکن بود 429 بدهد — یعنی درخواست‌های بیش از سهمیه
+        // رکورد می‌ساختند و سنجر هرگز جلوی نوشتن را نمی‌گرفت (همان الگوی FIX-X322
+        // برای قرعه‌کشی: سنجش قبل از بدهی). اکنون enforce قبل از register.
+        RateLimitPolicy::enforce('social_account_add', (int)user_id(), true);
+        $result = $this->service->register((int) user_id(), $validator->safeValidated());
 
         if ($result['success']) {
             $this->session->setFlash('success', $result['message']);
-            return redirect(url('/social-accounts'));
+            $isMobile = ($this->session->get('social_source') === 'mobile') || (str_value($this->request->get('source') ?? $this->request->param('source') ?? '') === 'mobile');
+            if ($isMobile) {
+                $mobileScheme = str_value(config('app.mobile.scheme', 'chortke'));
+                redirect("{$mobileScheme}://social/account-result?status=success&provider=" . urlencode(str_value($data['provider'] ?? 'unknown')));
+            }
+            redirect(url('/social-accounts'));
         }
 
         $this->session->setFlash('error', $result['message']);
-        return redirect(url('/social-accounts/create'));
+        redirect(url('/social-accounts/create'));
     }
 
     /**
      * فرم ویرایش
      */
-    public function showEdit()
+    public function showEdit(): void
     {
-                $id = (int) $this->request->param('id');
+                $id = $this->request->int('id');
 
         $account = $this->service->find($id);
         if (!$account || $account->user_id !== user_id()) {
             $this->session->setFlash('error', 'حساب یافت نشد.');
-            return redirect(url('/social-accounts'));
+            redirect(url('/social-accounts'));
         }
 
         if ($account->status === 'verified') {
             $this->session->setFlash('error', 'حساب تایید‌شده قابل ویرایش نیست.');
-            return redirect(url('/social-accounts'));
+            redirect(url('/social-accounts'));
         }
 
-        return view('user.social-accounts.edit', [
+        view('user.social-accounts.edit', [
             'account' => $account,
         ]);
     }
@@ -118,43 +119,42 @@ class SocialAccountController extends BaseUserController
     /**
      * بروزرسانی — POST
      */
-    public function update()
+    public function update(): void
     {
-        $id = (int) $this->request->param('id');
+        $id = $this->request->int('id');
         $data = $this->request->body();
 
-        $validator = \Core\Validator::create($data, [
-            'provider' => 'required|in:instagram,telegram,youtube,twitter',
-            'provider_user_id' => 'required|string|min:3|max:100',
-            'access_token' => 'nullable|string',
-        ]);
+        $validator = new StoreSocialAccountRequest($data);
+        $validator->validate();
 
         if ($validator->fails()) {
             $errors = $validator->errors();
-            $this->session->setFlash('error', $errors[array_key_first($errors)][0] ?? 'اطلاعات ورودی نامعتبر است.');
-            return redirect(url('/social-accounts/' . $id . '/edit'));
+            $firstKey = array_key_first($errors);
+            $messages = $firstKey !== null && is_array($errors[$firstKey] ?? null) ? $errors[$firstKey] : [];
+            $this->session->setFlash('error', is_string($messages[0] ?? null) ? $messages[0] : 'اطلاعات ورودی نامعتبر است.');
+            redirect(url('/social-accounts/' . $id . '/edit'));
         }
 
-        $result = $this->service->updateByUser($id, user_id(), $validator->data());
+        $result = $this->service->updateByUser($id, (int) user_id(), $validator->safeValidated());
 
         if ($result['success']) {
             $this->session->setFlash('success', $result['message']);
-            return redirect(url('/social-accounts'));
+            redirect(url('/social-accounts'));
         }
 
         $this->session->setFlash('error', $result['message']);
-        return redirect(url('/social-accounts/' . $id . '/edit'));
+        redirect(url('/social-accounts/' . $id . '/edit'));
     }
 
     /**
      * حذف — Ajax
      */
-    public function delete()
+    public function delete(): void
     {
-                        $id = (int) $this->request->param('id');
+                        $id = $this->request->int('id');
 
-        $result = $this->service->delete($id, user_id());
+        $result = $this->service->delete($id, (int) user_id());
 
-        return $this->response->json($result);
+        $this->response->json($result);
     }
 }

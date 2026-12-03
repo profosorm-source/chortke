@@ -4,8 +4,8 @@ namespace App\Controllers\User;
 
 use App\Services\Auth\TwoFactorService;
 use App\Services\User\UserService;
-use App\Models\ActivityLog;
 use App\Controllers\User\BaseUserController;
+use App\Validators\Requests\Verify2FARequest;
 use App\Constants\SessionKeys;
 
 /**
@@ -19,24 +19,24 @@ use App\Constants\SessionKeys;
  */
 class TwoFactorController extends BaseUserController
 {
+    use \App\Traits\ClientInfoTrait;
+
     private TwoFactorService $twoFactorService;
-    private ActivityLog $activityLog;
     private \Core\RateLimiter $rateLimiter;
 
     public function __construct(
-        ActivityLog $activityLog,
         TwoFactorService $twoFactorService,
-        \Core\RateLimiter $rateLimiter
-    , ?\App\Contracts\LoggerInterface $logger = null) {
+        \Core\RateLimiter $rateLimiter,
+        ?\App\Contracts\LoggerInterface $logger = null
+    ) {
         parent::__construct(null, null, null, null, $logger);
-        $this->activityLog      = $activityLog;
         $this->twoFactorService = $twoFactorService;
         $this->rateLimiter      = $rateLimiter;
     }
 
     public function index(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         if (!$userId) {
             $this->response->redirect(url('login'));
             return;
@@ -54,19 +54,22 @@ class TwoFactorController extends BaseUserController
         ];
 
         if (!$data['is_enabled']) {
+            $this->logger->info('2fa.setup_index_entered', ['user_id' => $userId]);
+            $this->csrf->generateToken();
             // HIGH-01 Fix: Require password re-verification before showing 2FA secret
             // CRITICAL-C-01 Fix: Implementing 10-minute expiration for 2FA setup authorization
-            $authTime = (int)$this->session->get(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED);
-            if (!$authTime || (time() - $authTime) > 600) {
+            $authTime = int_value($this->session->get(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED));
+            if ($authTime === 0 || (time() - $authTime > 600)) {
                 $this->session->remove(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED);
                 $this->view('user/security/confirm-password', [
                     'title' => 'تأیید رمز عبور',
-                    'redirect_to' => url('security/two-factor')
+                    'redirect_to' => url('/two-factor')
                 ]);
                 return;
             }
 
             if (empty($user->two_factor_secret)) {
+                $this->logger->info('2fa.secret_generated', ['user_id' => $userId]);
                 $secret = $this->twoFactorService->generateSecret();
                 $encryptedSecret = $this->twoFactorService->encryptSecret($secret);
                 $this->userService->update($user->id, ['two_factor_secret' => $encryptedSecret]);
@@ -85,8 +88,8 @@ class TwoFactorController extends BaseUserController
      */
     public function authorizeSetup(): void
     {
-        $password = (string)$this->request->post('password');
-        $userId = $this->userId();
+        $password = $this->request->str('password');
+        $userId = (int)$this->userId();
         
         if (!$userId) {
             $this->jsonError('لطفاً وارد شوید.', [], 401);
@@ -109,7 +112,7 @@ class TwoFactorController extends BaseUserController
             $this->session->regenerate(true);
 
             $this->rateLimiter->clear($throttleKey);
-            $this->jsonSuccess('تأیید شد', ['redirect' => url('security/two-factor')]);
+            $this->jsonSuccess('تأیید شد', ['redirect' => url('/two-factor')]);
             return;
         }
 
@@ -125,13 +128,16 @@ class TwoFactorController extends BaseUserController
         }
 
         // CRITICAL-02 Fix: Reject if it's admin pending
-        if ($this->session->get('admin_pending_2fa')) {
-            $this->response->redirect(url('/admin/login'));
+        if ($this->session->get(SessionKeys::ADMIN_PENDING_2FA)) {
+            // 🔒 S7-FIX (S7-F06): مقصد درستِ pending ادمین /admin/verify-2fa است؛
+            // ارجاع به /admin/login حلقهٔ «pending → login → pending» می‌ساخت و
+            // ادمین هرگز به فرمِ درستِ 2FA نمی‌رسید.
+            $this->response->redirect(url('/admin/verify-2fa'));
             return;
         }
         
         // CRIT-04 Fix: Verify that the pending 2FA session has not expired
-        $createdAt = (int)$this->session->get('pending_2fa_created_at', 0);
+        $createdAt = int_value($this->session->get(SessionKeys::PENDING_2FA_CREATED_AT, 0));
         if (time() - $createdAt > 600) {
             $this->session->destroy();
             $this->response->redirect(url('login'));
@@ -146,31 +152,31 @@ class TwoFactorController extends BaseUserController
     public function verify(): void
     {
         // CRITICAL-02 Fix: Ensure user 2FA verification cannot handle admin pending sessions
-        if ($this->session->get('admin_pending_2fa')) {
+        if ($this->session->get(SessionKeys::ADMIN_PENDING_2FA)) {
             $this->logger->warning('2fa.verify.admin_pending_in_user_controller', [
-                'pending_user_id' => (int)$this->session->get(SessionKeys::PENDING_2FA_USER_ID, 0),
+                'pending_user_id' => int_value($this->session->get(SessionKeys::PENDING_2FA_USER_ID, 0)),
                 'ip' => $this->request->ip()
             ]);
             $this->session->destroy();
-            $this->response->json(['success' => false, 'message' => 'نشست نامعتبر است.'], 401);
+            $this->verifyRespond(false, 'نشست نامعتبر است.', 401, url('login'));
             return;
         }
 
         // CRIT-04 Fix: Validate pending_2fa_user_id comes from a valid session
         // This prevents attackers from manipulating the pending 2FA user ID
-        $sessionUserId = (int)$this->session->get(SessionKeys::USER_ID, 0);
-        $pendingUserId = (int)$this->session->get(SessionKeys::PENDING_2FA_USER_ID, 0);
+        $sessionUserId = int_value($this->session->get(SessionKeys::USER_ID, 0));
+        $pendingUserId = int_value($this->session->get(SessionKeys::PENDING_2FA_USER_ID, 0));
         
         // If there's a pending 2FA but no session user, reject if it's not a valid pending flow (orphaned pending)
         if ($pendingUserId > 0 && $sessionUserId === 0) {
-            $createdAt = (int)$this->session->get('pending_2fa_created_at', 0);
+            $createdAt = int_value($this->session->get(SessionKeys::PENDING_2FA_CREATED_AT, 0));
             if ($createdAt === 0 || (time() - $createdAt) > 600) {
                 $this->logger->critical('2fa.verify.orphaned_pending', [
                     'pending_user_id' => $pendingUserId,
                     'ip' => $this->request->ip()
                 ]);
                 $this->session->destroy();
-                $this->response->json(['success' => false, 'message' => 'نشست نامعتبر است.'], 401);
+                $this->verifyRespond(false, 'نشست نامعتبر است.', 401, url('login'));
                 return;
             }
         }
@@ -184,21 +190,17 @@ class TwoFactorController extends BaseUserController
                 'ip' => $this->request->ip()
             ]);
             $this->session->destroy();
-            $this->response->json(['success' => false, 'message' => 'نشست نامعتبر است.'], 401);
+            $this->verifyRespond(false, 'نشست نامعتبر است.', 401, url('login'));
             return;
         }
         
         if (!$pendingUserId) {
-            if ($this->request->isAjax()) {
-                $this->response->json(['success' => false, 'message' => 'نشست نامعتبر است.'], 401);
-                return;
-            }
-            $this->response->redirect(url('login'));
+            $this->verifyRespond(false, 'نشست نامعتبر است.', 401, url('login'));
             return;
         }
         
         // CRIT-04 Fix: Verify that the pending 2FA session was created recently
-        $createdAt = (int)$this->session->get('pending_2fa_created_at', 0);
+        $createdAt = int_value($this->session->get(SessionKeys::PENDING_2FA_CREATED_AT, 0));
         if (time() - $createdAt > 600) { // 10 minute timeout
             $this->session->destroy();
             $this->response->json(['success' => false, 'message' => 'نشست 2FA منقضی شده است. لطفاً دوباره وارد شوید.'], 401);
@@ -207,15 +209,16 @@ class TwoFactorController extends BaseUserController
         
         // CRIT-04 Fix: Verify IP consistency for 2FA verification
         // Only check if we have a stored IP (backwards compatibility)
-        $pendingIp = $this->session->get('pending_2fa_ip');
-        if ($pendingIp) {
+        $pendingIp = $this->session->get(SessionKeys::PENDING_2FA_IP);
+        if (is_string($pendingIp) && $pendingIp !== '') {
             $currentIp = $this->clientIp();
             // Normalize IPs to /24 for comparison (allow subnet changes, not complete IP changes)
             $normalize = function(string $ip): string {
                 if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
                     $packed = inet_pton($ip);
                     if ($packed === false) return $ip;
-                    return inet_ntop(substr($packed, 0, 8) . str_repeat("\x00", 8));
+                    $normalized = inet_ntop(substr($packed, 0, 8) . str_repeat("\x00", 8));
+                    return $normalized === false ? $ip : $normalized;
                 }
                 return substr($ip, 0, strrpos($ip, '.') ?: 0);
             };
@@ -229,6 +232,14 @@ class TwoFactorController extends BaseUserController
                     'current_ip' => $currentIp,
                     'user_id' => $pendingUserId
                 ]);
+                // FIX-R36-W3 (F-A7-10): بلاکِ سخت IP سمت کاربر — opt-in از طریق
+                // config('auth.2fa_user_strict_ip_binding') هم‌ترازِ جریان ادمین؛
+                // پیش‌فرض false = رفتار قبلی (فقط لاگ + افزایش امتیاز تقلب).
+                if (config('auth.2fa_user_strict_ip_binding', false)) {
+                    $this->session->destroy();
+                    $this->verifyRespond(false, 'نشست 2FA به دلیل تغییر شبکه بی‌اعتبار شد. لطفاً دوباره وارد شوید.', 401, url('login'));
+                    return;
+                }
                 // Log but don't block - could be legitimate network change
                 // But increase fraud score as it's suspicious
                 $this->userService->incrementFraudScore($pendingUserId, 10);
@@ -238,23 +249,25 @@ class TwoFactorController extends BaseUserController
         // H21 Fix: محافظت ضد Brute-Force برای کدهای 2FA
         $throttleKey = '2fa_verify:' . $pendingUserId . ':' . $this->request->ip();
         if (!$this->rateLimiter->attempt($throttleKey, 5, 1, true)) { // حداکثر 5 تلاش در دقیقه
-            $this->response->json([
-                'success' => false, 
-                'message' => 'تعداد تلاش‌های شما بیش از حد مجاز است. لطفاً یک دقیقه صبر کنید.'
-            ], 429);
+            $this->verifyRespond(
+                false,
+                'تعداد تلاش‌های شما بیش از حد مجاز است. لطفاً یک دقیقه صبر کنید.',
+                429,
+                url('verify-2fa')
+            );
             return;
         }
 
-        $code = trim((string)($this->request->input('code') ?? ''));
+        $code = trim($this->request->str('code'));
         if ($code === '') {
-            $this->response->json(['success' => false, 'message' => 'لطفاً کد را وارد کنید.']);
+            $this->verifyRespond(false, 'لطفاً کد را وارد کنید.', 200, url('verify-2fa'));
             return;
         }
 
         $isTotp = preg_match('/^[0-9]{6}$/', $code);
         $isRecovery = preg_match('/^[A-Z0-9]{24}$/i', $code);
         if (!$isTotp && !$isRecovery) {
-            $this->response->json(['success' => false, 'message' => 'کد معتبر (۶ رقم یا کد بازیابی ۲۴ کاراکتری) وارد کنید.']);
+            $this->verifyRespond(false, 'کد معتبر (۶ رقم یا کد بازیابی ۲۴ کاراکتری) وارد کنید.', 200, url('verify-2fa'));
             return;
         }
 
@@ -262,7 +275,7 @@ class TwoFactorController extends BaseUserController
         if (!$user || empty($user->two_factor_secret) || !$user->two_factor_enabled) {
             // CRIT-05 Fix: Ensure 2FA is actually enabled and secret exists. Atomic cleanup on failure.
             $this->session->destroy();
-            $this->response->json(['success' => false, 'message' => 'خطا در احراز هویت.'], 401);
+            $this->verifyRespond(false, 'خطا در احراز هویت.', 401, url('login'));
             return;
         }
 
@@ -275,21 +288,33 @@ class TwoFactorController extends BaseUserController
                 'channel' => 'auth',
             ]);
             
-            $this->response->json([
-                'success'  => true,
-                'message'  => 'ورود موفقیت‌آمیز بود.',
-                'redirect' => url('dashboard'),
-            ]);
+            $this->verifyRespond(true, 'ورود موفقیت‌آمیز بود.', 200, url('dashboard'));
             return;
         }
 
         $this->userService->incrementFraudScore((int)$pendingUserId, 5);
-        $this->response->json(['success' => false, 'message' => 'کد وارد شده نامعتبر است.']);
+        $this->verifyRespond(false, 'کد وارد شده نامعتبر است.', 200, url('verify-2fa'));
+    }
+
+    /**
+     * FIX-X60: پاسخ دووجهی فرم verify-2fa —
+     * درخواست AJAX (فرانت JS) → JSON مثل قبل؛ سابمیت بومی فرم (بدون JS یا
+     * شکست هندلر) → ریدایرکت با پیام flash فارسی به‌جای نمایش JSON خام.
+     */
+    private function verifyRespond(bool $success, string $message, int $status, string $redirectUrl): void
+    {
+        if ($this->request->isAjax()) {
+            $this->response->json(['success' => $success, 'message' => $message] + ($success ? ['redirect' => $redirectUrl] : []), $status);
+            return;
+        }
+
+        $this->session->setFlash($success ? 'success' : 'error', $message);
+        $this->response->redirect($redirectUrl);
     }
 
     public function enable(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         if (!$userId) {
             $this->jsonError('لطفاً وارد شوید.', [], 401);
             return;
@@ -306,8 +331,8 @@ class TwoFactorController extends BaseUserController
         }
 
         // Verify 2FA setup authorization
-        $authTime = (int)$this->session->get(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED, 0);
-        if (time() - $authTime > 600) {
+        $authTime = int_value($this->session->get(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED, 0));
+        if ($authTime === 0 || (time() - $authTime > 600)) {
             $this->session->remove(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED);
             $this->response->json([
                 'success' => false,
@@ -316,7 +341,7 @@ class TwoFactorController extends BaseUserController
             return;
         }
 
-        $code = trim((string)($this->request->input('code') ?? ''));
+        $code = trim($this->request->str('code'));
         if (strlen($code) !== 6 || !ctype_digit($code)) {
             $this->response->json(['success' => false, 'message' => 'لطفاً کد ۶ رقمی را وارد کنید.']);
             return;
@@ -345,17 +370,26 @@ class TwoFactorController extends BaseUserController
      */
     public function qrCode(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         if (!$userId) {
             $this->response->setStatusCode(401);
             $this->response->setContent('Unauthorized');
+            $this->response->send();
             return;
         }
 
         $user = $this->userService->find($userId);
-        if (!$user || empty($user->two_factor_secret) || ($user->two_factor_enabled && !$this->session->get(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED))) {
+        // 🛡️ FIX-S14-7: شکل قبلی گیت HIGH-01 را فقط برای «فعال‌شده» اعمال می‌کرد؛
+        // در پنجرهٔ بین تولید secret (در index) و enable، هر نشستِ احرازشده
+        // می‌توانست otpauth URI حاوی TOTP secret خام را بگیرد. اکنون همان
+        // تازگیِ ۶۰۰ثانیه‌ایِ authorizeSetup برای هر دو حالت الزامی است
+        // (جریان مشروع سالم می‌ماند: index فقط پس از گیت رمز، <img> را لود می‌کند).
+        $authTime = int_value($this->session->get(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED));
+        if (!$user || empty($user->two_factor_secret) || $authTime === 0 || (time() - $authTime > 600)) {
+            $this->session->remove(SessionKeys::TWO_FACTOR_SETUP_AUTHORIZED);
             $this->response->setStatusCode(404);
             $this->response->setContent('Not Found');
+            $this->response->send();
             return;
         }
 
@@ -372,16 +406,20 @@ class TwoFactorController extends BaseUserController
             $this->response->header('Cache-Control', 'no-store, no-cache, must-revalidate');
             $this->response->header('Pragma', 'no-cache');
             $this->response->setContent($svg);
+            $this->response->send();
+        } catch (\Core\Exceptions\HttpResponseException $response) {
+            throw $response;
         } catch (\Throwable $e) {
             $this->logger->error('2fa.qr_generation.failed', ['error' => $e->getMessage()]);
             $this->response->setStatusCode(500);
             $this->response->setContent('Internal Server Error: QR Generation failed');
+            $this->response->send();
         }
     }
 
     public function disable(): void
     {
-        $userId = $this->userId();
+        $userId = (int)$this->userId();
         if (!$userId) {
             $this->jsonError('لطفاً وارد شوید.', [], 401);
             return;
@@ -397,7 +435,7 @@ class TwoFactorController extends BaseUserController
             return;
         }
 
-        $password = (string)($this->request->input('password') ?? '');
+        $password = $this->request->str('password');
         if ($password === '') {
             $this->response->json(['success' => false, 'message' => 'لطفاً رمز عبور خود را وارد کنید.']);
             return;
