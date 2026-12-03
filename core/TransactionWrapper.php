@@ -20,20 +20,42 @@ class TransactionWrapper
 {
     private Database $db;
 
-    public function __construct(Database $db)
-    {
+    public function __construct(Database $db) {
         $this->db = $db;
     }
 
     /**
      * اجرای عملیات در تراکنش ایمن
      *
-     * @param callable $operation عملیات مورد نظر
-     * @return mixed نتیجه عملیات
+     * @template T
+     * @param callable(\Core\Database $db): T $operation عملیات مورد نظر
+     * @return T نتیجه عملیات
      * @throws Throwable اگر عملیات شکست خورد
      */
     public function run(callable $operation)
     {
+        // 🛡️ FIX-M12-17 (گزارش ماژول ۱۲): عملیاتِ تودرتو دیگر «مستقیم» اجرا نمی‌شود —
+        // قبلاً اگر caller تراکنشِ بیرونی داشت، callback داخل همان تراکنش بدون مرز اجرا
+        // می‌شد؛ mutation می‌توانست balance/transaction را بنویسد، ledger شکست بخورد،
+        // exception توسط caller گرفته و commit شود ⇒ تغییر جزئیِ نیمه‌کاره پایدار می‌شد
+        // (چون mutation مالک تراکنش نبود و rollback خودکار نداشت). اکنون هر عملیاتِ
+        // تودرتو داخل SAVEPOINT مستقل اجرا می‌شود: شکست ⇒ ROLLBACK TO SAVEPOINT
+        // (تغییرِ جزئی همیشه پاک می‌شود، والد سالم می‌ماند) ⇒ catch-and-commitِ caller
+        // دیگر نمی‌تواند state نیمه‌مالی بسازد. موفقیت ⇒ RELEASE SAVEPOINT.
+        if ($this->db->inTransaction()) {
+            $this->db->beginTransaction(); // سطح تودرتو → SAVEPOINT trans_N (Database::beginTransaction)
+            try {
+                $result = $operation($this->db);
+                $this->db->commit(); // سطح تودرتو → RELEASE SAVEPOINT
+                return $result;
+            } catch (Throwable $e) {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollback(); // ROLLBACK TO SAVEPOINT — والد doomed نمی‌شود
+                }
+                throw $e;
+            }
+        }
+
         $this->db->beginTransaction();
 
         try {
@@ -41,7 +63,12 @@ class TransactionWrapper
             $this->db->commit();
             return $result;
         } catch (Throwable $e) {
-            $this->db->rollback();
+            // MariaDB automatically rolls back the selected deadlock victim.
+            // Preserve the original SQLSTATE/driver code so runWithRetry() can
+            // classify it, instead of replacing it with "no active transaction".
+            if ($this->db->inTransaction()) {
+                $this->db->rollback();
+            }
             throw $e;
         }
     }
@@ -50,13 +77,23 @@ class TransactionWrapper
      * اجرای عملیات در تراکنش ایمن با retry
      *
      * @param callable $operation عملیات مورد نظر
+     * @template T
+     * @param callable(\Core\Database $db): T $operation عملیات مورد نظر
      * @param int $maxRetries حداکثر تعداد تلاش مجدد
-     * @return mixed نتیجه عملیات
+     * @return T نتیجه عملیات
      * @throws Throwable اگر عملیات شکست خورد
      */
     public function runWithRetry(callable $operation, int $maxRetries = 3): mixed
     {
-        $lastException = null;
+        // FIX-M1M12 (گزارش ماژول ۱، M12): داخل تراکنش caller-owned خودکار retry
+        // ممنوع است — deadlock سمت سرور کل تراکنش را rollback می‌کند درحالی‌که
+        // transactionLevel برنامه باقی می‌ماند؛ اجرای مجدد همان callback یعنی
+        // نوشتن بدون مرز تراکنش واقعی. retry باید تصمیم مالک تراکنش باشد.
+        if ($this->db->inTransaction()) {
+            return $this->run($operation);
+        }
+
+        $lastException = new \RuntimeException('Operation failed after all retries');
 
         for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
             try {
@@ -115,6 +152,9 @@ class TransactionWrapper
      * @param string $action نام اکشن بیزینسی
      * @param callable $operation عملیات اصلی برای اجرا
      * @param int $maxRetries تعداد تلاش مجدد برای خطاهای دیتابیس
+     * @param array<string, mixed>|null $requestData FIX-C01-2: payload عملیات برای
+     *        برخوردسنجی URI/method/payload در مسیر wrapInstance (قبلاً هرگز پاس
+     *        داده نمی‌شد و collision-check فقط به کلیدهای سراسری وابسته بود)
      * @return mixed خروجی عملیات
      */
     public function runIdempotentWithRetry(
@@ -123,12 +163,13 @@ class TransactionWrapper
         int $userId,
         string $action,
         callable $operation,
-        int $maxRetries = 3
+        int $maxRetries = 3,
+        ?array $requestData = null
     ) {
         // اجرای Idempotency Wrap. خود این متد یکبار عملیات را تضمین می‌کند
         return $idempotency->wrapInstance($key, $userId, $action, function () use ($operation, $maxRetries) {
             // عملیات واقعی داخل Transaction با قابلیت Retry اجرا می‌شود
             return $this->runWithRetry($operation, $maxRetries);
-        });
+        }, $requestData);
     }
 }

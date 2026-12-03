@@ -14,12 +14,13 @@ use Closure;
  */
 class Pipeline
 {
+    /** @var list<mixed> */
     protected array $pipes = [];
-    protected mixed $passable;
+    protected mixed $passable = null;
+    private bool $hasPassable = false;
     protected Container $container;
 
-    public function __construct(Container $container)
-    {
+    public function __construct(Container $container) {
         $this->container = $container;
     }
 
@@ -29,15 +30,30 @@ class Pipeline
     public function send(mixed $passable): self
     {
         $this->passable = $passable;
+        $this->hasPassable = true;
         return $this;
     }
 
     /**
      * تنظیم لیست Middlewareها
+     *
+     * @param list<mixed> $pipes
      */
     public function through(array $pipes): self
     {
-        $this->pipes = $pipes;
+        foreach ($pipes as $pipe) {
+            if (is_string($pipe)) {
+                if (trim($pipe) === '') {
+                    throw new \InvalidArgumentException('Middleware pipe string must not be empty.');
+                }
+                continue;
+            }
+            if (!is_object($pipe) && !is_callable($pipe)) {
+                throw new \InvalidArgumentException('Middleware pipe must be a class string, object, or callable.');
+            }
+        }
+
+        $this->pipes = array_values($pipes);
         return $this;
     }
 
@@ -46,6 +62,10 @@ class Pipeline
      */
     public function then(Closure $destination): mixed
     {
+        if (!$this->hasPassable) {
+            throw new \LogicException('Pipeline::send() must be called before Pipeline::then().');
+        }
+
         $pipeline = array_reduce(
             array_reverse($this->pipes),
             $this->carry(),
@@ -75,12 +95,17 @@ class Pipeline
                 $parameters = [];
 
                 if (is_string($pipe)) {
-                    if (str_contains($pipe, ':')) {
-                        [$pipe, $parameterString] = explode(':', $pipe, 2);
-                        $parameters = explode(',', $parameterString);
+                    $pipeClass = $pipe;
+                    if (str_contains($pipeClass, ':')) {
+                        [$pipeClass, $parameterString] = explode(':', $pipeClass, 2);
+                        $parameters = $parameterString === ''
+                            ? []
+                            : array_map('trim', explode(',', $parameterString));
                     }
-                    // ساخت Middleware از Container برای حل وابستگی‌ها
-                    $pipe = $this->container->make($pipe);
+                    if (!class_exists($pipeClass)) {
+                        throw new \RuntimeException("Middleware class '{$pipeClass}' does not exist.");
+                    }
+                    $pipe = $this->container->make($pipeClass);
                 }
 
                 // H10 Ultimate Fix: بستن زنجیره استثناهای پاسخ به صورت پله‌ای به عقب
@@ -95,8 +120,11 @@ class Pipeline
                 };
 
                 // H20 Fix: اولویت دادن به متد صریح handle بر روی متد جادویی invoke
-                if (method_exists($pipe, 'handle')) {
-                    return $pipe->handle($passable, $wrappedStack, ...$parameters);
+                if (is_object($pipe)) {
+                    $handler = [$pipe, 'handle'];
+                    if (is_callable($handler)) {
+                        return $handler($passable, $wrappedStack, ...$parameters);
+                    }
                 }
 
                 if (is_callable($pipe)) {

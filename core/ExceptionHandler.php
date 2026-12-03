@@ -11,10 +11,18 @@ use Core\Exceptions\UnauthorizedException;
 use Core\Exceptions\ValidationException;
 use Core\Exceptions\SecurityException;
 
+/** @phpstan-import-type ErrorPayload from \App\Contracts\ErrorContract */
 class ExceptionHandler
 {
-	
+        
     private static int $exceptionDepth = 0;
+
+    // FIX-P4-12: کشِ یک‌بارهٔ پروب‌های اسکیما در سطح پروسس — قبلاً در پایان «هر»
+    // درخواست ۲ کوئری SHOW اجرا می‌شد (۲/۳ بار سربار اضافه در هر ریکوئست).
+    // وجود جدول/ستون در طول حیات یک پروسس تغییر نمی‌کند (مایگریشن‌ها خارج از
+    // چرخهٔ درخواست اجرا می‌شوند) بنابراین کش یک‌بار-پروب امن و هم‌ارز است.
+    private static ?bool $performanceTableExists = null;
+    private static ?bool $performanceDetailedSchema = null;
     private const MAX_RECURSION = 3;
     public static function register(): void
     {
@@ -33,6 +41,7 @@ class ExceptionHandler
         register_shutdown_function([self::class, 'handleShutdown']);
     }
     
+    /** @param array<string, mixed> $context */
     private static function fallbackLog(string $event, array $context = []): void
 {
     $line = '[' . date('Y-m-d H:i:s') . '] ' . $event . ' ' . json_encode($context, JSON_UNESCAPED_UNICODE) . PHP_EOL;
@@ -46,7 +55,9 @@ class ExceptionHandler
     private static function logToEmergencySentry(string $message, ?string $trace = null, string $level = 'ERROR', ?string $errorCode = null): void
     {
         try {
-            $traceId = $_SERVER['HTTP_X_REQUEST_ID'] ?? $_SERVER['REQUEST_ID'] ?? 'unknown';
+            // FIX-S4-3: مقدار هدر کاربر بدون اعتبارسنجی وارد JSONL اضطراری نمی‌شود؛
+            // fallbackTraceId همان الگوی canonical را اعمال می‌کند (وگرنه uniqid امن تولید می‌شود).
+            $traceId = self::fallbackTraceId();
             $emergencyData = [
                 'message'   => '🔴 ' . $level . ': ' . $message,
                 'error_code'=> $errorCode,
@@ -57,9 +68,20 @@ class ExceptionHandler
             ];
             
             // استفاده هوشمند و امن از مسیردهی‌ها
-            $logPath = function_exists('config') 
+            $logPath = function_exists('config')
                 ? config('paths.storage', __DIR__ . '/../storage') . '/logs/sentry_emergency.jsonl'
                 : __DIR__ . '/../storage/logs/sentry_emergency.jsonl';
+
+            // FIX-EMERG-DIR (بازبینی ۲۰۲۶-۱۰-۲۹): لاگ اضطراری «آخرین تور ایمنی» است، اما
+            // file_put_contents با FILE_APPEND پوشهٔ والد نمی‌سازد — روی چک‌اوت/زیپ تازه که
+            // storage/logs/ ندارد (پوشهٔ خالی در گیت/زیپ حفظ نمی‌شود؛ تنها زیرپوشهٔ storage
+            // بدون .gitkeep بود) نوشتن بی‌صدا شکست می‌خورد و رخداد اضطراری برای همیشه گم
+            // می‌شد (اثبات: ران کامل سوئیت روی استخراج تازهٔ گیت‌هاب). اکنون پوشه قبل از
+            // نوشتن ساخته می‌شود تا این مسیر هرگز به وجود قبلی پوشه وابسته نباشد.
+            $logDir = dirname($logPath);
+            if (!is_dir($logDir)) {
+                @mkdir($logDir, 0775, true);
+            }
 
             $line = json_encode($emergencyData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL;
             @file_put_contents($logPath, $line, FILE_APPEND | LOCK_EX);
@@ -69,59 +91,6 @@ class ExceptionHandler
     }
 
 
-private static function latestDbFailureContext(): ?array
-{
-    $logFile = __DIR__ . '/../storage/logs/_db_fallback.log';
-    if (!is_file($logFile)) {
-        return null;
-    }
-
-    $lines = @file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    if (!$lines) {
-        return null;
-    }
-
-    $requestId = $_SERVER['HTTP_X_REQUEST_ID'] ?? null;
-    $uri = $_SERVER['REQUEST_URI'] ?? null;
-    $ip = $_SERVER['REMOTE_ADDR'] ?? null;
-
-    for ($i = count($lines) - 1; $i >= 0; $i--) {
-        $row = json_decode($lines[$i], true);
-        if (!is_array($row)) {
-            continue;
-        }
-
-        $event = (string)($row['event'] ?? '');
-        if (strpos($event, 'database.') !== 0) {
-            continue;
-        }
-
-        $ctx = $row['context'] ?? null;
-        if (!is_array($ctx)) {
-            continue;
-        }
-
-        if ($requestId) {
-            if (($ctx['request_id'] ?? null) !== $requestId) {
-                continue;
-            }
-        } else {
-            if (($ctx['uri'] ?? null) !== $uri) {
-                continue;
-            }
-            if (($ctx['ip'] ?? null) !== $ip) {
-                continue;
-            }
-        }
-
-        return $ctx;
-    }
-
-    return null;
-}
-    /**
-     * مدیریت Exception ها
-     */
     public static function handle(\Throwable $exception): void
 {
     self::$exceptionDepth++;
@@ -148,8 +117,8 @@ private static function latestDbFailureContext(): ?array
         }
 
         $payload = self::getJsonPayloadForException($exception);
-        $errorCode = $payload['error']['code'] ?? 'UNKNOWN_ERROR';
-        $traceId = $payload['meta']['trace_id'] ?? $_SERVER['REQUEST_ID'];
+        $errorCode = $payload['error_code'];
+        $traceId = $payload['meta']['trace_id'];
 
         // استفاده صحیح از Logger - بدون $this
         try {
@@ -181,12 +150,17 @@ private static function latestDbFailureContext(): ?array
             ]);
         }
 
+        // پاکسازی بافر خروجی قبل از ارسال هدر — جلوگیری از "headers already sent"
+        if (ob_get_length()) {
+            ob_clean();
+        }
+
         http_response_code(500);
 
         $isJsonRequest = self::isJsonRequest();
 
         // Handle Business/Validation exceptions for Web Requests (Flash and Redirect)
-        if (!$isJsonRequest && ($exception instanceof \Core\Exceptions\BusinessException || $exception instanceof \Core\Exceptions\ValidationException || $exception instanceof \Core\Exceptions\InsufficientBalanceException)) {
+        if (!$isJsonRequest && ($exception instanceof \Core\Exceptions\BusinessException || $exception instanceof \Core\Exceptions\ValidationException)) {
             try {
                 $session = \Core\Session::getInstance();
                 $session->setFlash('error', $exception->getMessage());
@@ -194,6 +168,27 @@ private static function latestDbFailureContext(): ?array
                     $session->setFlash('errors', $exception->getErrors());
                 }
                 $ref = $_SERVER['HTTP_REFERER'] ?? '/';
+                $generator = app(\Core\UrlGenerator::class);
+                $refScheme = parse_url($ref, PHP_URL_SCHEME);
+                $refHost = parse_url($ref, PHP_URL_HOST);
+                $refPort = parse_url($ref, PHP_URL_PORT);
+                if (is_string($refScheme) && is_string($refHost)) {
+                    $refOrigin = strtolower($refScheme . '://' . $refHost . (is_int($refPort) ? ':' . $refPort : ''));
+                    if (!hash_equals(strtolower($generator->origin()), $refOrigin)) {
+                        $ref = $generator->to('/');
+                    }
+                } elseif (
+                    !is_string($ref)
+                    || !str_starts_with($ref, '/')
+                    || str_starts_with($ref, '//')
+                ) {
+                    $ref = $generator->to('/');
+                }
+                // FIX (Round-18 P2): the 500 status was set earlier (:http_response_code(500))
+                // so this last-resort redirect left with 500+Location and browsers would
+                // not follow it. Re-issue 302 immediately before the Location header;
+                // the non-redirect terminal path below keeps its 500.
+                http_response_code(302);
                 header("Location: $ref");
                 exit;
             } catch (\Throwable $e) {
@@ -226,13 +221,19 @@ private static function latestDbFailureContext(): ?array
             'HANDLER_CRASH'
         );
         
-        http_response_code(500);
-        die('system error');
+        if (!headers_sent() && PHP_SAPI !== 'cli') {
+            http_response_code(500);
+            die('system error');
+        }
     } finally {
         self::$exceptionDepth--;
     }
 }
 
+/**
+ * @param array<string, mixed> $context
+ * @return array<string, mixed>
+ */
 private static function enrichSqlContext(\Throwable $exception, array $context): array
 {
     $dbCtx = null;
@@ -259,7 +260,8 @@ private static function enrichSqlContext(\Throwable $exception, array $context):
 
         // این بخش همانی است که گفتی جاگذاری‌اش نامشخص بود
         $context['db_request'] = [
-            'request_id' => $_SERVER['HTTP_X_REQUEST_ID'] ?? null,
+            // FIX-S4-3: شناسهٔ درخواست فقط از مسیر validated (fallbackTraceId)
+            'request_id' => self::fallbackTraceId(),
             'uri' => $_SERVER['REQUEST_URI'] ?? null,
             'method' => $_SERVER['REQUEST_METHOD'] ?? null,
             'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
@@ -288,7 +290,8 @@ private static function enrichSqlContext(\Throwable $exception, array $context):
 
     // این بخش هم برای fallback هم اضافه شد
     $context['db_request'] = [
-        'request_id' => $_SERVER['HTTP_X_REQUEST_ID'] ?? null,
+        // FIX-S4-3: شناسهٔ درخواست فقط از مسیر validated (fallbackTraceId)
+        'request_id' => self::fallbackTraceId(),
         'uri' => $_SERVER['REQUEST_URI'] ?? null,
         'method' => $_SERVER['REQUEST_METHOD'] ?? null,
         'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
@@ -299,6 +302,7 @@ private static function enrichSqlContext(\Throwable $exception, array $context):
 
 
 
+/** @return array{0: ?string, 1: ?int, 2: list<string>} */
 private static function extractAppOriginFromTrace(\Throwable $exception): array
 {
     $originFile = null;
@@ -306,12 +310,17 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     $stack = [];
 
     foreach ($exception->getTrace() as $t) {
-        $file = $t['file'] ?? null;
-        $line = $t['line'] ?? null;
-        $class = $t['class'] ?? '';
-        $fn = $t['function'] ?? '';
+        $fileValue = $t['file'] ?? null;
+        $lineValue = $t['line'] ?? null;
+        $classValue = $t['class'] ?? null;
+        $functionValue = $t['function'];
 
-        $frame = ($class ? $class . '->' : '') . $fn . '()' . ($line ? ':' . $line : '');
+        $file = is_string($fileValue) ? $fileValue : null;
+        $line = is_int($lineValue) ? $lineValue : null;
+        $class = is_string($classValue) ? $classValue : '';
+        $fn = $functionValue;
+
+        $frame = ($class !== '' ? $class . '->' : '') . $fn . '()' . ($line !== null ? ':' . $line : '');
 
         if ($file) {
             $normalized = str_replace('\\', '/', $file);
@@ -341,10 +350,13 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     // اگر هیچ app frame پیدا نشد، fallback عمومی
     if (empty($stack)) {
         foreach ($exception->getTrace() as $t) {
-            $class = $t['class'] ?? '';
-            $fn = $t['function'] ?? '';
-            $line = $t['line'] ?? null;
-            $stack[] = ($class ? $class . '->' : '') . $fn . '()' . ($line ? ':' . $line : '');
+            $classValue = $t['class'] ?? null;
+            $functionValue = $t['function'];
+            $lineValue = $t['line'] ?? null;
+            $class = is_string($classValue) ? $classValue : '';
+            $fn = $functionValue;
+            $line = is_int($lineValue) ? $lineValue : null;
+            $stack[] = ($class !== '' ? $class . '->' : '') . $fn . '()' . ($line !== null ? ':' . $line : '');
             if (count($stack) >= 12) {
                 break;
             }
@@ -380,19 +392,31 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
                 $userId = $session->get('user_id');
             } catch (\Throwable $e) {}
 
+            // BUGFIX (observability): ستون‌های `level` و `context` در اسکیمای واقعی
+            // جدول error_logs وجود ندارند (مهاجرت‌های 2026_07_16_0016 و 0017 نسخه‌ی
+            // exception_class را توسعه داده‌اند). چون این درج داخل try/catch خاموش
+            // است، PDOException بلعیده می‌شد و عملاً هیچ خطایی ثبت نمی‌شد.
+            // اکنون فقط به ستون‌های موجود نگاشت می‌شود و سطح خطا در `status`
+            // و زمینه‌ی درخواست در ستون‌های اختصاصی خودشان ذخیره می‌گردد.
             $db->table('error_logs')->insert([
-                'level' => $level,
                 'message' => mb_substr($exception->getMessage(), 0, 2000),
                 'exception_class' => get_class($exception),
                 'file' => $exception->getFile(),
                 'line' => $exception->getLine(),
                 'user_id' => $userId,
-                'context' => json_encode([
-                    'url' => $_SERVER['REQUEST_URI'] ?? '',
-                    'method' => $_SERVER['REQUEST_METHOD'] ?? '',
-                    'error_code' => $errorCode,
-                    'trace_id' => $traceId
-                ], JSON_UNESCAPED_UNICODE),
+                'url' => mb_substr((string) ($_SERVER['REQUEST_URI'] ?? ''), 0, 2048),
+                'method' => mb_substr((string) ($_SERVER['REQUEST_METHOD'] ?? ''), 0, 10),
+                'ip_address' => mb_substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45) ?: null,
+                'user_agent' => (string) ($_SERVER['HTTP_USER_AGENT'] ?? '') ?: null,
+                'trace' => mb_substr(
+                    'level=' . $level
+                    . ' error_code=' . $errorCode
+                    . ' trace_id=' . $traceId . "\n"
+                    . $exception->getTraceAsString(),
+                    0,
+                    20000
+                ),
+                'status' => 'unresolved',
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
 
@@ -414,7 +438,6 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
         // خطاهای بحرانی
         if (
             $exception instanceof \Error ||
-            $exception instanceof \ParseError ||
             str_contains($message, 'SQLSTATE') ||
             str_contains($message, 'Table') && str_contains($message, "doesn't exist") ||
             str_contains($message, 'Column not found')
@@ -455,6 +478,9 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
      */
     public static function handleShutdown(): void
 {
+    if (PHP_SAPI === 'cli') {
+        return;
+    }
     $error = error_get_last();
 
     if ($error !== null && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR])) {
@@ -463,17 +489,17 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
 
         // ✅ استفاده صحیح از Logger
         try {
-            try { \Core\Container::getInstance()->make(\App\Contracts\LoggerInterface::class)->error('Fatal Error: ' . $error['message'], [
-                    'file' => $error['file'],
-                    'line' => $error['line'],
-                    'type' => $error['type'],
-                ]); } catch(\Throwable $e) {}
+            \Core\Container::getInstance()->make(\App\Contracts\LoggerInterface::class)->error('Fatal Error: ' . $error['message'], [
+                'file' => $error['file'],
+                'line' => $error['line'],
+                'type' => $error['type'],
+            ]);
         } catch (\Throwable $e) {
             self::fallbackLog('exception.fatal', [
-                'message' => $error['message'] ?? null,
-                'file' => $error['file'] ?? null,
-                'line' => $error['line'] ?? null,
-                'type' => $error['type'] ?? null,
+                'message' => $error['message'],
+                'file' => $error['file'],
+                'line' => $error['line'],
+                'type' => $error['type'],
             ]);
         }
 
@@ -481,7 +507,9 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
             ob_clean();
         }
 
-        http_response_code(500);
+        if (!headers_sent() && PHP_SAPI !== 'cli') {
+            http_response_code(500);
+        }
 
         $debug = (bool) config('app.debug', false);
         $isJson = self::isJsonRequest();
@@ -515,13 +543,15 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     /**
      * ثبت Fatal Error
      */
+    /** @param array{type: int, message: string, file: string, line: int} $error */
     private static function logFatalError(array $error): void
     {
         // M27 Fix: استفاده مستقیم از هلپر متمرکز و امن جهت ثبت خطا درون سیستم شخصی سنتری
-        $traceInfo = '⚠️ File: ' . ($error['file'] ?? 'Unknown') . ' | Line: ' . ($error['line'] ?? '0') . ' | Type: ' . ($error['type'] ?? 'Fatal');
-        $traceId = $_SERVER['HTTP_X_REQUEST_ID'] ?? $_SERVER['REQUEST_ID'] ?? 'unknown';
+        $traceInfo = '⚠️ File: ' . $error['file'] . ' | Line: ' . $error['line'] . ' | Type: ' . $error['type'];
+        // FIX-S4-3: همان گایت canonical به‌جای خواندن خام هدر کاربر
+        $traceId = self::fallbackTraceId();
         self::logToEmergencySentry(
-            'FATAL SHUTDOWN: ' . ($error['message'] ?? 'Unknown fatal shutdown event'),
+            'FATAL SHUTDOWN: ' . $error['message'],
             $traceInfo,
             'FATAL',
             'PHP_FATAL_ERROR'
@@ -534,20 +564,22 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
             $tableExists = $db->query("SHOW TABLES LIKE 'error_logs'")->fetch();
             if (!$tableExists) return;
 
+            // BUGFIX (observability): مانند بالا — نگاشت به ستون‌های واقعاً موجود.
             $db->table('error_logs')->insert([
-                'level' => 'FATAL',
-                'message' => mb_substr((string)$error['message'], 0, 2000),
-                'exception_class' => null,
-                'file' => $error['file'] ?? null,
-                'line' => $error['line'] ?? null,
+                'message' => mb_substr($error['message'], 0, 2000),
+                'exception_class' => 'PHP_FATAL_ERROR',
+                'file' => $error['file'],
+                'line' => $error['line'],
                 'user_id' => null,
-                'context' => json_encode([
-                    'file' => $error['file'] ?? null,
-                    'line' => $error['line'] ?? null,
-                    'type' => $error['type'] ?? null,
-                    'error_code' => 'PHP_FATAL_ERROR',
-                    'trace_id' => $traceId
-                ], JSON_UNESCAPED_UNICODE),
+                'url' => mb_substr((string) ($_SERVER['REQUEST_URI'] ?? ''), 0, 2048),
+                'method' => mb_substr((string) ($_SERVER['REQUEST_METHOD'] ?? ''), 0, 10),
+                'trace' => mb_substr(
+                    'level=FATAL type=' . $error['type']
+                    . ' error_code=PHP_FATAL_ERROR trace_id=' . $traceId,
+                    0,
+                    20000
+                ),
+                'status' => 'unresolved',
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
         } catch (\Throwable $e) {
@@ -560,11 +592,27 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
      */
     private static function logPerformance(): void
     {
+        // FIX-P4-12 (بخش ۱): پروب‌های SHOW فقط یک‌بار در عمر پروسس اجرا می‌شوند.
+        if (self::$performanceTableExists === null) {
+            try {
+                $db = Database::getInstance();
+                $exists = $db->query("SHOW TABLES LIKE 'performance_logs'")->fetch();
+                if ($exists) {
+                    self::$performanceTableExists = true;
+                    self::$performanceDetailedSchema = (bool) $db->query("SHOW COLUMNS FROM performance_logs LIKE 'endpoint'")->fetch();
+                } else {
+                    self::$performanceTableExists = false;
+                }
+            } catch (\Throwable $e) {
+                return; // خطای پروب — مثل قبل بی‌صدا، بدون بازپروب در هر ریکوئست
+            }
+        }
+        if (self::$performanceTableExists !== true) {
+            return;
+        }
+
         try {
             $db = Database::getInstance();
-            
-            $tableExists = $db->query("SHOW TABLES LIKE 'performance_logs'")->fetch();
-            if (!$tableExists) return;
 
             $endpoint = $_SERVER['REQUEST_URI'] ?? '/';
             $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -577,12 +625,10 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
             } catch (\Throwable $e) {}
 
             $durationMs = isset($_SERVER['REQUEST_TIME_FLOAT'])
-                ? (int)round((microtime(true) - (float)$_SERVER['REQUEST_TIME_FLOAT']) * 1000)
+                ? (int)round((microtime(true) - floatval($_SERVER['REQUEST_TIME_FLOAT'])) * 1000)
                 : null;
 
-            $supportsDetailedSchema = (bool) $db->query("SHOW COLUMNS FROM performance_logs LIKE 'endpoint'")->fetch();
-
-            if ($supportsDetailedSchema) {
+            if (self::$performanceDetailedSchema) {
                 $db->table('performance_logs')->insert([
                     'endpoint' => mb_substr($endpoint, 0, 500),
                     'method' => $method,
@@ -594,8 +640,11 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
                     'created_at' => date('Y-m-d H:i:s'),
                 ]);
             } else {
+                // FIX-P4-12 (بخش ۲): در اسکیمای legacy نام متریک باید واقعیت را
+                // بگوید — قبلاً حتی برای درخواست‌های موفق هم 'request_failure'
+                // ثبت می‌شد و دادهٔ داشبورد گمراه‌کننده بود.
                 $db->table('performance_logs')->insert([
-                    'metric' => 'request_failure',
+                    'metric' => (is_int($statusCode) && $statusCode >= 400) ? 'request_failure' : 'request',
                     'value' => $durationMs ?? 0,
                     'context' => json_encode([
                         'endpoint' => $endpoint,
@@ -616,19 +665,20 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     
     private static function maskPII(string $text): string
     {
-        // 1. Mask Emails (e.g. john.doe@example.com -> [EMAIL_MASKED])
-        $text = preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[EMAIL_MASKED]', $text);
+        $replace = static function (string $pattern, string $replacement, string $subject): string {
+            $masked = preg_replace($pattern, $replacement, $subject);
+            return is_string($masked) ? $masked : $subject;
+        };
 
-        // 2. Mask Phone Numbers (e.g. Iranian mobile numbers starting with +98 or 09)
-        $text = preg_replace('/(?:\+98|0)?9\d{9}/', '[PHONE_MASKED]', $text);
+        $text = $replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[EMAIL_MASKED]', $text);
+        $text = $replace('/(?:\+98|0)?9\d{9}/', '[PHONE_MASKED]', $text);
+        $text = $replace('/\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/', '[IP_MASKED]', $text);
 
-        // 3. Mask IPv4 Addresses
-        $text = preg_replace('/\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/', '[IP_MASKED]', $text);
-
-        // 4. Mask sensitive parameter values (e.g. password=foo, pin:1234)
-        $text = preg_replace('/(password|pass|secret|token|card_number|cvv2|cvv|pin)\s*[:=]\s*[^\s,\'\"]+/i', '$1=[MASKED]', $text);
-
-        return $text;
+        return $replace(
+            '/(password|pass|secret|token|card_number|cvv2|cvv|pin)\s*[:=]\s*[^\s,\'\"]+/i',
+            '$1=[MASKED]',
+            $text
+        );
     }
 
     /**
@@ -653,12 +703,13 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
 
     // Mask absolute paths for security
     $baseDir = realpath(__DIR__ . '/../');
-    $maskPath = function($path) use ($baseDir) {
-        if (empty($path)) {
+    $baseDir = is_string($baseDir) ? $baseDir : '';
+    $maskPath = function (string $path) use ($baseDir): string {
+        if ($path === '') {
             return $path;
         }
         $path = str_replace($baseDir, '{ROOT}', $path);
-        return preg_replace([
+        $maskedPath = preg_replace([
             '/\/home\/[^\/\s]+/',
             '/\/var\/www\/[^\/\s]+/',
             '/C:\\\\Users\\\\[^\/\s\\\\]+/i',
@@ -671,6 +722,7 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
             'C:\\\\{APP}',
             '/usr/share/{PKG}',
         ], $path);
+        return is_string($maskedPath) ? $maskedPath : $path;
     };
 
     $displayFile = $maskPath($file);
@@ -720,6 +772,10 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     /**
      * [MED-01] پاکسازی داده‌های حساس از خروجی خطا
      */
+    /**
+     * @param array<string, mixed> $error
+     * @return array<string, mixed>
+     */
     private static function sanitizeErrorData(array $error): array
     {
         $sensitiveKeys = [
@@ -728,6 +784,7 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
         ];
 
         $baseDir = realpath(__DIR__ . '/../');
+        $baseDir = is_string($baseDir) ? $baseDir : '';
 
         $walk = function (&$item, $key) use ($sensitiveKeys, $baseDir) {
             // Mask paths
@@ -737,7 +794,7 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
 
             // Mask sensitive values
             foreach ($sensitiveKeys as $sKey) {
-                if (is_string($key) && str_contains(strtoupper($key), $sKey)) {
+                if (is_string($key) && str_contains(strtoupper((string)$key), $sKey)) {
                     $item = '********';
                 }
             }
@@ -802,7 +859,7 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     private static function renderJsonError(\Throwable $exception): void
     {
         $payload = self::getJsonPayloadForException($exception);
-        http_response_code($payload['code'] ?? 500);
+        http_response_code($payload['code']);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
         exit;
@@ -811,6 +868,7 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
     /**
      * دریافت ساختار استاندارد خطا بدون بستن پروسه (برای Middleware)
      */
+    /** @return ErrorPayload */
     public static function getJsonPayloadForException(\Throwable $exception): array
     {
         // H26 Fix: پیاده‌سازی تور نجات سراسری برای جلوگیری از کرش‌های بازگشتی (Circular Crash Loop)
@@ -859,16 +917,76 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
                     $exception->getMessage() ?: 'نشست کاربری نامعتبر یا منقضی شده است'
                 );
             } elseif ($exception instanceof \App\Exceptions\PaymentGatewayException) {
-                $code = $exception->getCode() ?: 500;
+                $exceptionCode = $exception->getCode();
+                $statusCode = $exceptionCode >= 400 && $exceptionCode <= 599 ? $exceptionCode : 500;
+                // FIX-MODULE1-H4: پیام خام provider (شامل authority/transaction id و
+                // پاسخ gateway) هرگز به کلاینت نمی‌رود — همان قرارداد شاخهٔ
+                // ExternalServiceException. پیام کامل فقط در debug و در لاگ داخلیِ
+                // handle() (exception.unhandled) ثبت می‌شود.
+                $debug = (bool) config('app.debug', false);
                 $contract = new \App\Contracts\ErrorContract(
-                    $code,
+                    $statusCode,
                     'PAYMENT_GATEWAY_ERROR',
-                    $exception->getMessage() ?: 'خطا در ارتباط با درگاه پرداخت'
+                    ($debug && $exception->getMessage() !== '')
+                        ? $exception->getMessage()
+                        : 'خطا در پردازش پرداخت؛ لطفاً کمی بعد دوباره تلاش کنید'
                 );
-                if ($exception instanceof \App\Exceptions\PaymentVerificationException && $exception->getDetails()) {
-                    $contract = $contract->withDetails($exception->getDetails());
+                // FIX-MODULE1-H4: جزئیات فقط از allowlist نوع‌دار و غیرمحرمانه؛
+                // هر کلید دیگری (پاسخ خام provider، authority، …) حذف می‌شود.
+                if ($exception instanceof \App\Exceptions\PaymentVerificationException) {
+                    $publicDetails = self::sanitizePublicPaymentDetails($exception->getDetails());
+                    if ($publicDetails !== []) {
+                        $contract = $contract->withDetails($publicDetails);
+                    }
                 }
-            } elseif ($exception instanceof \DomainException) {
+            } elseif ($exception instanceof \Core\Exceptions\PayloadTooLargeException) {
+                // CORE-021: در core/Request.php پرتاب می‌شود و هرگز catch نمی‌شود.
+                // این خطای کاربر است (بدنه‌ی بیش از حد بزرگ) نه خرابی سرور.
+                $contract = new \App\Contracts\ErrorContract(
+                    413,
+                    'PAYLOAD_TOO_LARGE',
+                    'حجم داده‌ی ارسالی بیش از حد مجاز است'
+                );
+            } elseif ($exception instanceof \Core\Exceptions\CircuitBreakerOpenException) {
+                // مدار باز = سرویس موقتاً در دسترس نیست؛ کلاینت می‌تواند بعداً تلاش کند.
+                $contract = new \App\Contracts\ErrorContract(
+                    503,
+                    'SERVICE_UNAVAILABLE',
+                    'سرویس موقتاً در دسترس نیست؛ لطفاً کمی بعد تلاش کنید'
+                );
+            } elseif ($exception instanceof \Core\Exceptions\RateLimitedFailure) {
+                // سقف نرخ سمت provider — همان 429 که خود exception حمل می‌کند.
+                $contract = new \App\Contracts\ErrorContract(
+                    429,
+                    'RATE_LIMITED',
+                    'محدودیت نرخ درخواست سرویس بیرونی؛ لطفاً کمی بعد تلاش کنید'
+                );
+            } elseif ($exception instanceof \Core\Exceptions\ProviderUnavailable
+                || $exception instanceof \Core\Exceptions\TransientException) {
+                // خطای گذرا یا عدم دسترس‌بودن provider → 503 (تلاش مجدد منطقی است).
+                $contract = new \App\Contracts\ErrorContract(
+                    503,
+                    'SERVICE_UNAVAILABLE',
+                    'سرویس موقتاً در دسترس نیست؛ لطفاً کمی بعد تلاش کنید'
+                );
+            } elseif ($exception instanceof \Core\Exceptions\ExternalServiceException) {
+                // شکست سرویس بیرونی (شامل PermanentFailure) خطای دروازه است نه
+                // خطای داخلی ما. پیام خام هرگز افشا نمی‌شود مگر در حالت debug،
+                // چون ممکن است شامل کلید/پاسخ خام provider باشد.
+                $contract = new \App\Contracts\ErrorContract(
+                    502,
+                    'EXTERNAL_SERVICE_ERROR',
+                    ((bool) config('app.debug', false) && $exception->getMessage() !== '')
+                        ? $exception->getMessage()
+                        : 'خطا در ارتباط با سرویس بیرونی'
+                );
+            } elseif ($exception instanceof \Core\Exceptions\DomainException || $exception instanceof \DomainException) {
+                // FIX-P4-5: قبلاً فقط \DomainException سراسری چک می‌شد؛ کلاسِ Core\Exceptions\DomainException
+                // از RuntimeException مشتق است (نه \DomainException) و در production هیچ
+                // throw سراسری وجود نداشت — شاخهٔ DOMAIN_LOGIC_ERROR در عمل مرده بود و
+                // DomainExceptionهای Core به شاخهٔ عمومی BusinessException می‌افتادند.
+                // اکنون هر دو تکسونومی (تایپ‌دار Core + سراسری SPL) به همین معناشناسی
+                // 400/DOMAIN_LOGIC_ERROR نگاشت می‌شوند.
                 $contract = \App\Contracts\ErrorContract::internalError(
                     $exception->getMessage() ?: 'خطای عملیاتی نامعتبر'
                 );
@@ -880,9 +998,29 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
                     $exception->getMessage() ?: 'خطای پردازش درخواست'
                 );
             } elseif ($exception instanceof \Core\Exceptions\BusinessException) {
-                $contract = \App\Contracts\ErrorContract::internalError(
+                // BUGFIX: خطای بیزینسی یک نقض قانون کسب‌وکار است (خطای سمت کاربر)،
+                // نه خرابی سرور. نگاشت آن به 500 باعث می‌شد پیام‌های کاربرپسندی مانند
+                // «مبلغ برداشت نامعتبر است» به‌صورت «خطای سرور» به کاربر نمایش داده شود
+                // و همچنین این خطاها به‌اشتباه در مانیتورینگ به‌عنوان خطای 5xx ثبت شوند.
+                // اگر خودِ exception کد HTTP معتبری (4xx/5xx) داشته باشد همان محترم شمرده
+                // می‌شود، در غیر این صورت 422 (Unprocessable Entity) پیش‌فرض است.
+                $exceptionCode = $exception->getCode();
+                $statusCode = (is_int($exceptionCode) && $exceptionCode >= 400 && $exceptionCode <= 599)
+                    ? $exceptionCode
+                    : 422;
+
+                $contract = new \App\Contracts\ErrorContract(
+                    $statusCode,
+                    'BUSINESS_RULE_ERROR',
                     $exception->getMessage() ?: 'خطای بیزینسی'
                 );
+
+                // خطاهای فیلدمحور (در صورت وجود) حفظ می‌شوند تا فرانت‌اند بتواند
+                // آن‌ها را کنار فیلد مربوطه نمایش دهد.
+                $businessErrors = $exception->getErrors();
+                if ($businessErrors !== []) {
+                    $contract = $contract->withFieldErrors($businessErrors);
+                }
             }
 
             return $contract->toArray();
@@ -893,38 +1031,85 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
             $statusCode = 500;
             $message = 'خطای ناشناخته سیستمی';
             $errors = [];
+            $errorCode = 'INTERNAL_ERROR';
 
             if ($exception instanceof \Core\Exceptions\ValidationException) {
                 $statusCode = 422;
                 $message = 'اعتبارسنجی داده‌ها شکست خورد';
                 $errors = $exception->getErrors();
+                $errorCode = 'VALIDATION_ERROR';
             } elseif ($exception instanceof \Core\Exceptions\UnauthorizedException) {
                 $statusCode = 401;
                 $message = $exception->getMessage() ?: 'احراز هویت لازم است';
+                $errorCode = 'UNAUTHORIZED';
             } elseif ($exception instanceof \Core\Exceptions\SecurityException) {
                 $statusCode = 403;
                 $message = $exception->getMessage() ?: ($exception instanceof \Core\Exceptions\FraudDetectedException ? 'فعالیت مشکوک شناسایی شد' : 'بررسی امنیتی ناموفق');
+                $errorCode = $exception instanceof \Core\Exceptions\FraudDetectedException ? 'FRAUD_DETECTED' : 'FORBIDDEN';
             } elseif ($exception instanceof \Core\Exceptions\NotFoundException) {
                 $statusCode = 404;
                 $message = $exception->getMessage() ?: 'آدرس یا منبع یافت نشد';
+                $errorCode = 'NOT_FOUND';
             } elseif ($exception instanceof \Core\Exceptions\InsufficientBalanceException) {
                 $statusCode = 400;
                 $message = $exception->getMessage() ?: 'موجودی حساب کافی نیست';
+                $errorCode = 'INSUFFICIENT_FUNDS';
             } elseif ($exception instanceof \Core\Exceptions\RateLimitExceededException) {
                 $statusCode = 429;
                 $message = $exception->getMessage() ?: 'تعداد درخواست‌ها بیش از حد مجاز است';
+                $errorCode = 'RATE_LIMITED';
             } elseif ($exception instanceof \Core\Exceptions\InvalidStateException) {
                 $statusCode = 409;
                 $message = $exception->getMessage() ?: 'وضعیت درخواست نامعتبر است';
+                $errorCode = 'CONFLICT';
             } elseif ($exception instanceof \App\Exceptions\SessionException) {
                 $statusCode = 419;
                 $message = $exception->getMessage() ?: 'نشست کاربری نامعتبر یا منقضی شده است';
+                $errorCode = 'SESSION_ERROR';
             } elseif ($exception instanceof \App\Exceptions\PaymentGatewayException) {
-                $statusCode = $exception->getCode() ?: 500;
-                $message = $exception->getMessage() ?: 'خطا در ارتباط با درگاه پرداخت';
-            } elseif ($exception instanceof \DomainException) {
+                $exceptionCode = $exception->getCode();
+                $statusCode = $exceptionCode >= 400 && $exceptionCode <= 599 ? $exceptionCode : 500;
+                // FIX-MODULE1-H4: هم‌راستا با مسیر قرارداد خطا — پیام خام provider
+                // فقط در debug؛ در production پیام عمومی ثابت.
+                $debug = (bool) config('app.debug', false);
+                $message = ($debug && $exception->getMessage() !== '')
+                    ? $exception->getMessage()
+                    : 'خطا در پردازش پرداخت؛ لطفاً کمی بعد دوباره تلاش کنید';
+                $errorCode = 'PAYMENT_GATEWAY_ERROR';
+            } elseif ($exception instanceof \Core\Exceptions\PayloadTooLargeException) {
+                $statusCode = 413;
+                $message = 'حجم داده‌ی ارسالی بیش از حد مجاز است';
+                $errorCode = 'PAYLOAD_TOO_LARGE';
+            } elseif ($exception instanceof \Core\Exceptions\CircuitBreakerOpenException) {
+                $statusCode = 503;
+                $message = 'سرویس موقتاً در دسترس نیست؛ لطفاً کمی بعد تلاش کنید';
+                $errorCode = 'SERVICE_UNAVAILABLE';
+            } elseif ($exception instanceof \Core\Exceptions\RateLimitedFailure) {
+                $statusCode = 429;
+                $message = 'محدودیت نرخ درخواست سرویس بیرونی؛ لطفاً کمی بعد تلاش کنید';
+                $errorCode = 'RATE_LIMITED';
+            } elseif ($exception instanceof \Core\Exceptions\ProviderUnavailable
+                || $exception instanceof \Core\Exceptions\TransientException) {
+                $statusCode = 503;
+                $message = 'سرویس موقتاً در دسترس نیست؛ لطفاً کمی بعد تلاش کنید';
+                $errorCode = 'SERVICE_UNAVAILABLE';
+            } elseif ($exception instanceof \Core\Exceptions\ExternalServiceException) {
+                $statusCode = 502;
+                $message = 'خطا در ارتباط با سرویس بیرونی';
+                $errorCode = 'EXTERNAL_SERVICE_ERROR';
+            } elseif ($exception instanceof \Core\Exceptions\DomainException || $exception instanceof \DomainException) {
+                // FIX-P4-5: هم‌راستا با شاخهٔ قرارداد خطا — هر دو کلاس (Core و سراسری)
                 $statusCode = 400;
                 $message = $exception->getMessage() ?: 'خطای پردازش درخواست';
+                $errorCode = 'DOMAIN_LOGIC_ERROR';
+            } elseif ($exception instanceof \Core\Exceptions\BusinessException) {
+                // هم‌راستا با مسیر اصلی: نقض قانون کسب‌وکار خطای سرور نیست.
+                $exceptionCode = $exception->getCode();
+                $statusCode = (is_int($exceptionCode) && $exceptionCode >= 400 && $exceptionCode <= 599)
+                    ? $exceptionCode
+                    : 422;
+                $message = $exception->getMessage() ?: 'خطای بیزینسی';
+                $errorCode = 'BUSINESS_RULE_ERROR';
             } else {
                 $debug = (bool) config('app.debug', false);
                 $message = $debug 
@@ -933,11 +1118,61 @@ private static function extractAppOriginFromTrace(\Throwable $exception): array
             }
 
             return [
-                'success' => false,
-                'message' => $message,
-                'errors'  => $errors,
-                'code'    => $statusCode
+                'success'    => false,
+                'message'    => $message,
+                'errors'     => $errors,
+                'error_code' => $errorCode,
+                'code'       => $statusCode,
+                'meta'       => [
+                    'trace_id' => self::fallbackTraceId(),
+                    'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
+                ],
             ];
         }
+    }
+
+    /**
+     * FIX-MODULE1-H4: allowlist نوع‌دار جزئیات عمومیِ PaymentVerificationException.
+     * فقط کلیدهای غیرمحرمانهٔ مصوب به کلاینت می‌رسند؛ باقی (پاسخ خام provider،
+     * authority، شناسه‌های فنی و …) فقط در لاگ داخلی می‌مانند.
+     *
+     * @param array<string, mixed>|null $details
+     * @return array<string, int|string>
+     */
+    private static function sanitizePublicPaymentDetails(?array $details): array
+    {
+        if (!$details) {
+            return [];
+        }
+
+        $public = [];
+
+        // http_code: وضعیت HTTP provider — عددی و غیرمحرمانه (تنها کلید مصوب فعلی).
+        if (isset($details['http_code']) && is_numeric($details['http_code'])) {
+            $public['http_code'] = (int) $details['http_code'];
+        }
+
+        return $public;
+    }
+
+    /** @return non-empty-string */
+    private static function fallbackTraceId(): string
+    {
+        foreach (['HTTP_X_REQUEST_ID', 'REQUEST_ID'] as $key) {
+            $candidate = $_SERVER[$key] ?? null;
+            if (!is_string($candidate)) {
+                continue;
+            }
+
+            $candidate = trim($candidate);
+            // FIX-S4-3: هم‌راستاسازی الگو با get_trace_context/Logger::enrich —
+            // افزودن «_» (پذیرش شناسه‌های داخلی REQ_… که قبلاً به‌اشتباه رد و
+            // همبستگی درخواست از دست می‌رفت) و یکسان‌سازی کلاس کاراکترها.
+            if ($candidate !== '' && preg_match('/^[\w.\-:]{1,128}$/', $candidate) === 1) {
+                return $candidate;
+            }
+        }
+
+        return uniqid('req-', true);
     }
 }

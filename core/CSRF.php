@@ -8,13 +8,21 @@ namespace Core;
  */
 class CSRF
 {
+    /**
+     * FIX-M2M15 (گزارش ماژول ۲، M15): نام توکن CSRF کانونیک و مرکزی.
+     * قبلاً csrf_helper از config('csrf.token_name') می‌خواند و verifier فقط
+     * '_csrf_token' هاردکد را می‌پذیرفت — تغییر config فرم‌های تولیدشده را
+     * غیرقابل‌پذیرش می‌کرد (availability bug). قرارداد: همیشه این ثابت.
+     */
+    public const TOKEN_NAME = '_csrf_token';
     private Session $session;
     private Request $request;
+    private UrlGenerator $urlGenerator;
 
-    public function __construct(Session $session, Request $request)
-    {
+    public function __construct(Session $session, Request $request, UrlGenerator $urlGenerator) {
         $this->session = $session;
         $this->request = $request;
+        $this->urlGenerator = $urlGenerator;
     }
 
     public function generateToken(): string
@@ -22,7 +30,8 @@ class CSRF
         if (!$this->session->has('_csrf_token')) {
             $this->session->set('_csrf_token', bin2hex(random_bytes(32)));
         }
-        return $this->session->get('_csrf_token');
+        $token = $this->session->get('_csrf_token');
+        return is_string($token) ? $token : '';
     }
 
     // CORE-036: Action-specific CSRF tokens for enhanced security on destructive actions
@@ -32,7 +41,8 @@ class CSRF
         if (!$this->session->has($key)) {
             $this->session->set($key, bin2hex(random_bytes(32)));
         }
-        return $this->session->get($key);
+        $token = $this->session->get($key);
+        return is_string($token) ? $token : '';
     }
 
     public function verifyTokenFor(string $action, ?string $token): bool
@@ -42,7 +52,16 @@ class CSRF
         if (!$sessionToken || !$token) {
             return false;
         }
-        $isValid = hash_equals($sessionToken, $token);
+        // FIX-S1-1: توکن‌های اکشن‌محور (CORE-036) مخصوص «اقدامات مخرب» هستند؛
+        // بنابراین همان گایت Origin/Referer (MED-04) که verify() دارد را نیز
+        // باید عبور کنند. پیش از این، این مسیر بدون بررسی Origin بود و هرگاه
+        // فراخوانی‌پذیر می‌شد، لایهٔ دفاع دوم روی مسیرهای تخریبی غایب بود.
+        // در CLI همیشه true و در محیط غیر production با Origin خالی عبور
+        // می‌کند، پس رفتار تست‌ها و CLI تغییر نمی‌کند.
+        if (!$this->validateOrigin()) {
+            return false;
+        }
+        $isValid = hash_equals(str_value($sessionToken), str_value($token));
         if ($isValid) {
             $this->session->remove($key); // One-time usage
         }
@@ -51,7 +70,8 @@ class CSRF
 
     public function getToken(): ?string
     {
-        return $this->session->get('_csrf_token');
+        $token = $this->session->get('_csrf_token');
+        return is_string($token) ? $token : '';
     }
 
     public function verify(?string $token): bool
@@ -72,37 +92,36 @@ class CSRF
      */
     private function validateOrigin(): bool
     {
-        $appUrl = config('app.url');
-        if (!$appUrl || !filter_var($appUrl, FILTER_VALIDATE_URL)) {
-            return false; // Fail closed if application URL is missing or invalid
-        }
+        if (PHP_SAPI === 'cli') return true;
+        $appOrigin = strtolower($this->urlGenerator->origin());
 
-        $origin = $this->request->header('Origin');
-        $referer = $this->request->header('Referer');
+        $origin = str_value($this->request->header('Origin'));
+        $referer = str_value($this->request->header('Referer'));
         
-        // Enforce Origin/Referer presence in production to prevent bypasses
-        if (config('app.env') === 'production' && !$origin && !$referer) {
-            $appHost = parse_url($appUrl, PHP_URL_HOST);
-            if (in_array($appHost, ['localhost', '127.0.0.1'], true)) {
-                return true; // Local development may not always send Origin/Referer reliably.
-            }
+        if (config('app.env') === 'production' && $origin === '' && $referer === '') {
             return false;
         }
 
-        // Parse host from app.url
-        $appHost = parse_url($appUrl, PHP_URL_HOST);
-
-        if ($origin) {
-            $originHost = parse_url($origin, PHP_URL_HOST);
-            if ($originHost !== $appHost) return false;
+        if ($origin !== '' && $this->originOf($origin) !== $appOrigin) {
+            return false;
+        }
+        if ($referer !== '' && $this->originOf($referer) !== $appOrigin) {
+            return false;
         }
 
-        if ($referer) {
-            $refererHost = parse_url($referer, PHP_URL_HOST);
-            if ($refererHost !== $appHost) return false;
-        }
-        
         return true;
+    }
+
+    private function originOf(string $url): ?string
+    {
+        $scheme = parse_url($url, PHP_URL_SCHEME);
+        $host = parse_url($url, PHP_URL_HOST);
+        $port = parse_url($url, PHP_URL_PORT);
+        if (!is_string($scheme) || !is_string($host)) {
+            return null;
+        }
+
+        return strtolower($scheme . '://' . $host . (is_int($port) ? ':' . $port : ''));
     }
 
     public function check(): bool
@@ -110,15 +129,14 @@ class CSRF
         if (!in_array($this->request->method(), ['POST', 'PUT', 'DELETE', 'PATCH'], true)) {
             return true;
         }
-        $tokenName = config('csrf.token_name') ?? '_token';
-        // M16 Fix: پشتیبانی کامل از هدرهای کلاینت‌های Vue.js و Axios با چک کردن X-XSRF-TOKEN به عنوان جایگزین
-        $token = $this->request->input($tokenName)
-                 ?? $this->request->header('X-CSRF-TOKEN')
-                 ?? $this->request->header('X-XSRF-TOKEN')
-                 // BACKWARD-COMPAT: Some legacy forms still use _token or csrf_token names.
-                 ?? $this->request->input('_token')
-                 ?? $this->request->input('csrf_token');
-        return $this->verify($token);
+        // Canonical project-wide contract: _csrf_token or X-CSRF-Token only.
+        // Legacy names are deliberately rejected so new callers cannot silently
+        // reintroduce a second CSRF protocol.
+        $token = $this->request->input('_csrf_token');
+        if (!is_string($token) || $token === '') {
+            $token = $this->request->header('X-CSRF-Token');
+        }
+        return $this->verify(is_string($token) ? $token : null);
     }
 
     public function validate(): void

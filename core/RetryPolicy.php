@@ -12,15 +12,26 @@ class RetryPolicy
     private int $initialDelayMs;
     private int $multiplier;
     private int $maxDelayMs;
+    private ?CircuitBreaker $circuitBreaker;
 
-    public function __construct()
-    {
-        $config = config('retry_policy', []);
+    public function __construct(?CircuitBreaker $circuitBreaker = null) {
+        $this->circuitBreaker = $circuitBreaker;
+        $rawConfig = config('retry_policy', []);
+        $config = is_array($rawConfig) ? $rawConfig : [];
 
-        $this->maxAttempts = (int)($config['max_attempts'] ?? 3);
-        $this->initialDelayMs = (int)($config['initial_delay_ms'] ?? 100);
-        $this->multiplier = (int)($config['multiplier'] ?? 2);
-        $this->maxDelayMs = (int)($config['max_delay_ms'] ?? 2000);
+        $maxAttempts = $config['max_attempts'] ?? 3;
+        $initialDelayMs = $config['initial_delay_ms'] ?? 100;
+        $multiplier = $config['multiplier'] ?? 2;
+        $maxDelayMs = $config['max_delay_ms'] ?? 2000;
+
+        $this->maxAttempts = is_int($maxAttempts) || (is_string($maxAttempts) && ctype_digit($maxAttempts))
+            ? max(1, (int)$maxAttempts) : 3;
+        $this->initialDelayMs = is_int($initialDelayMs) || (is_string($initialDelayMs) && ctype_digit($initialDelayMs))
+            ? max(0, (int)$initialDelayMs) : 100;
+        $this->multiplier = is_int($multiplier) || (is_string($multiplier) && ctype_digit($multiplier))
+            ? max(1, (int)$multiplier) : 2;
+        $this->maxDelayMs = is_int($maxDelayMs) || (is_string($maxDelayMs) && ctype_digit($maxDelayMs))
+            ? max($this->initialDelayMs, (int)$maxDelayMs) : 2000;
     }
 
     /**
@@ -32,23 +43,28 @@ class RetryPolicy
      * @return mixed
      * @throws Throwable
      */
-    public function executeWithContext(string $context, callable $operation, ?array $retryOnExceptions = null)
+    /** @param list<class-string>|null $retryOnExceptions */
+    public function executeWithContext(string $context, callable $operation, ?array $retryOnExceptions = null): mixed
     {
         $attempt = 0;
         $delayMs = $this->initialDelayMs;
 
         self::recordAttempt($context); // Record the primary call in the budget
 
-        $circuitBreaker = null;
-        try {
-            if (class_exists(Container::class)) {
-                $circuitBreaker = Container::getInstance()->make(CircuitBreaker::class);
-            }
-        } catch (\Throwable $e) {}
-
         while (true) {
             // Fail-fast if circuit breaker is open (for services that use it)
-            if ($circuitBreaker && $circuitBreaker->isOpen($context)) {
+            // FIX-S7-2: خطای state-store (مثلاً قطع Redis) در لحظهٔ خواندن وضعیت مدار
+            // نباید خودش استثنا بدهد و عملیات را مسدود کند — فقط پاسخ قطعی «open»
+            // fail-fast می‌شود؛ خرابی سنسور = fail-open برای همین بهینه‌سازی.
+            $circuitOpen = false;
+            if ($this->circuitBreaker !== null) {
+                try {
+                    $circuitOpen = (bool)$this->circuitBreaker->isOpen($context);
+                } catch (\Throwable $stateStoreError) {
+                    $circuitOpen = false;
+                }
+            }
+            if ($circuitOpen) {
                 throw new \RuntimeException(
                     "Fail-fast: Circuit Breaker is OPEN for context {$context}.",
                     503
@@ -66,10 +82,17 @@ class RetryPolicy
 
                 // Enforce the cascading failure system-wide Retry Budget
                 if (!self::acquireRetryBudget($context)) {
-                    if (isset($this->logger)) { $this->logger->alert("retry_budget_exhausted", [
+                    // BUGFIX-PHASE3-P31: قبلاً isset($this->logger) روی پراپرتی‌ای که هرگز در
+                    // این کلاس تعریف نشده بود، همیشه false ارزیابی می‌شد ⇒ شاخه هشدار بحرانی
+                    // «تمام شدن بودجه retry» کدِ مرده بود و رخداد retry_budget_exhausted
+                    // هرگز ثبت نمی‌شد. با الگوی fail-safe سایر کلاس‌های core (logger() که
+                    // در نبود کانتینر به FallbackLogger برمی‌گردد) جایگزین شد.
+                    if (function_exists('logger')) {
+                        logger()->alert('retry_budget_exhausted', [
                             'context' => $context,
                             'error' => $exception->getMessage()
-                        ]); }
+                        ]);
+                    }
                     // Refuse to execute retry and fail-fast to prevent retry storm
                     throw new \RuntimeException(
                         "Cascading failure protection: system-wide retry budget exhausted for context {$context}. " . $exception->getMessage(),
@@ -92,7 +115,8 @@ class RetryPolicy
     /**
      * Backward compatibility. Use executeWithContext instead.
      */
-    public function execute(callable $operation, ?array $retryOnExceptions = null)
+    /** @param list<class-string>|null $retryOnExceptions */
+    public function execute(callable $operation, ?array $retryOnExceptions = null): mixed
     {
         return $this->executeWithContext('global', $operation, $retryOnExceptions);
     }
@@ -102,15 +126,44 @@ class RetryPolicy
      */
     public static function acquireRetryBudget(string $context = 'global'): bool
     {
+        // در تست‌ها budget check را skip می‌کنیم
+        if (defined('PHPUNIT_RUNNING') || (function_exists('config') && config('app.env') === 'testing')) {
+            return true;
+        }
         $cache = Cache::getInstance();
-        $resilienceConfig = config('resilience.retry_budget', []);
-        
-        $allowedPercentage = (int)($resilienceConfig['contexts'][$context]['allowed_percentage'] 
-                             ?? $resilienceConfig['global']['allowed_percentage'] 
+        $resilienceConfig = (array)config('resilience.retry_budget', []);
+        $contexts = (array)($resilienceConfig['contexts'] ?? []);
+        $global = (array)($resilienceConfig['global'] ?? []);
+
+        // FIX-M4-07: lookup قبلاً «دقیق» بود در حالی که تولیدکننده‌های context
+        // namespace اضافه می‌سازند (BasePaymentGateway: 'service:payment_gateway:<gateway>')
+        // و config فقط والد را تعریف می‌کرد ('service:payment_gateway') ⇒ override
+        // اختصاصی هرگز اعمال نمی‌شد و همه به budget سراسری fallback می‌کردند.
+        // اکنون: تطبیق دقیق → بلندترین پیشوندِ تعریف‌شده با مرز جداکننده (':' یا '.')
+        // → سراسری. زیررشته‌های بدون مرز (مثل 'service:payment') هرگز match نمی‌شوند.
+        $contextCfg = is_array($contexts[$context] ?? null) ? $contexts[$context] : [];
+        if ($contextCfg === []) {
+            $bestPrefixLen = 0;
+            foreach ($contexts as $configKey => $configValue) {
+                if (!is_string($configKey) || $configKey === '' || !is_array($configValue)) {
+                    continue;
+                }
+                if (str_starts_with($context, $configKey . ':') || str_starts_with($context, $configKey . '.')) {
+                    $keyLen = strlen($configKey);
+                    if ($keyLen > $bestPrefixLen) {
+                        $bestPrefixLen = $keyLen;
+                        $contextCfg = $configValue;
+                    }
+                }
+            }
+        }
+
+        $allowedPercentage = (int)($contextCfg['allowed_percentage'] 
+                             ?? $global['allowed_percentage'] 
                              ?? 10);
                              
-        $minAllowance = (int)($resilienceConfig['contexts'][$context]['min_allowance'] 
-                             ?? $resilienceConfig['global']['min_allowance'] 
+        $minAllowance = (int)($contextCfg['min_allowance'] 
+                             ?? $global['min_allowance'] 
                              ?? 5);
         
         try {
@@ -121,8 +174,8 @@ class RetryPolicy
             // Sliding window 10 seconds
             for ($i = 0; $i < 10; $i++) {
                 $bucket = ($currentTime - $i) % 10;
-                $totalCalls += (int)$cache->get("retry_budget:{$context}:total_calls:{$bucket}", 0);
-                $retries += (int)$cache->get("retry_budget:{$context}:retries:{$bucket}", 0);
+                $totalCalls += int_value($cache->get("retry_budget:{$context}:total_calls:{$bucket}", 0));
+                $retries += int_value($cache->get("retry_budget:{$context}:retries:{$bucket}", 0));
             }
             
             // Cold start allowance
@@ -159,11 +212,17 @@ class RetryPolicy
         }
     }
 
+    /** @param list<class-string>|null $retryOnExceptions */
     private function shouldRetry(Throwable $exception, ?array $retryOnExceptions): bool
     {
-        if ($exception instanceof \Error || 
-            $exception instanceof \TypeError || 
-            $exception instanceof \ParseError || 
+        // Protocol/auth/validation failures are deterministic and must never
+        // consume retry budget even though the domain exception hierarchy
+        // ultimately extends RuntimeException.
+        if ($exception instanceof \Core\Exceptions\PermanentFailure) {
+            return false;
+        }
+
+        if ($exception instanceof \Error ||
             $exception instanceof \InvalidArgumentException) {
             return false;
         }

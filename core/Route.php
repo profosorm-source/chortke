@@ -5,12 +5,12 @@ namespace Core;
 class Route
 {
     private string $uri;
-    private $action; // ✅ بدون Type Declaration
+    private mixed $action; // ✅ بدون Type Declaration
+    /** @var list<string> */
     private array $middleware = [];
     private ?string $name = null;
 
-    public function __construct(string $uri, $action)
-    {
+    public function __construct(string $uri, mixed $action) {
         $this->uri = $uri;
         $this->action = $action;
     }
@@ -35,6 +35,7 @@ class Route
     /**
      * افزودن Middleware به Route
      */
+    /** @param string|list<string> $middleware */
     public function middleware(string|array $middleware): self
     {
         if (is_string($middleware)) {
@@ -49,6 +50,7 @@ class Route
     /**
      * دریافت Middleware‌ها
      */
+    /** @return list<string> */
     public function getMiddleware(): array
     {
         return $this->middleware;
@@ -65,7 +67,7 @@ class Route
     /**
      * دریافت Action
      */
-    public function getAction()
+    public function getAction(): mixed
     {
         return $this->action;
     }

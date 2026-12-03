@@ -8,7 +8,7 @@ namespace Core;
  */
 class Schema
 {
-    private static $db;
+    private static ?\Core\Database $db = null;
 
     /**
      * H24 Fix: ولیدیشن نام جدول برای محافظت کامل در برابر SQL Injectionهای پویا
@@ -23,7 +23,7 @@ class Schema
     /**
      * ایجاد جدول
      */
-    public static function create($table, callable $callback)
+    public static function create(string $table, callable $callback): void
     {
         self::validateTable($table);
         self::$db = Database::getInstance();
@@ -55,21 +55,27 @@ class Schema
     /**
      * بررسی وجود جدول
      */
-    public static function hasTable($table)
+    public static function hasTable(string $table): bool
     {
         self::validateTable($table);
         self::$db = Database::getInstance();
-        
+
+        // BUGFIX-PHASE2-P2AF7: در LIKE، underscore با «هر کاراکتر» match
+        // می‌شود؛ یعنی hasTable('user_settings') می‌توانست جدول
+        // 'userXsettings' را هم مثبت اعلام کند (false-positive). underscore
+        // باید escape شود؛ escape character پیش‌فرض LIKE در MySQL/MariaDB
+        // کاراکتر \ است. (% و \ توسط validateTable از قبل رد شده‌اند.)
+        $pattern = str_replace('_', '\\_', $table);
         $sql = "SHOW TABLES LIKE ?";
-        $result = self::$db->select($sql, [$table]);
-        
+        $result = self::$db->select($sql, [$pattern]);
+
         return !empty($result);
     }
 
     /**
      * حذف جدول
      */
-    public static function drop($table)
+    public static function drop(string $table): void
     {
         self::validateTable($table);
         self::$db = Database::getInstance();
@@ -99,7 +105,7 @@ class Schema
     /**
      * ویرایش جدول
      */
-    public static function table($table, callable $callback)
+    public static function table(string $table, callable $callback): void
     {
         self::validateTable($table);
         self::$db = Database::getInstance();

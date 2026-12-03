@@ -8,13 +8,35 @@ use Core\Strategies\FixedWindowStrategy;
 use Core\Strategies\TokenBucketStrategy;
 use Core\Strategies\SlidingWindowStrategy;
 use App\Contracts\RateLimiterInterface;
-use App\Services\AntiFraud\RateLimitingService;
 use Core\Logger;
 
 /**
  * RateLimiter - نسخه بهبود یافته فاز ۵ (Section 8.8)
  *
- * تغییرات:
+ * ═══════════════════════════════════════════════════════════════════
+ * 📏 قرارداد واحد زمان (FIX-8a — ۲۰۲۶-۰۹) — «دقیقه» است، نه ثانیه!
+ * ═══════════════════════════════════════════════════════════════════
+ * پارامتر سوم attempt() و incrementAttempts() و پارامتر decay در هر سه
+ * Strategy ««دقیقه»» است (decayMinutes × 60 = TTL ثانیه در Redis).
+ *
+ *   ✅ attempt('k', 3, 60)   → ۳ تلاش در ۱ ساعت
+ *   ✅ attempt('k', 5, 1)    → ۵ تلاش در ۱ دقیقه
+ *   ❌ attempt('k', 3, 3600) → ۳ تلاش در ۶۰ ساعت! (بایاس رایج — ثانیه‌پنداری)
+ *
+ * پنجره‌های ثانیه‌محور را به دقیقه تبدیل کنید:
+ *   RateLimitPolicy::forWindowSeconds الگوست: max(1, ceil($seconds / 60)).
+ * throttle() خودش ثانیه می‌گیرد و درونی به دقیقه تبدیل می‌کند.
+ *
+ * دیگر قراردادهای این کلاس:
+ *   - availableIn()/ttl → «ثانیه»ی باقی‌مانده (برای هدر Retry-After).
+ *   - maxAttempts → تعداد مجاز در پنجره.
+ *   - $failClosed (پیش‌فرض true) → شکست زیرین = رد درخواست (امنیت اول).
+ *
+ * سازگاری با config/rate_limits.php (کلیدهای decay_minutes) و
+ * RateLimitStrategy (امضای decayMinutes) الزامی است — هر فراخوان جدید
+ * باید با همین واحد نوشته شود. رفرنس فیکس مشابه: H-10 (KYCCommandService).
+ *
+ * تغییرات فاز ۵:
  * - Unified policy برای نقاط مختلف (financial, search, task, auth, api)
  * - ادغام با AntiFraud RateLimitingService
  * - Fail-closed برای مسیرهای حساس
@@ -27,19 +49,16 @@ class RateLimiter implements RateLimiterInterface
     private string $strategyName = 'fixed_window';
     private Cache $cache;
     private EventDispatcher $eventDispatcher;
-    private RateLimitingService $antiFraudService;
     private Logger $logger;
 
     public function __construct(
         Cache $cache,
         EventDispatcher $eventDispatcher,
-        RateLimitingService $antiFraudService,
         Logger $logger,
         string $strategy = 'fixed_window'
     ) {
         $this->cache = $cache;
         $this->eventDispatcher = $eventDispatcher;
-        $this->antiFraudService = $antiFraudService;
         $this->logger = $logger;
         $this->setStrategy($strategy);
     }
@@ -65,9 +84,9 @@ class RateLimiter implements RateLimiterInterface
     }
 
     /**
-     * تلاش یکپارچه با policyهای مختلف
+     * تلاش یکپارچه با policyهای مختلف (Issue #10 Fix: Default to Fail-Closed for security)
      */
-    public function attempt(string $key, ?int $maxAttempts = null, ?int $decayMinutes = null, bool $failClosed = false): bool
+    public function attempt(string $key, ?int $maxAttempts = null, ?int $decayMinutes = null, bool $failClosed = true): bool
     {
         $maxAttempts = $maxAttempts ?? 60;
         $decayMinutes = $decayMinutes ?? 1;
@@ -76,16 +95,20 @@ class RateLimiter implements RateLimiterInterface
             $allowed = $this->strategy->attempt($key, $maxAttempts, $decayMinutes);
 
             if (!$allowed) {
-                $this->antiFraudService->recordRateLimitExceeded($key);
+                // FIX-S33B: فراخوانی recordRateLimitExceeded (متد خالی) حذف شد — هشدار زنده
+                // از همین‌جا با logger + رویداد rate_limit.exceeded می‌رود (سطرهای بعدی).
                 $this->logger->warning('rate_limit.exceeded', [
                     'key' => $key,
                     'max' => $maxAttempts,
                     'decay' => $decayMinutes
                 ]);
 
+                // FIX-EVENT-WIRING-2: افزودن نام استراتژی به payload تا
+                // HandleRateLimitExceeded بتواند آن را در هشدار ادمین گزارش کند.
                 $this->eventDispatcher->dispatch('rate_limit.exceeded', [
                     'key' => $key,
-                    'ip' => get_client_ip() ?? 'unknown'
+                    'ip' => get_client_ip(),
+                    'strategy' => $this->strategyName,
                 ]);
             }
 
@@ -93,18 +116,18 @@ class RateLimiter implements RateLimiterInterface
 
         } catch (\Throwable $e) {
             $this->logger->error('rate_limiter.failed', ['key' => $key, 'error' => $e->getMessage()]);
-            return $failClosed ? false : true; // Graceful degradation
+            return $failClosed ? false : true; // Fail-closed default for security
         }
     }
 
     /**
      * شکل‌دهی ترافیک (Traffic Shaping)
-     * به جای بلاک کردن فوری (429)، اگر سرعت کاربر از حد مشخصی گذشت، ریکوئست او را کمی با تاخیر مواجه می‌کند.
-     * این تکنیک برای مقابله با بات‌ها و اسپم‌ها بدون آزار دادن کاربر واقعی عالی است.
+     * (Issue #9 Fix: Convert decaySeconds to decayMinutes for attempt())
      */
     public function throttle(string $key, int $maxAttempts = 60, int $decaySeconds = 60): bool
     {
-        $allowed = $this->attempt($key, $maxAttempts, $decaySeconds);
+        $decayMinutes = max(1, (int)ceil($decaySeconds / 60));
+        $allowed = $this->attempt($key, $maxAttempts, $decayMinutes, true);
         
         if (!$allowed) {
             return false;
@@ -166,6 +189,12 @@ class RateLimiter implements RateLimiterInterface
         return $this->attempt($key, 15, 60);
     }
 
+    /** @alias getAttempts() */
+    public function attempts(string $key): int
+    {
+        return $this->getAttempts($key);
+    }
+
     public function getAttempts(string $key): int
     {
         return $this->strategy->getAttempts($key);
@@ -186,6 +215,33 @@ class RateLimiter implements RateLimiterInterface
         $this->strategy->clear($key);
     }
 
+    /**
+     * 🛡️ FIX-R80-Q1: facade پاک‌سازی الگویی کلیدهای پنجرهٔ ثابت (rl:fw:*) برای
+     * باتری تست/QA — فقط روی استراتژی FixedWindow معنا دارد؛ شمار کلیدهای
+     * حذف‌شده را برمی‌گرداند. مصرف‌کنندهٔ اصلی: دستور CLI qa:clear-rate-limits.
+     */
+    public function clearFixedWindow(string $suffixPattern = '*'): int
+    {
+        if ($this->strategy instanceof \Core\Strategies\FixedWindowStrategy) {
+            return $this->strategy->clearPattern($suffixPattern);
+        }
+
+        return 0;
+    }
+
+    /**
+     * 🛡️ FIX-R81-Q1: facade پاک‌سازی الگویی کلیدهای سطلِ توکن (rl:tb:* —
+     * شامل fallback rl:tb:fw:*) برای باتری تست/QA — قرینهٔ clearFixedWindow.
+     * کشف پلی‌راند R81: سهمیهٔ token-bucket مسیر لاگین بین سوئیت‌های
+     * مرورگریِ متوالی پاک نمی‌شد و 429های پیاپی می‌ساخت.
+     */
+    public function clearTokenBucket(string $suffixPattern = '*'): int
+    {
+        // استراتژی مستقل می‌سازیم: نرم‌افزار ممکن است پیش‌فرضِ fixed_window داشته
+        // باشد ولی هم‌زمان کلیدهای rl:tb فعال باشند (استراتژی per-route است).
+        return (new \Core\Strategies\TokenBucketStrategy($this->cache))->clearPattern($suffixPattern);
+    }
+
     public function incrementAttempts(string $key, int $decayMinutes): void
     {
         try {
@@ -200,15 +256,24 @@ class RateLimiter implements RateLimiterInterface
 
     public function checkLoginAttempt(string $identifier): array
     {
-        $config = config('rate_limits.admin.login', [
+        $rawConfig = config('rate_limits.admin.login', [
             'max_attempts' => 3,
             'decay_minutes' => 10,
             'message' => 'تعداد تلاش‌های ورود ادمین بیش از حد. لطفاً 10 دقیقه صبر کنید.',
         ]);
+        $config = is_array($rawConfig) ? $rawConfig : [];
 
-        $maxAttempts = (int) ($config['max_attempts'] ?? 3);
-        $decayMinutes = (int) ($config['decay_minutes'] ?? 10);
-        $message = $config['message'] ?? 'تعداد تلاش‌های ورود ادمین بیش از حد. لطفاً دوباره بعدا تلاش کنید.';
+        $rawMaxAttempts = $config['max_attempts'] ?? 3;
+        $rawDecayMinutes = $config['decay_minutes'] ?? 10;
+        $rawMessage = $config['message'] ?? null;
+
+        $maxAttempts = is_int($rawMaxAttempts) || (is_string($rawMaxAttempts) && ctype_digit($rawMaxAttempts))
+            ? max(1, (int)$rawMaxAttempts) : 3;
+        $decayMinutes = is_int($rawDecayMinutes) || (is_string($rawDecayMinutes) && ctype_digit($rawDecayMinutes))
+            ? max(1, (int)$rawDecayMinutes) : 10;
+        $message = is_string($rawMessage) && $rawMessage !== ''
+            ? $rawMessage
+            : 'تعداد تلاش‌های ورود ادمین بیش از حد. لطفاً دوباره بعدا تلاش کنید.';
 
         $currentHits = $this->hits($identifier);
         if ($currentHits >= $maxAttempts) {

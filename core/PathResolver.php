@@ -1,98 +1,111 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Core;
 
-class PathResolver
+/**
+ * Canonical filesystem path resolver.
+ *
+ * This class never generates URLs and never reads request headers. Every
+ * returned path is contained under the configured application root.
+ */
+final class PathResolver
 {
-    private static ?PathResolver $instance = null;
-    private string $baseUrl;
     private string $basePath;
-    
-    // M30 Fix: کش داخلی جهت جلوگیری از پردازش‌ها و پرداخته‌کاری‌های تکراری آدرس‌ها در چرخه‌های طولانی فرانت‌اند
-    private array $urlCache = [];
-    private array $assetCache = [];
-    
-    private function __construct()
+
+    public function __construct(string $basePath)
     {
-        // تشخیص Base URL از تنظیمات (Canonical)
-        $this->baseUrl = rtrim(config('app.url', 'http://localhost'), '/');
-        
-        // تشخیص مسیر پروژه (فیزیکی)
-        $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
-        $scriptDir = str_replace('\\', '/', dirname($scriptName));
-        
-        $this->basePath = ($scriptDir === '/' || $scriptDir === '') ? '' : $scriptDir;
-    }
-    
-    public static function getInstance(): PathResolver
-    {
-        if (self::$instance === null) {
-            self::$instance = new self();
-        }
-        return self::$instance;
-    }
-    
-    /**
-     * برگرداندن URL کامل
-     */
-    public function url(string $path = ''): string
-    {
-        if (isset($this->urlCache[$path])) {
-            return $this->urlCache[$path];
+        if ($basePath === '' || str_contains($basePath, "\0")) {
+            throw new \InvalidArgumentException('Application base path must be a non-empty filesystem path.');
         }
 
-        $trimmed = ltrim($path, '/');
-        $result = $this->baseUrl . ($trimmed ? '/' . $trimmed : '');
-        
-        return $this->urlCache[$path] = $result;
-    }
-    
-    /**
-     * برگرداندن مسیر Asset ها
-     */
-    public function asset(string $path = ''): string
-    {
-        if (isset($this->assetCache[$path])) {
-            return $this->assetCache[$path];
+        $realBasePath = realpath($basePath);
+        if ($realBasePath === false || !is_dir($realBasePath)) {
+            throw new \InvalidArgumentException('Application base path must reference an existing directory.');
         }
 
-        $trimmed = ltrim($path, '/');
-        $result = $this->baseUrl . '/assets/' . $trimmed;
+        $this->basePath = rtrim($realBasePath, DIRECTORY_SEPARATOR);
+    }
 
-        return $this->assetCache[$path] = $result;
-    }
-    
-    /**
-     * برگرداندن Base URL
-     */
-    public function base(): string
+    public function base(string $path = ''): string
     {
-        return $this->baseUrl;
+        return $this->resolveWithin($this->basePath, $path);
     }
-    
-    /**
-     * برگرداندن مسیر فیزیکی
-     */
-    public function path(string $path = ''): string
-    {
-        $rootPath = dirname(__DIR__);
-        $path = ltrim($path, '/');
-        return $rootPath . ($path ? DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path) : '');
-    }
-    
-    /**
-     * برگرداندن مسیر Storage
-     */
+
     public function storage(string $path = ''): string
     {
-        return $this->path('storage/' . ltrim($path, '/'));
+        return $this->resolveWithin($this->basePath . DIRECTORY_SEPARATOR . 'storage', $path);
     }
-    
-    /**
-     * برگرداندن مسیر Public
-     */
+
     public function public(string $path = ''): string
     {
-        return $this->path('public/' . ltrim($path, '/'));
+        return $this->resolveWithin($this->basePath . DIRECTORY_SEPARATOR . 'public', $path);
+    }
+
+    private function assertInsideBase(string $realPath): bool
+    {
+        return $realPath === $this->basePath
+            || str_starts_with($realPath, $this->basePath . DIRECTORY_SEPARATOR);
+    }
+
+    private function resolveWithin(string $root, string $path): string
+    {
+        if (str_contains($path, "\0")) {
+            throw new \InvalidArgumentException('Filesystem path must not contain null bytes.');
+        }
+
+        $normalized = str_replace('\\', '/', trim($path));
+        if ($normalized === '') {
+            return rtrim($root, '/\\');
+        }
+        if (str_starts_with($normalized, '/') || preg_match('/^[A-Za-z]:\//', $normalized) === 1) {
+            throw new \InvalidArgumentException('Filesystem path must be relative to its configured root.');
+        }
+
+        $segments = explode('/', $normalized);
+        $safeSegments = [];
+        foreach ($segments as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                throw new \InvalidArgumentException('Filesystem path traversal is not allowed.');
+            }
+            $safeSegments[] = $segment;
+        }
+
+        $resolved = rtrim($root, '/\\')
+            . ($safeSegments === [] ? '' : DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $safeSegments));
+
+        // FIX-M1M6 (گزارش ماژول ۱، M6): اگر هر حلقه‌ای از زنجیرهٔ مسیر (ریشهٔ
+        // storage/public یا هر پوشهٔ میانی یا برگ) symlink به بیرون از base باشد،
+        // مسیر ظاهراً داخل base است ولی filesystem واقعی بیرون می‌رود. همهٔ
+        // prefixهای موجود روی filesystem با realpath بررسی و symlink ناخواسته رد می‌شود.
+        $realFinal = realpath($resolved);
+        if ($realFinal !== false) {
+            if (!$this->assertInsideBase($realFinal)) {
+                throw new \InvalidArgumentException('Resolved path must stay inside the application base path.');
+            }
+            return $realFinal;
+        }
+
+        // مسیر نهایی موجود نیست — ولی ممکن است یکی از والدین symlink به بیرون باشد
+        $prefix = $this->basePath;
+        $rel = ltrim(substr($resolved, strlen($this->basePath)), DIRECTORY_SEPARATOR);
+        if ($rel !== '') {
+            foreach (explode(DIRECTORY_SEPARATOR, $rel) as $seg) {
+                if ($seg === '') {
+                    continue;
+                }
+                $prefix .= DIRECTORY_SEPARATOR . $seg;
+                $realPrefix = realpath($prefix);
+                if ($realPrefix !== false && !$this->assertInsideBase($realPrefix)) {
+                    throw new \InvalidArgumentException('Path must not escape the application base path through symlinks.');
+                }
+            }
+        }
+
+        return $resolved;
     }
 }

@@ -8,21 +8,24 @@ namespace Core;
  */
 class Blueprint
 {
-    private $table;
-    private $columns = [];
-    private $indexes = [];
-    private $commands = [];       // H25 Fix: صف نگهدارنده دستورات ساختاری اختصاصی مانند DROP و RENAME
-    private $modifications = []; // H25 Fix: علامت‌گذار برای ستون‌هایی که به جای ADD باید MODIFY شوند
+    private string $table;
+    /** @var list<string> */
+    private array $columns = [];
+    /** @var list<string> */
+    private array $indexes = [];
+    /** @var list<string> */
+    private array $commands = [];       // H25 Fix: صف نگهدارنده دستورات ساختاری اختصاصی مانند DROP و RENAME
+    /** @var list<string> */
+    private array $modifications = []; // H25 Fix: علامت‌گذار برای ستون‌هایی که به جای ADD باید MODIFY شوند
 
-    public function __construct($table)
-    {
+    public function __construct(string $table) {
         $this->table = $table;
     }
 
     /**
      * ID (Auto Increment)
      */
-    public function id($name = 'id')
+    public function id(string $name = 'id'): static
     {
         return $this->bigIncrements($name);
     }
@@ -30,7 +33,7 @@ class Blueprint
     /**
      * Big Integer Auto Increment
      */
-    public function bigIncrements($name)
+    public function bigIncrements(string $name): static
     {
         $this->columns[] = "`{$name}` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY";
         return $this;
@@ -39,7 +42,7 @@ class Blueprint
     /**
      * String
      */
-    public function string($name, $length = 255)
+    public function string(string $name, int $length = 255): static
     {
         $this->columns[] = "`{$name}` VARCHAR({$length})";
         return $this;
@@ -48,7 +51,7 @@ class Blueprint
     /**
      * Text
      */
-    public function text($name)
+    public function text(string $name): static
     {
         $this->columns[] = "`{$name}` TEXT";
         return $this;
@@ -57,7 +60,7 @@ class Blueprint
     /**
      * Integer
      */
-    public function integer($name)
+    public function integer(string $name): static
     {
         $this->columns[] = "`{$name}` INT";
         return $this;
@@ -66,7 +69,7 @@ class Blueprint
     /**
      * Big Integer
      */
-    public function bigInteger($name)
+    public function bigInteger(string $name): static
     {
         $this->columns[] = "`{$name}` BIGINT";
         return $this;
@@ -75,7 +78,7 @@ class Blueprint
     /**
      * Decimal
      */
-    public function decimal($name, $precision = 8, $scale = 2)
+    public function decimal(string $name, int $precision = 8, int $scale = 2): static
     {
         $this->columns[] = "`{$name}` DECIMAL({$precision}, {$scale})";
         return $this;
@@ -84,16 +87,16 @@ class Blueprint
     /**
      * Boolean
      */
-    public function boolean($name)
+    public function boolean(string $name): static
     {
-        $this->columns[] = "`{$name}` TINYINT(1) DEFAULT 0";
+        $this->columns[] = "`{$name}` TINYINT(1)";
         return $this;
     }
 
     /**
      * Date
      */
-    public function date($name)
+    public function date(string $name): static
     {
         $this->columns[] = "`{$name}` DATE";
         return $this;
@@ -102,7 +105,7 @@ class Blueprint
     /**
      * DateTime
      */
-    public function dateTime($name)
+    public function dateTime(string $name): static
     {
         $this->columns[] = "`{$name}` DATETIME";
         return $this;
@@ -111,7 +114,7 @@ class Blueprint
     /**
      * Timestamp
      */
-    public function timestamp($name)
+    public function timestamp(string $name): static
     {
         $this->columns[] = "`{$name}` TIMESTAMP";
         return $this;
@@ -120,7 +123,7 @@ class Blueprint
     /**
      * Timestamps (created_at, updated_at)
      */
-    public function timestamps()
+    public function timestamps(): static
     {
         $this->columns[] = "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP";
         $this->columns[] = "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP";
@@ -130,7 +133,7 @@ class Blueprint
     /**
      * Soft Deletes
      */
-    public function softDeletes()
+    public function softDeletes(): static
     {
         $this->columns[] = "deleted_at TIMESTAMP NULL";
         return $this;
@@ -138,8 +141,10 @@ class Blueprint
 
     /**
      * Enum
+     *
+     * @param list<string> $values
      */
-    public function enum($name, array $values)
+    public function enum(string $name, array $values): static
     {
         $valuesStr = "'" . implode("','", $values) . "'";
         $this->columns[] = "`{$name}` ENUM({$valuesStr})";
@@ -149,7 +154,7 @@ class Blueprint
     /**
      * Foreign Key
      */
-    public function foreignId($name)
+    public function foreignId(string $name): static
     {
         $this->columns[] = "`{$name}` BIGINT UNSIGNED";
         return $this;
@@ -158,9 +163,15 @@ class Blueprint
     /**
      * Nullable
      */
-    public function nullable()
+    public function nullable(): static
     {
+        // BUGFIX-PHASE2-P2AF4: بدون گارد، وقتی هیچ ستونی تعریف نشده باشد
+        // index=-1 باعث «Undefined array key -1» و ساخت کلید منفیِ خراب در SQL
+        // می‌شد (همان گاردی که default() دارد).
         $lastIndex = count($this->columns) - 1;
+        if ($lastIndex < 0) {
+            throw new \LogicException('A column must be defined before calling nullable().');
+        }
         $this->columns[$lastIndex] .= " NULL";
         return $this;
     }
@@ -168,28 +179,42 @@ class Blueprint
     /**
      * Default
      */
-    public function default($value)
+    public function default(string|int|float|bool|null $value): static
     {
         $lastIndex = count($this->columns) - 1;
-        
-        if (is_string($value)) {
-            $value = "'{$value}'";
-        } elseif (is_bool($value)) {
-            $value = $value ? '1' : '0';
-        } elseif ($value === null) {
-            $value = 'NULL';
+        if ($lastIndex < 0) {
+            throw new \LogicException('A column must be defined before assigning a default value.');
         }
-        
-        $this->columns[$lastIndex] .= " DEFAULT {$value}";
+
+        if (is_string($value)) {
+            $sqlValue = "'" . str_replace("'", "''", $value) . "'";
+        } elseif (is_bool($value)) {
+            $sqlValue = $value ? '1' : '0';
+        } elseif ($value === null) {
+            $sqlValue = 'NULL';
+        } elseif (is_float($value)) {
+            if (!is_finite($value)) {
+                throw new \InvalidArgumentException('Schema default float must be finite.');
+            }
+            $sqlValue = (string)$value;
+        } else {
+            $sqlValue = (string)$value;
+        }
+
+        $this->columns[$lastIndex] .= " DEFAULT {$sqlValue}";
         return $this;
     }
 
     /**
      * Unique
      */
-    public function unique()
+    public function unique(): static
     {
+        // BUGFIX-PHASE2-P2AF4: گارد مشابه nullable()/default() برای نبودِ ستون
         $lastIndex = count($this->columns) - 1;
+        if ($lastIndex < 0) {
+            throw new \LogicException('A column must be defined before calling unique().');
+        }
         $this->columns[$lastIndex] .= " UNIQUE";
         return $this;
     }
@@ -197,7 +222,7 @@ class Blueprint
     /**
      * Index
      */
-    public function index($columns)
+    public function index(mixed $columns): static
     {
         if (!is_array($columns)) {
             $columns = [$columns];
@@ -210,7 +235,7 @@ class Blueprint
     /**
      * H25 Fix: حذف ستون در حالت Alter
      */
-    public function dropColumn($name)
+    public function dropColumn(string $name): static
     {
         $this->commands[] = "DROP COLUMN `{$name}`";
         return $this;
@@ -219,7 +244,7 @@ class Blueprint
     /**
      * H25 Fix: تغییر نام ستون در حالت Alter
      */
-    public function renameColumn($from, $to)
+    public function renameColumn(string $from, string $to): static
     {
         $this->commands[] = "RENAME COLUMN `{$from}` TO `{$to}`";
         return $this;
@@ -228,7 +253,7 @@ class Blueprint
     /**
      * H25 Fix: ویرایش ساختار ستون فعلی (تبدیل ADD به MODIFY COLUMN)
      */
-    public function change()
+    public function change(): static
     {
         $lastIndex = count($this->columns) - 1;
         if ($lastIndex >= 0) {
@@ -240,7 +265,7 @@ class Blueprint
     /**
      * H25 Fix: حذف ایندکس در حالت Alter
      */
-    public function dropIndex($indexName)
+    public function dropIndex(string $indexName): static
     {
         $this->commands[] = "DROP INDEX `{$indexName}`";
         return $this;
@@ -249,7 +274,7 @@ class Blueprint
     /**
      * H25 Fix: تعریف کلید خارجی به شکل استاندارد
      */
-    public function foreign($column, $references, $on, $onDelete = 'CASCADE', $onUpdate = 'RESTRICT')
+    public function foreign(string $column, string $references, string $on, string $onDelete = 'CASCADE', string $onUpdate = 'RESTRICT'): static
     {
         $this->commands[] = "ADD CONSTRAINT `fk_{$this->table}_{$column}` FOREIGN KEY (`{$column}`) REFERENCES `{$on}` (`{$references}`) ON DELETE {$onDelete} ON UPDATE {$onUpdate}";
         return $this;
@@ -258,7 +283,7 @@ class Blueprint
     /**
      * تبدیل به SQL
      */
-    public function toSql($type = 'create')
+    public function toSql(string $type = 'create'): string
     {
         if ($type === 'create') {
             $sql = "CREATE TABLE IF NOT EXISTS `{$this->table}` (\n";
