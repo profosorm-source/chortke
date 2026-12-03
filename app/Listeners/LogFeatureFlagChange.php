@@ -24,9 +24,9 @@ class LogFeatureFlagChange
         LoggerInterface $logger,
         EventDispatcher $eventDispatcher
     ) {
+        $this->eventDispatcher = $eventDispatcher;
         $this->db = $db;
         $this->logger = $logger;
-        $this->eventDispatcher = $eventDispatcher;
     }
     
     /**
@@ -45,6 +45,7 @@ class LogFeatureFlagChange
             $this->dispatchCriticalFeatureEventIfNeeded($event);
             
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.LogFeatureFlagChange.handle']);
             $this->logger->error('feature_flag.listener.failed', [
                 'channel' => 'feature_flag',
                 'error' => $e->getMessage(),
@@ -57,7 +58,11 @@ class LogFeatureFlagChange
     }
     
     /**
-     * ذخیره در جدول تاریخچه به صورت Bulk و ایمن با Transaction
+     * ذخیره در جدول تاریخچه (سازگار با اسکیمای migration: old_values/new_values به‌صورت JSON شیءگرا)
+     *
+     * هر رویداد یک رکورد ثبت می‌کند:
+     *   old_values = {"field": old, ...}   new_values = {"field": new, ...}
+     * این ساختار دقیقاً همان چیزی است که generateDiffHTML در فرانت‌انتند انتظار دارد.
      */
     private function saveToHistory(FeatureFlagChanged $event): void
     {
@@ -67,32 +72,36 @@ class LogFeatureFlagChange
         }
 
         try {
-            $this->db->beginTransaction();
-            
-            $placeholders = [];
-            $params = [];
-            foreach ($changes as $field => $change) {
-                $placeholders[] = "(?, ?, ?, ?, ?, ?, ?)";
-                array_push($params,
-                    $event->featureName,
-                    $field,
-                    json_encode($change['old']),
-                    json_encode($change['new']),
-                    $event->changedBy,
-                    ($event->changedAt ?? new \DateTime())->format('Y-m-d H:i:s'),
-                    $event->action
-                );
+            $oldValuesMap = [];
+            $newValuesMap = [];
+            foreach ($changes as $field => $changeValue) {
+                if (!is_array($changeValue)) {
+                    throw new \UnexpectedValueException('Feature flag changes must map fields to arrays.');
+                }
+                $oldValuesMap[$field] = $changeValue['old'] ?? null;
+                $newValuesMap[$field] = $changeValue['new'] ?? null;
             }
-            
-            $sql = "INSERT INTO feature_flag_history 
-                    (feature_name, field_changed, old_value, new_value, changed_by, changed_at, action)
-                    VALUES " . implode(', ', $placeholders);
-            
-            $this->db->query($sql, $params);
-            $this->db->commit();
+
+            $sql = "INSERT INTO feature_flag_history
+                    (feature_name, action, old_values, new_values, changed_by, changed_at)
+                    VALUES (?, ?, ?, ?, ?, ?)";
+
+            $this->db->query($sql, [
+                $event->featureName,
+                $event->action,
+                json_encode($oldValuesMap, JSON_UNESCAPED_UNICODE),
+                json_encode($newValuesMap, JSON_UNESCAPED_UNICODE),
+                (int)($event->changedBy ?? 0),
+                ($event->changedAt ?? new \DateTime())->format('Y-m-d H:i:s'),
+            ]);
         } catch (\Throwable $e) {
-            $this->db->rollback();
-            throw $e;
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.LogFeatureFlagChange.saveToHistory']);
+            $this->logger->error('feature_flag.history.write_failed', [
+                'channel' => 'feature_flag',
+                'error' => $e->getMessage(),
+                'feature' => $event->featureName,
+                'action' => $event->action,
+            ]);
         }
     }
     
@@ -148,6 +157,7 @@ class LogFeatureFlagChange
                 $event->getChanges()
             ));
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.LogFeatureFlagChange.dispatchCriticalFeatureEventIfNeeded']);
             $this->logger->warning('feature_flag.critical_event_failed', [
                 'feature' => $event->featureName,
                 'error' => $e->getMessage()

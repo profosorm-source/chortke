@@ -12,8 +12,21 @@ namespace App\Exceptions;
  */
 class BusinessException extends \Core\Exceptions\BusinessException
 {
-    public function __construct(string $message = 'خطای بیزینسی رخ داد', int $code = 0, ?\Throwable $previous = null)
+    /** @var array<string, mixed> */
+    private array $errors = [];
+
+    public function __construct(string $message = 'خطای بیزینسی رخ داد', int|array $code = 0, ?\Throwable $previous = null) {
+        // اگر code آرایه بود، آن را به عنوان خطاها ذخیره کرده و کد پیش‌فرض 422 را می‌فرستیم
+        if (is_array($code)) {
+            $this->errors = $code;
+            parent::__construct($message, 422, $previous);
+        } else {
+            parent::__construct($message, (int)$code, $previous);
+        }
+    }
+
+    public function getErrors(): array
     {
-        parent::__construct($message, $code, $previous);
+        return $this->errors;
     }
 }

@@ -22,11 +22,18 @@ class HandleLevelUpgraded
     /**
      * نقشه badge به سطح کاربر
      */
+    // 🛡️ FIX-X143 (B6 — راند 37): نقشهٔ نشان قبلاً ناقص بود (bronze→silver→gold→
+    // diamond→«elite» که سطحش وجود ندارد) و انتقال به vip/platinum بدون نشان می‌ماند.
+    // 🛡️ FIX-X152 (راند 37): کلید نقشه اکنون «سطح جدید» است نه سطح قبلی — چون
+    // ارتقا جهشی است (مثلاً برنز → VIP در یک award) و نشان باید متناظر با سطحی
+    // باشد که کاربر به آن رسیده؛ نگاشت قدیمی (بر پایهٔ سطح قبلی) در پرش‌ها نشان
+    // اشتباه می‌داد (برنز→VIP نشان نقره‌ای می‌گرفت!). برنز سطح پایه است و نشان ندارد.
     private const LEVEL_BADGE_MAP = [
-        'bronze'   => ['badge_silver',  'نقره‌ای'],
-        'silver'   => ['badge_gold',    'طلایی'],
-        'gold'     => ['badge_diamond', 'الماس'],
-        'diamond'  => ['badge_elite',   'النخبة'],
+        'silver'   => ['badge_silver',   'نقره‌ای'],
+        'gold'     => ['badge_gold',     'طلایی'],
+        'vip'      => ['badge_vip',      'VIP'],
+        'platinum' => ['badge_platinum', 'پلاتینیوم'],
+        'diamond'  => ['badge_diamond',  'الماس'],
     ];
 
     private NotificationServiceInterface $notificationService;
@@ -74,6 +81,7 @@ class HandleLevelUpgraded
                 'high'
             );
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.HandleLevelUpgraded.sendLevelUpNotification']);
             $this->logger->error('level.notification_failed', [
                 'user_id'   => $userId,
                 'new_level' => $newLevel,
@@ -85,8 +93,11 @@ class HandleLevelUpgraded
     private function recordAudit(int $userId, string $oldLevel, string $newLevel, string $reason): void
     {
         try {
+            // 🛡️ FIX-X154 (راند 37): جدول audit_logs ستون `event` ندارد (ستون واقعی
+            // `action` است) — در نتیجه ثبت audit ارتقا همیشه شکست می‌خورد و فقط در
+            // لاگ ردی می‌شد. اکنون با اسکیمای واقعی هم‌راستا شد.
             $this->db->prepare(
-                "INSERT INTO audit_logs (user_id, event, details, created_at)
+                "INSERT INTO audit_logs (user_id, action, details, created_at)
                  VALUES (?, 'level.upgraded', ?, NOW())"
             )->execute([
                 $userId,
@@ -97,6 +108,7 @@ class HandleLevelUpgraded
                 ], JSON_UNESCAPED_UNICODE),
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.HandleLevelUpgraded.recordAudit']);
             $this->logger->error('level.audit_failed', [
                 'user_id' => $userId,
                 'error'   => $e->getMessage(),
@@ -106,11 +118,12 @@ class HandleLevelUpgraded
 
     private function awardBadge(int $userId, string $oldLevel, string $newLevel): void
     {
-        if (!isset(self::LEVEL_BADGE_MAP[$oldLevel])) {
+        // 🛡️ FIX-X152: نشان بر اساس «سطح جدید» انتخاب می‌شود (نگاه به کامنت نگروه بالا)
+        if (!isset(self::LEVEL_BADGE_MAP[$newLevel])) {
             return;
         }
 
-        [$badgeSlug, $badgeLabel] = self::LEVEL_BADGE_MAP[$oldLevel];
+        [$badgeSlug, $badgeLabel] = self::LEVEL_BADGE_MAP[$newLevel];
 
         try {
             // Upsert badge: در صورت وجود قبلی، updated_at را بروز می‌کند
@@ -127,6 +140,7 @@ class HandleLevelUpgraded
                 'new_level'  => $newLevel,
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.HandleLevelUpgraded.awardBadge']);
             // جدول ممکن است هنوز وجود نداشته باشد؛ fallback به log
             $this->logger->warning('level.badge_award_failed', [
                 'user_id'    => $userId,

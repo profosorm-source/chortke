@@ -20,7 +20,7 @@ class CacheInvalidateListener
 
     }
 
-    public function handle($event)
+    public function handle(mixed $event): void
     {
         try {
             $key = null;
@@ -36,6 +36,7 @@ class CacheInvalidateListener
                 $this->logger->info('cache.invalidate.event', ['key' => $key]);
             }
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.CacheInvalidateListener.handle']);
             $this->logger->error('cache.invalidate.error', ['message' => $e->getMessage()]);
         }
     }

@@ -6,7 +6,6 @@ namespace App\Listeners;
 
 use App\Events\WithdrawalCreatedEvent;
 use App\Events\WithdrawalApprovedEvent;
-use App\Events\WithdrawalEvent;
 use App\Services\Notification\NotificationService;
 use App\Services\AuditTrail;
 use App\Contracts\LoggerInterface;
@@ -19,85 +18,72 @@ use Core\Container;
  * - WithdrawalCreatedEvent: audit logging, notifications
  * - WithdrawalApprovedEvent: score updates, notifications
  */
+/**
+ * ⚠️ الگوی رسمی (A4): وابستگی‌های سنگین عمداً به‌صورت lazy از Container گرفته
+ * می‌شوند (سازنده فقط Container/Logger) تا از چرخه‌ی رویدادی
+ * (Event → Service → dispatch → Listener) جلوگیری شود.
+ * مرجع: docs/architecture_and_standards.md §۶
+ */
+
 class WithdrawalListener
 {
     private Container $container;
     private LoggerInterface $logger;
 
-    public function __construct(Container $container, LoggerInterface $logger)
-    {
+    public function __construct(Container $container, LoggerInterface $logger) {
         $this->container = $container;
         $this->logger = $logger;
     }
 
     /**
-     * Handle withdrawal.created event
-     * 
-     * Logs withdrawal creation to audit trail
-     * Sends notification to user
+     * 🧹 S31-C-W1-3: handleWithdrawalEvent(WithdrawalEvent) حذف شد — کلاس
+     * WithdrawalEvent هیچ‌گاه produce/register نشده بود (حذف مستدل با تأیید کاربر).
+     * مسیرهای زندهٔ withdrawal.created/approved همان متدهای untyped پایین‌اند.
      */
-    public function handleWithdrawalEvent(WithdrawalEvent $event): void
+    public function handleWithdrawalCreated(\Core\Event $event): void
     {
         try {
-            $data = $event->getData();
-            $action = strtolower((string)($data['action'] ?? ''));
-
-            switch ($action) {
-                case 'created':
-                    $this->processWithdrawalCreated($data);
-                    break;
-                case 'approved':
-                    $this->processWithdrawalApproved($data);
-                    break;
-                case 'cancelled':
-                case 'rejected':
-                    $this->processWithdrawalCancelled($data);
-                    break;
-                case 'reversed':
-                    $this->processWithdrawalReversed($data);
-                    break;
-                default:
-                    $this->logger->warning('withdrawal event action not handled', ['action' => $action, 'event' => $data]);
-                    break;
-            }
-        } catch (\Throwable $e) {
-            $this->logger->error('withdrawal.event listener failed', [
-                'error' => $e->getMessage(),
-                'event' => $event->getData()
-            ]);
-        }
-    }
-
-    public function handleWithdrawalCreated(WithdrawalCreatedEvent $event): void
-    {
-        try {
-            $this->processWithdrawalCreated($event->getData());
+            $this->processWithdrawalCreated((array)$event->getData());
         } catch (\Throwable $e) {
             $this->logger->error('withdrawal.created listener failed', [
                 'error' => $e->getMessage(),
                 'event' => $event->getData()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, [
+                'operation' => 'withdrawal.listener.created',
+            ]);
+            // FIX-S34-B14-F13 (گزارش بخش ۱۴): شکست شنونده دیگر بلعیده نمی‌شود —
+            // انتشار استثنا باعث می‌شود OutboxPublisher (dispatchOrFail → markForRetry)
+            // رخداد والد را برای retry ماندگار نگه دارد؛ قبلاً موفق تلقی و published
+            // می‌شد در حالی که intent اعلان هرگز ثبت نشده بود.
+            throw $e;
         }
     }
 
-    public function handleWithdrawalApproved(WithdrawalApprovedEvent $event): void
+    public function handleWithdrawalApproved(\Core\Event $event): void
     {
         try {
-            $this->processWithdrawalApproved($event->getData());
+            $this->processWithdrawalApproved((array)$event->getData());
         } catch (\Throwable $e) {
             $this->logger->error('withdrawal.approved listener failed', [
                 'error' => $e->getMessage(),
                 'event' => $event->getData()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, [
+                'operation' => 'withdrawal.listener.approved',
+            ]);
+            // FIX-S34-B14-F13: همان قرارداد مسیر created — شکست قابل retry می‌ماند.
+            throw $e;
         }
     }
 
+    /** @param array<string, mixed> $data */
     private function processWithdrawalCreated(array $data): void
     {
-        $userId = $data['user_id'] ?? null;
-        $withdrawalId = $data['withdrawal_id'] ?? null;
-        $amount = $data['amount'] ?? 0;
-        $currency = $data['currency'] ?? 'irt';
+        $userId = int_value($data['user_id'] ?? 0);
+        $withdrawalId = int_value($data['withdrawal_id'] ?? 0);
+        $amount = str_value($data['amount'] ?? 0);
+        $currency = str_value($data['currency'] ?? 'irt');
 
         if (!$userId || !$withdrawalId) {
             $this->logger->warning('withdrawal.created event missing required data', $data);
@@ -105,7 +91,7 @@ class WithdrawalListener
         }
 
         $auditTrail = $this->container->make(AuditTrail::class);
-        $auditTrail->log([
+        $auditTrail->logEvent([
             'user_id' => $userId,
             'action' => 'withdrawal.created',
             'resource_id' => $withdrawalId,
@@ -116,115 +102,88 @@ class WithdrawalListener
             ]
         ]);
 
-        $notificationService = $this->container->make(NotificationService::class);
-        $notificationService->send(
-            $userId,
-            'withdrawal.created',
-            'درخواست برداشت ثبت شد',
-            "درخواست برداشت #$withdrawalId با مبلغ $amount $currency ثبت شد.",
-            ['withdrawal_id' => $withdrawalId]
-        );
+        // FIX-S18-6 (unity): اعلان فقط از درِ واحد notification.requested (outbox)
+        // — فراخوانی مستقیم NotificationService در شنونده‌ها ممنوع است.
+        $outbox = $this->container->make(\App\Contracts\OutboxServiceInterface::class);
+        // FIX-S34-B14-F13: قرارداد record() = bool؛ false یعنی ثبت intent ناموفق —
+        // با پرتاب استثنا رخداد والد در retry می‌ماند (قبلاً false بی‌صدا بود).
+        $recorded = $outbox->record('notification', $userId, 'notification.requested', [
+            'event_id'   => 'wd_created_' . $withdrawalId, // 🛡️ FIX-R18-M11: dedupe قطعی
+            'user_id'    => $userId,
+            'type'       => 'withdrawal.created',
+            'title'      => 'درخواست برداشت ثبت شد',
+            'message'    => "درخواست برداشت #{$withdrawalId} با مبلغ {$amount} {$currency} ثبت شد.",
+            'data'       => ['withdrawal_id' => $withdrawalId, 'event_id' => 'wd_created_' . $withdrawalId],
+        ]);
+        if ($recorded !== true) {
+            throw new \RuntimeException('ثبت notification.requested (withdrawal.created) در outbox ناموفق بود — رخداد والد برای retry باقی می‌ماند (FIX-S34-B14-F13)');
+        }
     }
 
+    /** @param array<string, mixed> $data */
     private function processWithdrawalApproved(array $data): void
     {
-        $userId = $data['user_id'] ?? null;
-        $withdrawalId = $data['withdrawal_id'] ?? null;
-        $amount = $data['amount'] ?? 0;
+        $userId = int_value($data['user_id'] ?? 0);
+        $withdrawalId = int_value($data['withdrawal_id'] ?? 0);
+        $amount = str_value($data['amount'] ?? 0);
 
         if (!$userId || !$withdrawalId) {
             $this->logger->warning('withdrawal.approved event missing required data', $data);
             return;
         }
 
-        $scoreService = $this->container->make(\App\Services\ScoreService::class);
-        $scoreService->applyDelta('user', $userId, 'score_trust', 5, 'withdrawal_approved');
-
-        $auditTrail = $this->container->make(AuditTrail::class);
-        $auditTrail->log([
-            'user_id' => $userId,
-            'action' => 'withdrawal.approved',
-            'resource_id' => $withdrawalId,
-            'metadata' => ['amount' => $amount]
-        ]);
-
-        $notificationService = $this->container->make(NotificationService::class);
-        $notificationService->send(
-            $userId,
-            'withdrawal.approved',
-            'درخواست برداشت تأیید شد',
-            "درخواست برداشت #$withdrawalId تأیید شد و به زودی پردازش خواهد شد.",
-            ['withdrawal_id' => $withdrawalId]
-        );
-    }
-
-    private function processWithdrawalCancelled(array $data): void
-    {
-        $userId = $data['user_id'] ?? null;
-        $withdrawalId = $data['withdrawal_id'] ?? null;
-        $amount = $data['amount'] ?? 0;
-        $currency = $data['currency'] ?? 'irt';
-
-        if (!$userId || !$withdrawalId) {
-            $this->logger->warning('withdrawal.cancelled event missing required data', $data);
-            return;
+        // FIX-X5a: دامنهٔ 'score_trust' در ScoreDomain وجود ندارد (فقط social_trust معتبر است).
+        // قبلاً exception در applyDelta کل listener را می‌کُشت و اعلان تأیید برداشت هرگز
+        // به کاربر نمی‌رسید (لاگ: "Unsupported score domain: score_trust").
+        try {
+            $scoreService = $this->container->make(\App\Services\ScoreService::class);
+            // L-13 Fix: idempotency key تا تحویل تکراری رویداد approve امتیاز trust را چندبار افزایش ندهد.
+            $scoreService->applyDelta('user', $userId, 'social_trust', 5, 'withdrawal_approved', [], 'withdrawal_approved_' . $withdrawalId);
+        } catch (\Throwable $scoreError) {
+            // امتیاز جانبی است؛ نباید مانع audit و اعلان کاربر شود.
+            $this->logger->warning('withdrawal.approved.score_failed_nonblocking', [
+                'user_id' => $userId,
+                'withdrawal_id' => $withdrawalId,
+                'error' => $scoreError->getMessage(),
+            ]);
         }
 
-        $auditTrail = $this->container->make(AuditTrail::class);
-        $auditTrail->log([
-            'user_id' => $userId,
-            'action' => 'withdrawal.cancelled',
-            'resource_id' => $withdrawalId,
-            'metadata' => [
-                'amount' => $amount,
-                'currency' => $currency,
-                'reason' => $data['reason'] ?? null
-            ]
-        ]);
-
-        $notificationService = $this->container->make(NotificationService::class);
-        $notificationService->send(
-            $userId,
-            'withdrawal.cancelled',
-            'درخواست برداشت لغو شد',
-            "درخواست برداشت #$withdrawalId لغو شد و مبلغ $amount $currency بازگردانده شد.",
-            ['withdrawal_id' => $withdrawalId]
-        );
-    }
-
-    private function processWithdrawalReversed(array $data): void
-    {
-        $userId = $data['user_id'] ?? null;
-        $withdrawalId = $data['withdrawal_id'] ?? null;
-        $transactionId = $data['transaction_id'] ?? null;
-        $amount = $data['amount'] ?? 0;
-        $currency = $data['currency'] ?? 'irt';
-
-        if (!$userId || (!$withdrawalId && !$transactionId)) {
-            $this->logger->warning('withdrawal.reversed event missing required data', $data);
-            return;
+        try {
+            $auditTrail = $this->container->make(AuditTrail::class);
+            $auditTrail->logEvent([
+                'user_id' => $userId,
+                'action' => 'withdrawal.approved',
+                'resource_id' => $withdrawalId,
+                'metadata' => ['amount' => $amount]
+            ]);
+        } catch (\Throwable $auditError) {
+            $this->logger->warning('withdrawal.approved.audit_failed_nonblocking', [
+                'user_id' => $userId,
+                'withdrawal_id' => $withdrawalId,
+                'error' => $auditError->getMessage(),
+            ]);
         }
 
-        $auditTrail = $this->container->make(AuditTrail::class);
-        $auditTrail->log([
-            'user_id' => $userId,
-            'action' => 'withdrawal.reversed',
-            'resource_id' => $withdrawalId ?: $transactionId,
-            'metadata' => [
-                'amount' => $amount,
-                'currency' => $currency,
-                'transaction_id' => $transactionId,
-                'reason' => $data['reason'] ?? null
-            ]
+        // FIX-S18-6 (unity): اعلان فقط از درِ واحد notification.requested (outbox)
+        // — فراخوانی مستقیم NotificationService در شنونده‌ها ممنوع است.
+        $outbox = $this->container->make(\App\Contracts\OutboxServiceInterface::class);
+        // FIX-S34-B14-F13: قرارداد record() = bool؛ false یعنی ثبت intent ناموفق —
+        // با پرتاب استثنا رخداد والد در retry می‌ماند (قبلاً false بی‌صدا بود).
+        $recorded = $outbox->record('notification', $userId, 'notification.requested', [
+            'event_id'   => 'wd_approved_' . $withdrawalId, // 🛡️ FIX-R18-M11: dedupe قطعی
+            'user_id'    => $userId,
+            'type'       => 'withdrawal.approved',
+            'title'      => 'درخواست برداشت تأیید شد',
+            'message'    => "درخواست برداشت #{$withdrawalId} تأیید شد و به زودی پردازش خواهد شد.",
+            'data'       => ['withdrawal_id' => $withdrawalId, 'event_id' => 'wd_approved_' . $withdrawalId],
         ]);
-
-        $notificationService = $this->container->make(NotificationService::class);
-        $notificationService->send(
-            $userId,
-            'withdrawal.reversed',
-            'برگشت برداشت',
-            "برداشت #" . ($withdrawalId ?: $transactionId) . " معکوس شد و مبلغ $amount $currency بازگردانده شد.",
-            ['withdrawal_id' => $withdrawalId, 'transaction_id' => $transactionId]
-        );
+        if ($recorded !== true) {
+            throw new \RuntimeException('ثبت notification.requested (withdrawal.approved) در outbox ناموفق بود — رخداد والد برای retry باقی می‌ماند (FIX-S34-B14-F13)');
+        }
     }
+
+    // 🧹 S31-C-W1-3: processWithdrawalCancelled() و processWithdrawalReversed() حذف شدند —
+    // تنها فراخوان‌شان handleWithdrawalEvent(WithdrawalEvent) بود که خودش هیچ‌گاه
+    // register نشده بود (کد مردهٔ از قبل). منطق cancelled/reversed در تاریخچهٔ git
+    // و دفتر کل حذف rule-6 این بچ ثبت است؛ مسیر زنده فقط created/approved است.
 }

@@ -28,6 +28,7 @@ class AlertRequestListener
                 ]);
             }
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.AlertRequestListener.handle']);
             $this->logger->error('alert.request.listener_exception', [
                 'error' => $e->getMessage(),
                 'alert' => $event->alert,

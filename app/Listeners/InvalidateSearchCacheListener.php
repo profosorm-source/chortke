@@ -4,97 +4,90 @@ declare(strict_types=1);
 
 namespace App\Listeners;
 
-use Core\Container;
+use App\Events\TaskCompletedEvent;
 use App\Services\Cache\CacheInvalidationService;
-use App\Contracts\LoggerInterface;
+use Core\Event;
 
 /**
- * InvalidateSearchCacheListener
- * 
- * شنونده رویدادهای اصلی سیستم جهت باطل‌سازی خودکار و پویای کش جستجوی ماژول‌ها.
+ * 🛡️ FIX-R22-B7 — شنوندهٔ باطل‌سازی کش جست‌وجو (تکمیل FIX-S20-ISCL/DEADFILE)
+ *
+ * زمینهٔ تاریخی: FIX-S20 تولیدکننده‌های رویدادهای search-bust را داشت ولی کلاس
+ * شنونده هرگز ساخته و وصل نشد («مستند‌شده ولی اجرا‌نشده» — همان الگوی R21-B).
+ *
+ * 🛡️ M-07 (بخش ۳۲): باطل‌سازی هدفمند — رفتار قبلی روی «هر» رویداد (به‌ویژه
+ * TaskCompletedEvent که در پلتفرم تسک بسیار پرتکرار است) کل تگ search را flush
+ * می‌کرد: کش جستجو عملاً بی‌اثر + ریسک stampede (sMembers/del روی مجموعهٔ بزرگ
+ * کلیدها). اکنون:
+ *   - رویداد مالک‌دار (payload دارای user_id) → فقط تگ per-user همان کاربر
+ *     (search:user:{id}) — همهٔ کلیدهای UserSearchProvider زیر همین تگ می‌نشینند؛
+ *   - رویداد ماژولی (prediction/lottery/…) → فقط تگ‌های همان ماژول؛
+ *   - فقط وقتی نه کاربر و نه ماژولی شناخته نشود (حالت ناشناخته) فلش کلی تگ
+ *     search به‌عنوان fallback محافظه‌کارانه می‌ماند.
+ *
+ * نکتهٔ نام رویداد: dispatcher پیلودهای غیر-Event را در GenericEvent بی‌نام می‌پیچد؛
+ * بنابراین نام دقیق رویداد مثل الگوی bootstrap ($projectionSyncEvents) توسط closure
+ * ثبت‌کننده به صریح به handle() تزریق می‌شود.
  */
-class InvalidateSearchCacheListener
+final class InvalidateSearchCacheListener
 {
-    private CacheInvalidationService $cacheInvalidationService;
-    private LoggerInterface $logger;
     public function __construct(
-        CacheInvalidationService $cacheInvalidationService,
-        LoggerInterface $logger
-    ) {        $this->cacheInvalidationService = $cacheInvalidationService;
-        $this->logger = $logger;
-
+        private readonly CacheInvalidationService $cacheInvalidation,
+    ) {
     }
 
-    public function handle($event): void
+    /** @param object|array<string, mixed> $payload */
+    public function handle(string $eventName, object|array $payload = []): void
     {
-        $eventName = '';
-        if (is_object($event)) {
-            if (method_exists($event, 'getName')) {
-                $eventName = (string)$event->getName();
-            } else {
-                $eventName = get_class($event);
-            }
-        } else {
-            $eventName = (string)$event;
-        }
-        
-        $data = [];
-        if (method_exists($event, 'getData')) {
-            $data = (array)$event->getData();
-        }
+        $module = match ($eventName) {
+            'prediction.created', 'prediction.updated' => 'prediction',
+            'lottery.created'                          => 'lottery',
+            'ticket.created'                           => 'ticket',
+            // تسک تکمیل‌شده فضای نام ماژول جست‌وجوی اختصاصی ندارد — فقط per-user.
+            TaskCompletedEvent::class                  => null,
+            default                                    => null,
+        };
 
-        $this->logger->info('search.cache.invalidation.event_received', [
-            'event' => $eventName,
-            'data' => $data
-        ]);
+        $userId = $this->payloadUserId($payload);
 
-        // نقشه نگاشت نام رویدادها به ماژول‌های جستجو
-        $mapping = [
-            'ad.created' => 'social_task',
-            'ad.updated' => 'social_task',
-            'ad.status_changed' => 'social_task',
-            'seo_ad.created' => 'seo_ad',
-            'seo_ad.approved' => 'seo_ad',
-            'seo_ad.rejected' => 'seo_ad',
-            'seo_ad.paused' => 'seo_ad',
-            \App\Events\TaskCompletedEvent::class => 'custom_task',
-            'task.created' => 'custom_task',
-            'task.approved' => 'custom_task',
-            'prediction.created' => 'prediction',
-            'lottery.created' => 'lottery',
-            'coupon.created' => 'coupon',
-            'ticket.created' => 'ticket',
-            'ticket.updated' => 'ticket',
-            'content.created' => 'content',
-            'content.updated' => 'content',
-            'direct_message.created' => 'direct_message',
-            'investment.created' => 'investment',
-            'investment.updated' => 'investment',
-            'investment_plan.updated' => 'investment',
-            'bug_report.created' => 'bug_report',
-            'escrow.created' => 'escrow',
-            'escrow.updated' => 'escrow'
-        ];
-
-        // استخراج ماژول از داده‌های رویداد یا از روی جدول نگاشت بالا
-        $module = $data['module'] ?? $data['type'] ?? $data['task_type'] ?? null;
-        if ($module === null || $module === '') {
-            $module = $mapping[$eventName] ?? null;
+        if ($module !== null) {
+            $this->cacheInvalidation->invalidateModuleSearch($module);
         }
 
-        if ($module !== null && $module !== '') {
-            $this->cacheInvalidationService->invalidateModuleSearch((string)$module);
-            $this->cacheInvalidationService->invalidateSearch(); // همیشه کل سرچ را برای اطمینان باطل کن
-            $this->logger->info('search.cache.invalidation.completed', [
-                'event' => $eventName,
-                'module' => $module
-            ]);
-        } else {
-            // در غیر این صورت کل کش مربوط به جستجوها را باطل می‌کنیم
-            $this->cacheInvalidationService->invalidateSearch();
-            $this->logger->info('search.cache.invalidation.fallback_completed', [
-                'event' => $eventName
-            ]);
+        if ($userId > 0) {
+            // M-07: هدفمند — فقط کلیدهای جستجوی همین کاربر (تگ search:user:{id}).
+            $this->cacheInvalidation->invalidateSearch($userId);
+            return;
         }
+
+        if ($module === null) {
+            // نه کاربر، نه ماژول — fallback قدیمی (فلش کل تگ search) می‌ماند تا
+            // رویدادِ ناشناختهٔ آینده دادهٔ کهنه پشت کش نگذارد.
+            $this->cacheInvalidation->invalidateSearch();
+        }
+        // ماژول شناخته شد ولی کاربر نه → فلش ماژول کافی است؛ کلیدهای user-scoped
+        // هیچ دادهٔ ماژولِ عمومی ندارند (UserSearchProvider فقط scope=user می‌خواند).
+    }
+
+    /**
+     * استخراج user_id از پیلود (آرایهٔ کانونیک یا Event). مقدار نامعتبر → 0.
+     *
+     * @param object|array<string, mixed> $payload
+     */
+    private function payloadUserId(object|array $payload): int
+    {
+        $data = $payload instanceof Event ? $payload->getData() : $payload;
+        if (!is_array($data)) {
+            return 0;
+        }
+
+        $raw = $data['user_id'] ?? $data['userId'] ?? null;
+        if (is_int($raw)) {
+            return max(0, $raw);
+        }
+        if (is_string($raw) && ctype_digit($raw)) {
+            return max(0, (int)$raw);
+        }
+
+        return 0;
     }
 }

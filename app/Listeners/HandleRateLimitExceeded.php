@@ -42,11 +42,20 @@ class HandleRateLimitExceeded
         $this->db = $db;
 }
 
-    public function handle(RateLimitExceededEvent $event): void
+    public function handle(\Core\Event $event): void
     {
-        $key       = $event->key;
-        $strategy  = $event->strategy;
-        $ip        = $event->ipAddress;
+        // FIX-EVENT-WIRING-2: RateLimiter رویداد را به شکل آرایه‌ی ساده
+        // ['key' => ..., 'ip' => ...] ارسال می‌کند (GenericEvent)؛ امضای قبلی
+        // تایپ‌دار (RateLimitExceededEvent $event) همیشه TypeError می‌داد و این
+        // listener هرگز عملاً اجرا نمی‌شد. داده اکنون از getData() با پوشش
+        // هر دو شکل کلید (ip/ipAddress) خوانده می‌شود و نبود strategy نیز
+        // مجاز است (RateLimiter آن را در payload نمی‌فرستد).
+        $rawData = $event->getData();
+        $data = is_array($rawData) ? $rawData : [];
+
+        $key       = str_value($data['key'] ?? 'unknown');
+        $strategy  = str_value($data['strategy'] ?? 'n/a');
+        $ip        = str_value($data['ip'] ?? ($data['ipAddress'] ?? 'unknown'));
 
         // ۱. Alert به ادمین (با cooldown برای جلوگیری از spam)
         $this->alertAdminIfNotCoolingDown($key, $strategy, $ip);
@@ -60,16 +69,23 @@ class HandleRateLimitExceeded
         $cooldownKey = 'rate_limit_alert_cooldown:' . md5($key);
 
         try {
-            // بررسی cooldown از کش
-            $onCooldown = $this->cache->get($cooldownKey, false);
-            if ($onCooldown) {
-                return;
+            // FIX-M2M8 (گزارش ماژول ۲، M8): cooldown اتمیک SETNX — الگوی get/put
+            // قبلی رقابتی بود و درخواست‌های هم‌زمان چند اعلان می‌ساختند؛
+            // اولین claim برنده است و بقیه بدون ارسال برمی‌گردند.
+            $claimed = $this->cache->add($cooldownKey, true, self::ALERT_COOLDOWN_SECONDS);
+            if (!$claimed) {
+                return; // در cooldown هستیم یا claim نشد — بدون اعلان
             }
-
-            // ثبت cooldown در کش
-            $this->cache->putSeconds($cooldownKey, true, self::ALERT_COOLDOWN_SECONDS);
-        } catch (\Throwable) {
-            // اگر کش در دسترس نبود، ادامه بده و alert بفرست
+        } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.HandleRateLimitExceeded.alertAdminIfNotCoolingDown']);
+            // FIX-M2M8: در outage کش، اعلان inline نمی‌فرستیم — هم مسیر deny
+            // از provider کند گیر نمی‌کند و هم رگبار اعلان‌های هم‌زمان نمی‌سازد؛
+            // رویداد در Sentry ثبت شد و worker-outbox/لاگ قابل پیگیری است.
+            $this->logger->warning('rate_limit.admin_alert_skipped_cache_outage', [
+                'key' => $key,
+                'ip'  => $ip,
+            ]);
+            return;
         }
 
         try {
@@ -85,6 +101,7 @@ class HandleRateLimitExceeded
                 'high'
             );
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.HandleRateLimitExceeded.alertAdminIfNotCoolingDown']);
             $this->logger->error('rate_limit.admin_alert_failed', [
                 'key'   => $key,
                 'ip'    => $ip,
@@ -98,24 +115,42 @@ class HandleRateLimitExceeded
         $counterKey = 'rate_exceeded_count:' . md5($ip);
 
         try {
-            $count = (int) $this->cache->increment($counterKey, 1, self::FLAG_WINDOW_SECONDS);
+            // FIX-C8 (یافتهٔ ۵۸): increment طبق CacheInterface مقدار int|false برمی‌گرداند؛
+            // cast قبلی (int) شکست مخزن را به ۰ تبدیل می‌کرد و فلگ آستانه
+            // ($count === FLAG_THRESHOLD) هرگز تریپ نمی‌شد (fail-open در سوءاستفاده).
+            // اکنون شکست مخزن → بدون فلگ (fail-closed برای نوشتن DB) با لاگ شفاف.
+            $count = $this->cache->increment($counterKey, 1, self::FLAG_WINDOW_SECONDS);
+            if (!is_int($count)) {
+                $this->logger->warning('rate_limit.counter_unavailable', [
+                    'key' => $counterKey,
+                ]);
+                return;
+            }
 
-            if ($count < self::FLAG_THRESHOLD) {
+            // 🛡️ FIX-S18-4 (Medium — S18-AUDIT): فلگ فقط در «مرزِ دقیقِ» آستانه
+            // نوشته می‌شود ($count === FLAG_THRESHOLD) نه در هر تخطّیِ پس از آن.
+            // قبلاً از شمارش ۵ به بعد، هر تخطّی یک INSERT می‌ساخت و جدول
+            // suspect_flags کلید UNIQUE ندارد (FIX-X187) ⇒ سرریزِ عمدیِ rate-limit
+            // از یک IP = INSERT بی‌کران (DoSِ نوشتن در DB). شمارنده per-IP با TTL
+            // = FLAG_WINDOW_SECONDS منقضی می‌شود ⇒ حداکثر یک فلگ per IP per window؛
+            // هدف فلگ (علمِ ادمین برای بررسی دستی) با همین یک ردیف برآورده است.
+            if ($count !== self::FLAG_THRESHOLD) {
                 return;
             }
 
             // Flag IP در دیتابیس برای بررسی دستی توسط ادمین
+            // FIX-X187 (راند ۴۷): INSERT قبلی ستون‌های type/identifier/count/flagged_at را
+            // می‌نوشت که در اسکیمای واقعی suspect_flags وجود ندارند (ستون‌ها: user_id
+            // NOT NULL، flag_type، reason، created_at) و کلید UNIQUE برای
+            // ON DUPLICATE KEY UPDATE هم هیچ‌وقت وجود نداشت → هر فلگ‌برداری
+            // «rate_limit.flag_failed: Unknown column 'type'» می‌شد و ردیابی
+            // متخلفانِ نرخ‌سنجی هرگز ذخیره نمی‌شد. اکنون INSERT با اسکیمای واقعی
+            // هم‌راستاست (user_id=0 = سنتینل «فلگ IP، بدون کاربر»؛ شمارش داخل reason).
             $this->db->prepare(
-                "INSERT INTO suspect_flags (type, identifier, reason, count, flagged_at)
-                 VALUES ('ip', ?, ?, ?, NOW())
-                 ON DUPLICATE KEY UPDATE
-                     count = count + 1,
-                     reason = VALUES(reason),
-                     flagged_at = NOW()"
+                "INSERT INTO suspect_flags (user_id, flag_type, reason)
+                 VALUES (0, 'ip', ?)"
             )->execute([
-                $ip,
-                "Rate limit exceeded {$count}x on key: {$key}",
-                $count,
+                "Rate limit exceeded {$count}x on key: {$key} — IP: {$ip}",
             ]);
 
             $this->logger->warning('rate_limit.ip_flagged', [
@@ -124,6 +159,7 @@ class HandleRateLimitExceeded
                 'count' => $count,
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.HandleRateLimitExceeded.incrementAndMaybeFlagIp']);
             $this->logger->error('rate_limit.flag_failed', [
                 'ip'    => $ip,
                 'error' => $e->getMessage(),

@@ -16,10 +16,16 @@ class FeatureFlagChanged extends Event
 
     public string $featureName;
     public string $action;
+    /** @var array<string, mixed> */
     public array $oldValues;
+    /** @var array<string, mixed> */
     public array $newValues;
     public ?int $changedBy;
     public \DateTime $changedAt;
+    /**
+     * @param array<string, mixed> $oldValues
+     * @param array<string, mixed> $newValues
+     */
     public function __construct(
         string $featureName,
         string $action,
@@ -52,6 +58,7 @@ class FeatureFlagChanged extends Event
     /**
      * دریافت تغییرات به صورت Array
      */
+    /** @return array<string, mixed> */
     public function getChanges(): array
     {
         $changes = [];

@@ -21,134 +21,104 @@ use Core\Container;
  * - Audit logging
  * - Ledger updates
  */
+/**
+ * ⚠️ الگوی رسمی (A4): وابستگی‌های سنگین عمداً به‌صورت lazy از Container گرفته
+ * می‌شوند (سازنده فقط Container/Logger) تا از چرخه‌ی رویدادی
+ * (Event → Service → dispatch → Listener) جلوگیری شود.
+ * مرجع: docs/architecture_and_standards.md §۶
+ */
+
 class EscrowListener
 {
     private Container $container;
     private LoggerInterface $logger;
-    private IdempotencyService $idempotencyService;
 
-    public function __construct(Container $container, LoggerInterface $logger, IdempotencyService $idempotencyService)
-    {
+    public function __construct(Container $container, LoggerInterface $logger) {
         $this->container = $container;
         $this->logger = $logger;
-        $this->idempotencyService = $idempotencyService;
     }
 
     /**
      * Handle escrow.released event
      * 
-     * Credits wallet
-     * Updates ledger
-     * Sends notification
+     * Does not mutate wallets: settlement already happened transactionally.
+     * Writes audit/notification projections only
      */
-    public function handle(EscrowReleasedEvent $event): void
+    public function handle(\Core\Event $event): void
     {
         try {
-            $data = $event->getData();
-            $escrowId = $data['escrow_id'] ?? null;
-            $recipientId = $data['recipient_id'] ?? null;
-            $amount = $data['amount'] ?? 0;
-            $currency = $data['currency'] ?? 'irt';
+            $rawData = $event->getData();
+            $data = is_array($rawData) ? $rawData : [];
+
+            // FIX: Listener may run from HTTP request OR CLI/Job context.
+            // app()->request is only valid in HTTP context.
+            $correlationId = null;
+            if (PHP_SAPI !== 'cli' && function_exists('app')) {
+                try { $correlationId = app()->request->header('x-request-id'); } catch (\Throwable $e) {
+                    \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.EscrowListener.handle']);
+            $this->logger->warning('escrowlistener.operation_failed', ['error' => $e->getMessage()]);
+        }
+            }
+            $correlationId = $correlationId ?? ($data['correlation_id'] ?? 'cli-' . bin2hex(random_bytes(4)));
+
+            $escrowId = int_value($data['escrow_id'] ?? 0);
+            $recipientId = int_value($data['recipient_id'] ?? $data['seller_id'] ?? $data['user_id'] ?? 0);
+            $amount = str_value($data['amount'] ?? 0);
+            $currency = str_value($data['currency'] ?? 'irt');
 
             if (!$escrowId || !$recipientId) {
                 $this->logger->warning('escrow.released event missing required data', $data);
                 return;
             }
 
-            // Credit wallet (prefer async Outbox)
-            $walletService = $this->container->make(WalletServiceInterface::class);
-            $outbox = null;
-            try {
-                $outbox = $this->container->make(\App\Services\OutboxService::class);
-            } catch (\Throwable $e) {
-                // no outbox available
-            }
-
-            $idemKey = 'escrow_rel:' . $escrowId;
-
-            if ($outbox) {
-                $payload = [
-                    'user_id' => (int)$recipientId,
-                    'amount' => (string)$amount,
-                    'currency' => $currency,
-                    'metadata' => [
-                        'type' => 'escrow_release',
-                        'escrow_id' => $escrowId,
-                        'idempotency_key' => $idemKey,
-                    ],
-                ];
-                $ok = $outbox->record('escrow', $escrowId, 'wallet.deposit.requested', $payload);
-                if (!$ok) {
-                    $this->logger->error('escrow.outbox_record_failed', ['escrow_id' => $escrowId]);
-                    return;
-                }
-                $result = ['transaction_id' => null];
-            } else {
-                $payload = [
-                    'user_id' => (int)$recipientId,
-                    'amount' => (string)$amount,
-                    'currency' => $currency,
-                    'metadata' => [
-                        'type' => 'escrow_release',
-                        'escrow_id' => $escrowId,
-                    ],
-                ];
-
-                $depositResult = $this->idempotencyService->executeWithTransaction(
-                    'wallet.deposit',
-                    (int)$recipientId,
-                    $payload,
-                    function () use ($walletService, $recipientId, $amount, $currency, $payload) {
-                        return $walletService->deposit($recipientId, $amount, $currency, $payload['metadata']);
-                    },
-                    $idemKey
-                );
-
-                if (empty($depositResult['success'])) {
-                    $this->logger->error('Failed to deposit escrow release to wallet', [
-                        'escrow_id' => $escrowId,
-                        'recipient_id' => $recipientId,
-                        'amount' => $amount,
-                        'result' => $depositResult,
-                    ]);
-                    return;
-                }
-
-                $result = $depositResult;
-            }
-
+            // Financial settlement is synchronous and transactional in FinancialEscrowService/EscrowService.
+            // This listener is deliberately side-effect free for balances: async delivery must never pay twice.
             // Log to audit trail
             $auditTrail = $this->container->make(AuditTrail::class);
-            $auditTrail->log([
+            $auditTrail->logEvent([
                 'user_id' => $recipientId,
                 'action' => 'escrow.released',
                 'resource_id' => $escrowId,
                 'metadata' => [
                     'amount' => $amount,
                     'currency' => $currency,
-                    'wallet_transaction_id' => $result['transaction_id'] ?? null
+                    'wallet_transaction_id' => null,
+                    'correlation_id' => $correlationId,
                 ]
             ]);
 
-            // Send notification
-            $notificationService = $this->container->make(NotificationService::class);
-            $notificationService->send(
-                $recipientId,
-                'escrow.released',
-                'وجه کسری آزاد شد',
-                "مبلغ $amount $currency از escrow #$escrowId به حساب شما منتقل شد.",
-                [
+            // Notification is asynchronous through the outbox. Financial payout
+            // is intentionally absent from this listener; it already happened in
+            // the settlement transaction.
+            $outbox = $this->container->make(\App\Contracts\OutboxServiceInterface::class);
+            $outbox->record('escrow', int_value($escrowId), 'notification.requested', [
+                // 🛡️ FIX-R18-M11: event_id قطعی 'escrow_released_{id}' تا تحویل تکراری
+                // (outbox zombie-recovery/replay) اعلان مضاعف نسازد (claim-dedupe دیسپچر).
+                'event_id' => 'escrow_released_' . int_value($escrowId),
+                'user_id' => int_value($recipientId),
+                'type' => 'system',
+                'title' => 'وجه امانی تسویه شد',
+                'message' => "مبلغ $amount $currency از escrow #$escrowId تسویه شد.",
+                'data' => [
                     'escrow_id' => $escrowId,
                     'amount' => $amount,
-                    'transaction_id' => $result['transaction_id'] ?? null
-                ]
-            );
+                    'currency' => $currency,
+                    'correlation_id' => $correlationId,
+                    'event_id' => 'escrow_released_' . int_value($escrowId),
+                ],
+            ]);
 
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.EscrowListener.handle']);
             $this->logger->error('escrow.released listener failed', [
                 'error' => $e->getMessage(),
                 'event' => $event->getData()
             ]);
+            // 🛡️ FIX-S36-B15-S11: خطای اثر الزامی پس از logging دوباره پرتاب می‌شود تا
+            // OutboxPublisher رویداد را published تلقی نکند و به markForRetry/DLQ برود.
+            // retry ایمن است: اعلان event_id قطعی (dedupe) دارد و audit تحویل تکراری
+            // قابل‌تحمل است — قبلاً بلعیدن خطا یعنی رویداد موفقِ کاذب و اثر ناتمام بدون retry.
+            throw $e;
         }
     }
 }

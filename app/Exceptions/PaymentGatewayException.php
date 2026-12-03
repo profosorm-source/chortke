@@ -14,14 +14,14 @@ namespace App\Exceptions;
  */
 class PaymentGatewayException extends \Core\Exceptions\ExternalServiceException
 {
-    protected $code = 500;
-    protected $message = 'Payment gateway error occurred';
+    private const DEFAULT_CODE = 500;
+    private const DEFAULT_MESSAGE = 'Payment gateway error occurred';
 
     public function __construct(
         string $message = '',
-        int $code = 500,
+        int $code = self::DEFAULT_CODE,
         ?\Throwable $previous = null
     ) {
-        parent::__construct($message ?: $this->message, $code, $previous);
+        parent::__construct($message ?: self::DEFAULT_MESSAGE, $code, $previous);
     }
 }

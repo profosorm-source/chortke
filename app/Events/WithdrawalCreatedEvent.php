@@ -10,20 +10,29 @@ class WithdrawalCreatedEvent extends Event
 {
     public int $userId;
     public int $withdrawalId;
-    public float $amount;
+    /**
+     * FIX-R36-W3 (F-A19d-08): money follows the platform decimal-string contract
+     * (never float in money - pattern InvestmentCreatedEvent). Union float|string
+     * keeps legacy float callers working: floats are normalized to decimal strings
+     * (sprintf %%.10F) so scientific notation can never leak into payloads.
+     */
+    public float|string $amount;
     public string $currency;
     public string $status;
     public \DateTimeInterface $occurredAt;
     public function __construct(
         int $userId,
         int $withdrawalId,
-        float $amount,
+        float|string $amount,
         string $currency = 'irt',
         string $status = 'pending',
         \DateTimeInterface $occurredAt = new \DateTimeImmutable()
     ) {        $this->userId = $userId;
         $this->withdrawalId = $withdrawalId;
-        $this->amount = $amount;
+        // FIX-R36-W3 (F-A19d-08): normalize legacy float callers to decimal-string
+        $this->amount = is_float($amount)
+            ? rtrim(rtrim(sprintf('%.10F', $amount), '0'), '.')
+            : $amount;
         $this->currency = $currency;
         $this->status = $status;
         $this->occurredAt = $occurredAt;
@@ -31,7 +40,7 @@ class WithdrawalCreatedEvent extends Event
         parent::__construct([
             'user_id' => $userId,
             'withdrawal_id' => $withdrawalId,
-            'amount' => $amount,
+            'amount' => $this->amount,
             'currency' => $currency,
             'status' => $status,
             'occurred_at' => $occurredAt->format(\DateTime::ATOM)

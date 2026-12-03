@@ -4,60 +4,64 @@ declare(strict_types=1);
 
 namespace App\Listeners;
 
-use Core\Container;
 use Core\Event;
 use App\Contracts\LoggerInterface;
 use App\Services\Gamification\XpService;
 use App\Services\Shared\ReferralService;
-use App\Contracts\WalletServiceInterface;
 use App\Services\Notification\NotificationService;
-use App\Services\Shared\IdempotencyService;
 use App\Services\Cache\CacheInvalidationService;
 use App\Enums\ModuleContext;
+use App\Contracts\OutboxServiceInterface;
 
 /**
  * Content Event Listeners
- * 
+ *
  * مجموعه‌ای از Listener‌های محتوایی برای پاسخ‌دهی به رویدادهای مختلف سیکل حیات محتوا
  * شامل: تایید، رد، انتشار، ثبت درآمد و پرداخت
- * 
+ *
  * یکی از خروجی‌های Event-Driven Decoupling است که وابستگی‌های ContentService را کاهش می‌دهد
- * 
+ *
  * @package App\Listeners
  */
 class ContentEventListeners
 {
+
+    /**
+     * 🛡️ FIX-R68-02 (T28-24): الگوی setting(k, d) ?: d مقدار ذخیره‌شدهٔ صفر را
+     * (مضری غیرفعال/ریزش خاموش) به پیش‌فرض برمی‌گرداند؛ فقط null/رشتهٔ خالی
+     * «غیبت» معنی می‌دهند و صفر مشروع می‌ماند.
+     */
+    private static function settingOr(string $key, float $default): float
+    {
+        $raw = setting($key);
+        return ($raw === null || $raw === '') ? $default : float_value($raw);
+    }
+
     protected LoggerInterface $logger;
     protected XpService $xpService;
     protected ReferralService $referralService;
     protected NotificationService $notificationService;
     protected CacheInvalidationService $cacheInvalidationService;
-    protected WalletServiceInterface $walletService;
-    protected ?\App\Services\OutboxService $outbox;
-    protected IdempotencyService $idempotencyService;
+    protected ?OutboxServiceInterface $outbox;
     public function __construct(
         LoggerInterface $logger,
         XpService $xpService,
         ReferralService $referralService,
         NotificationService $notificationService,
         CacheInvalidationService $cacheInvalidationService,
-        WalletServiceInterface $walletService,
-        ?\App\Services\OutboxService $outbox = null,
-        IdempotencyService $idempotencyService
-    ) {        $this->logger = $logger;
+        ?OutboxServiceInterface $outbox = null
+    ) {
+        $this->logger = $logger;
         $this->xpService = $xpService;
         $this->referralService = $referralService;
         $this->notificationService = $notificationService;
         $this->cacheInvalidationService = $cacheInvalidationService;
-        $this->walletService = $walletService;
         $this->outbox = $outbox;
-        $this->idempotencyService = $idempotencyService;
-
     }
 
     /**
      * ContentApprovedListener
-     * 
+     *
      * وقتی محتوا تایید می‌شود:
      * - XP به کاربر اعطا می‌شود
      * - بونوس Referral بررسی می‌شود
@@ -81,13 +85,13 @@ class ContentEventListeners
             ]);
 
             // 1. اعطای XP به کاربر
-            $this->awardContentApprovalXp((int)$userId, (int)$submissionId);
+            $this->awardContentApprovalXp(int_value($userId), int_value($submissionId));
 
             // 2. بررسی بونوس Referral
-            $this->processReferralBonus((int)$userId, (int)$submissionId);
+            $this->processReferralBonus(int_value($userId), int_value($submissionId));
 
             // 3. اطلاع‌رسانی به کاربر
-            $this->notifyContentApproved((int)$userId, (int)$submissionId);
+            $this->notifyContentApproved(int_value($userId), int_value($submissionId));
 
             // 4. باطل‌سازی کش جستجو
             $this->invalidateContentCache();
@@ -103,12 +107,13 @@ class ContentEventListeners
                 'exception' => get_class($e),
                 'trace' => $e->getTraceAsString()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'content_listener.handleContentApproved']);
         }
     }
 
     /**
      * ContentRejectedListener
-     * 
+     *
      * وقتی محتوا رد می‌شود:
      * - کاربر مطلع می‌شود
      */
@@ -131,7 +136,7 @@ class ContentEventListeners
             ]);
 
             // اطلاع‌رسانی به کاربر
-            $this->notifyContentRejected((int)$userId, (int)$submissionId, $reason);
+            $this->notifyContentRejected(int_value($userId), int_value($submissionId), str_value($reason));
 
             $this->logger->info('content.rejected.completed', [
                 'submission_id' => $submissionId,
@@ -144,12 +149,13 @@ class ContentEventListeners
                 'exception' => get_class($e),
                 'trace' => $e->getTraceAsString()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'content_listener.handleContentRejected']);
         }
     }
 
     /**
      * ContentPublishedListener
-     * 
+     *
      * وقتی محتوا منتشر می‌شود:
      * - کش جستجو باطل می‌شود
      * - اطلاع‌رسانی صورت می‌گیرد
@@ -175,7 +181,7 @@ class ContentEventListeners
             $this->invalidateContentCache();
 
             // اطلاع‌رسانی
-            $this->notifyContentPublished((int)$userId, (int)$submissionId);
+            $this->notifyContentPublished(int_value($userId), int_value($submissionId));
 
             $this->logger->info('content.published.completed', [
                 'submission_id' => $submissionId,
@@ -188,97 +194,69 @@ class ContentEventListeners
                 'exception' => get_class($e),
                 'trace' => $e->getTraceAsString()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'content_listener.handleContentPublished']);
         }
     }
 
     /**
-     * ContentRevenueRecordedListener
-     * 
-     * وقتی درآمد محتوا ثبت می‌شود:
-     * - Audit trail ثبت می‌شود
+     * 🛡️ FIX-DEAD-EVENT: متد handleContentRevenueRecorded حذف شد — هرگز register
+     * نمی‌شد و producer آن (content.revenue_recorded) هم حذف شد (رکورد درآمد در
+     * content_revenues منبع حقیقت است و این متد فقط لاگ می‌نوشت).
      */
-    public function handleContentRevenueRecorded(Event $event): void
+
+    /**
+     * ContentRevenuePaymentRecordedListener (PRIMARY / NOTIFICATION_ONLY)
+     *
+     * پرداخت درآمد محتوا از فاز ۲ به بعد داخل ContentService::payRevenue به‌صورت مستقیم،
+     * اتمیک و idempotent انجام می‌شود. بنابراین Listener فقط side-effect غیرمالی
+     * مثل اطلاع‌رسانی را انجام می‌دهد و هیچ واریزی به کیف پول نمی‌زند.
+     */
+    public function handleContentRevenuePaymentRecorded(Event $event): void
     {
         try {
             $data = $event->getData();
-            $submissionId = $data['submission_id'] ?? null;
-            $userId = $data['user_id'] ?? null;
-            $revenueId = $data['revenue_id'] ?? null;
-            $period = $data['period'] ?? null;
+            $revenueId = int_value($data['revenue_id'] ?? 0);
+            $userId = int_value($data['user_id'] ?? 0);
+            $amount = float_value($data['amount'] ?? 0);
+            // FIX-R36-W3 (F-A19e-07): واحد پول از payload — content_revenues.currency
+            // می‌تواند 'usdt' باشد (ContentService::payRevenue هر دو را می‌پذیرد؛
+            // ستون زندهٔ DB با default 'irt')؛ پیام قبلی همیشه «تومان» می‌چاپید.
+            $currency = str_value($data['currency'] ?? 'irt');
 
-            if (!$submissionId || !$userId || !$revenueId) {
-                $this->logger->warning('content.revenue_recorded.invalid_data', ['data' => $data]);
+            if ($revenueId <= 0 || $userId <= 0 || $amount <= 0) {
+                $this->logger->warning('content.revenue_payment_recorded.invalid_data', ['data' => $data]);
                 return;
             }
 
-            $this->logger->info('content.revenue_recorded.completed', [
-                'submission_id' => $submissionId,
+            $this->notifyContentRevenuePaid($userId, $amount, $currency);
+            $this->logger->info('content.revenue_payment_recorded.notification_sent', [
                 'revenue_id' => $revenueId,
                 'user_id' => $userId,
-                'period' => $period
+                'amount' => $amount,
             ]);
-
         } catch (\Throwable $e) {
-            $this->logger->error('content.revenue_recorded.failed', [
+            $this->logger->error('content.revenue_payment_recorded.failed', [
                 'error' => $e->getMessage(),
                 'exception' => get_class($e),
-                'trace' => $e->getTraceAsString()
+                'trace' => $e->getTraceAsString(),
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'content_listener.handleRevenuePaymentRecorded']);
         }
     }
 
     /**
-     * ContentRevenuePaidListener
-     * 
-     * وقتی درآمد محتوا پرداخت می‌شود:
-     * - مبلغ به کیف پول کاربر افزوده می‌شود
-     * - اطلاع‌رسانی صورت می‌گیرد
+     * 🧹 FIX-R22-B3 (D3 راند ۲۱-C): متد handleContentRevenuePaid حذف شد — رویداد
+     * legacy آن ('content.revenue_paid') هرگز تولید نمی‌شد و ثبتش در
+     * AppServiceProvider نیز برداشته شد. لحظهٔ واقعی پرداخت درآمد محتوا
+     * ContentService::payRevenue است که رویداد جایگزینِ سیم‌شدهٔ
+     * 'content.revenue.payment_recorded' را صادر می‌کند
+     * (→ handleContentRevenuePaymentRecorded). نگهداری handler قدیمی که به همان
+     * مسیر اعلان delegate می‌شد فقط ریسک اعلان تکراری/سوءبرداشت قرارداد داشت.
      */
-    public function handleContentRevenuePaid(Event $event): void
-    {
-        try {
-            $data = $event->getData();
-            $revenueId = $data['revenue_id'] ?? null;
-            $userId = $data['user_id'] ?? null;
-            $amount = $data['amount'] ?? null;
 
-            if (!$revenueId || !$userId || !$amount) {
-                $this->logger->warning('content.revenue_paid.invalid_data', ['data' => $data]);
-                return;
-            }
-
-            $this->logger->info('content.revenue_paid.started', [
-                'revenue_id' => $revenueId,
-                'user_id' => $userId,
-                'amount' => $amount
-            ]);
-
-            // واریز به کیف پول
-            $this->depositToWallet((int)$userId, (float)$amount, 'content_revenue', (int)$revenueId);
-
-            // اطلاع‌رسانی
-            $this->notifyContentRevenuePaid((int)$userId, (float)$amount);
-
-            $this->logger->info('content.revenue_paid.completed', [
-                'revenue_id' => $revenueId,
-                'user_id' => $userId,
-                'amount' => $amount
-            ]);
-
-        } catch (\Throwable $e) {
-            $this->logger->error('content.revenue_paid.failed', [
-                'error' => $e->getMessage(),
-                'exception' => get_class($e),
-                'trace' => $e->getTraceAsString()
-            ]);
-        }
-    }
-
-    /**
-     * ──────────────────────────────────────────────────────────
-     * HELPER METHODS
-     * ──────────────────────────────────────────────────────────
-     */
+    // ──────────────────────────────────────────────────────────
+    // HELPER METHODS
+    // ──────────────────────────────────────────────────────────
 
     /**
      * اعطای XP برای تایید محتوا
@@ -286,13 +264,12 @@ class ContentEventListeners
     private function awardContentApprovalXp(int $userId, int $submissionId): void
     {
         try {
-            $xpService = $this->xpService;
-
-            // 50 XP برای تایید محتوا
-            $baseXp = 50.0;
+            // FIX-XP-SETTINGS: مقدار XP از تنظیمات پنل مدیریت (→ تنظیمات → امتیازها)
+            // خوانده می‌شود؛ عدد ۵۰ فقط fallback برای نصب بدون رکورد تنظیمات است.
+            $baseXp = float_value(self::settingOr('xp_content_approval', 50.0));
             $idempotencyKey = "content_approved_{$submissionId}";
 
-            $success = $xpService->award(
+            $success = $this->xpService->award(
                 userId: $userId,
                 context: ModuleContext::CONTENT,
                 baseXp: $baseXp,
@@ -317,6 +294,7 @@ class ContentEventListeners
                 'submission_id' => $submissionId,
                 'error' => $e->getMessage()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, $userId, ['operation' => 'content_listener.awardXp']);
         }
     }
 
@@ -326,10 +304,7 @@ class ContentEventListeners
     private function processReferralBonus(int $userId, int $submissionId): void
     {
         try {
-            $referralService = $this->referralService;
-
-            // بررسی اینکه آیا این کاربر از طریق referral وارد شده است
-            $referralResult = $referralService->checkAndAwardBonus(
+            $referralResult = $this->referralService->checkAndAwardBonus(
                 userId: $userId,
                 context: 'content_approval',
                 referenceId: $submissionId
@@ -347,6 +322,7 @@ class ContentEventListeners
                 'submission_id' => $submissionId,
                 'error' => $e->getMessage()
             ]);
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, $userId, ['operation' => 'content_listener.referralBonus']);
         }
     }
 
@@ -356,17 +332,18 @@ class ContentEventListeners
     private function notifyContentApproved(int $userId, int $submissionId): void
     {
         try {
-            $notificationService = $this->notificationService;
-
-            $notificationService->notify(
+            $this->notificationService->send(
                 userId: $userId,
                 type: 'content_approved',
                 title: 'محتوای شما تایید شد',
                 message: 'محتوای ارسالی شما توسط تیم مدیریت تایید شده است.',
+                // 🛡️ FIX-Q4-MOD24-14: action_url به پارامتر named منتقل شد — ستون
+                // action_url جدول اعلان از actionUrl پر می‌شود نه از data؛ دکمهٔ
+                // میان‌برِ اعلان‌ها قبلاً گم می‌شد.
                 data: [
-                    'submission_id' => $submissionId,
-                    'action_url' => "/content/{$submissionId}"
-                ]
+                    'submission_id' => $submissionId
+                ],
+                actionUrl: "/content/{$submissionId}"
             );
 
             $this->logger->info('content.approved_notification_sent', [
@@ -374,6 +351,7 @@ class ContentEventListeners
                 'submission_id' => $submissionId
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.ContentEventListeners.notifyContentApproved']);
             $this->logger->error('content.approved_notification_exception', [
                 'user_id' => $userId,
                 'submission_id' => $submissionId,
@@ -388,9 +366,11 @@ class ContentEventListeners
     private function notifyContentRejected(int $userId, int $submissionId, string $reason): void
     {
         try {
-            $notificationService = $this->notificationService;
-
-            $notificationService->notify(
+            // 🛡️ FIX-S18-10 (Low — S18-AUDIT): مهارِ طول + حذفِ تگ در مرز —
+            // reason از payload رویداد می‌آید و نباید حامل HTML/ورودیِ بی‌کران باشد
+            // (هم‌قرارداد با InfluencerEventListeners؛ دفاعِ در-عمق مستقل از ویو)
+            $reason = mb_substr(strip_tags((string)$reason), 0, 500);
+            $this->notificationService->send(
                 userId: $userId,
                 type: 'content_rejected',
                 title: 'محتوای شما رد شد',
@@ -406,6 +386,7 @@ class ContentEventListeners
                 'submission_id' => $submissionId
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.ContentEventListeners.notifyContentRejected']);
             $this->logger->error('content.rejected_notification_exception', [
                 'user_id' => $userId,
                 'submission_id' => $submissionId,
@@ -420,17 +401,18 @@ class ContentEventListeners
     private function notifyContentPublished(int $userId, int $submissionId): void
     {
         try {
-            $notificationService = $this->notificationService;
-
-            $notificationService->notify(
+            $this->notificationService->send(
                 userId: $userId,
                 type: 'content_published',
                 title: 'محتوای شما منتشر شد',
                 message: 'محتوای شما در کانال‌های پلتفرم منتشر شده است.',
+                // 🛡️ FIX-Q4-MOD24-14: action_url به پارامتر named منتقل شد — ستون
+                // action_url جدول اعلان از actionUrl پر می‌شود نه از data؛ دکمهٔ
+                // میان‌برِ اعلان‌ها قبلاً گم می‌شد.
                 data: [
-                    'submission_id' => $submissionId,
-                    'action_url' => "/content/{$submissionId}"
-                ]
+                    'submission_id' => $submissionId
+                ],
+                actionUrl: "/content/{$submissionId}"
             );
 
             $this->logger->info('content.published_notification_sent', [
@@ -438,6 +420,7 @@ class ContentEventListeners
                 'submission_id' => $submissionId
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.ContentEventListeners.notifyContentPublished']);
             $this->logger->error('content.published_notification_exception', [
                 'user_id' => $userId,
                 'submission_id' => $submissionId,
@@ -448,21 +431,23 @@ class ContentEventListeners
 
     /**
      * اطلاع‌رسانی پرداخت درآمد
+     *
+     * FIX-R36-W3 (F-A19e-07): برچسب واحد پول از currency ردیف/payload — برای
+     * درآمدهای USDT پیام قبلی گمراه‌کننده («تومان» hardcoded) بود.
      */
-    private function notifyContentRevenuePaid(int $userId, float $amount): void
+    private function notifyContentRevenuePaid(int $userId, float $amount, string $currency = 'irt'): void
     {
         try {
-            $notificationService = $this->notificationService;
-
-            $notificationService->notify(
+            $currencyLabel = strtolower(trim($currency)) === 'usdt' ? 'USDT' : 'تومان';
+            $this->notificationService->send(
                 userId: $userId,
                 type: 'content_revenue_paid',
                 title: 'درآمد محتوای شما پرداخت شد',
-                message: "مبلغ {$amount} تومان به کیف پول شما واریز شده است.",
+                message: "مبلغ {$amount} {$currencyLabel} به کیف پول شما واریز شده است.",
                 data: [
-                    'amount' => $amount,
-                    'action_url' => '/wallet'
-                ]
+                    'amount' => $amount
+                ],
+                actionUrl: '/wallet'
             );
 
             $this->logger->info('content.revenue_paid_notification_sent', [
@@ -470,6 +455,7 @@ class ContentEventListeners
                 'amount' => $amount
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.ContentEventListeners.notifyContentRevenuePaid']);
             $this->logger->error('content.revenue_paid_notification_exception', [
                 'user_id' => $userId,
                 'error' => $e->getMessage()
@@ -483,87 +469,14 @@ class ContentEventListeners
     private function invalidateContentCache(): void
     {
         try {
-            $cacheInvalidationService = $this->cacheInvalidationService;
-
-            $cacheInvalidationService->invalidateModuleSearch('content');
-
+            $this->cacheInvalidationService->invalidateModuleSearch('content');
             $this->logger->info('content.cache_invalidated');
         } catch (\Throwable $e) {
+            \App\Services\Sentry\SentryExceptionHandler::captureException($e, null, ['operation' => 'app.Listeners.ContentEventListeners.invalidateContentCache']);
             $this->logger->error('content.cache_invalidation_exception', [
                 'error' => $e->getMessage()
             ]);
         }
     }
 
-    /**
-     * واریز به کیف پول
-     */
-    private function depositToWallet(int $userId, float $amount, string $type, int $referenceId): void
-    {
-        try {
-            $walletService = $this->walletService;
-            $outbox = $this->outbox;
-
-            $idemKey = $type . ':' . $referenceId;
-            $payload = [
-                'user_id' => (int)$userId,
-                'amount' => (string)$amount,
-                'currency' => 'irt',
-                'metadata' => [
-                    'type' => $type,
-                    'reference_id' => $referenceId,
-                    'description' => "درآمد محتوا (ID: {$referenceId})",
-                    'idempotency_key' => $idemKey,
-                ],
-            ];
-
-            if ($outbox) {
-                $ok = $outbox->record('content_revenue', $referenceId, 'wallet.deposit.requested', $payload);
-                if ($ok) {
-                    $this->logger->info('content.wallet_deposit_queued', [
-                        'user_id' => $userId,
-                        'amount' => $amount,
-                        'reference_id' => $referenceId
-                    ]);
-                } else {
-                    $this->logger->warning('content.wallet_deposit_queue_failed', [
-                        'user_id' => $userId,
-                        'amount' => $amount,
-                        'reference_id' => $referenceId
-                    ]);
-                }
-                return;
-            }
-
-            $result = $this->idempotencyService->executeWithTransaction(
-                'wallet.deposit',
-                $userId,
-                $payload,
-                function () use ($walletService, $userId, $amount, $payload) {
-                    return $walletService->deposit($userId, (string)$amount, $payload['currency'] ?? 'irt', $payload['metadata']);
-                },
-                $idemKey
-            );
-
-            if ($result) {
-                $this->logger->info('content.wallet_deposit_success', [
-                    'user_id' => $userId,
-                    'amount' => $amount,
-                    'reference_id' => $referenceId
-                ]);
-            } else {
-                $this->logger->warning('content.wallet_deposit_failed', [
-                    'user_id' => $userId,
-                    'amount' => $amount,
-                    'reference_id' => $referenceId
-                ]);
-            }
-        } catch (\Throwable $e) {
-            $this->logger->error('content.wallet_deposit_exception', [
-                'user_id' => $userId,
-                'amount' => $amount,
-                'error' => $e->getMessage()
-            ]);
-        }
-    }
 }

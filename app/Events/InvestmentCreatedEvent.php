@@ -5,18 +5,19 @@ declare(strict_types=1);
 namespace App\Events;
 
 use Core\Event;
+use App\Contracts\DomainEvent;
 
-class InvestmentCreatedEvent extends Event
+class InvestmentCreatedEvent extends Event implements DomainEvent
 {
     public int $userId;
     public int $investmentId;
-    public float $amount;
+    public string $amount;
     public string $currency;
     public \DateTimeInterface $occurredAt;
     public function __construct(
         int $userId,
         int $investmentId,
-        float $amount,
+        string $amount,
         string $currency = 'usdt',
         \DateTimeInterface $occurredAt = new \DateTimeImmutable()
     ) {        $this->userId = $userId;
@@ -33,4 +34,9 @@ class InvestmentCreatedEvent extends Event
             'occurred_at' => $occurredAt->format(\DateTime::ATOM)
         ]);
     }
+
+    public function aggregateType(): string { return 'investment'; }
+    public function aggregateId(): string { return (string)$this->investmentId; }
+    /** @return array<string, mixed> */
+    public function toPayload(): array { $payload = $this->getData(); return is_array($payload) ? $payload : []; }
 }

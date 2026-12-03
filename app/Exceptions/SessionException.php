@@ -17,8 +17,8 @@ use Exception;
  */
 class SessionException extends \Core\Exceptions\AppException
 {
-    protected $code = 419;
-    protected $message = 'Session error';
+    private const DEFAULT_CODE = 419;
+    private const DEFAULT_MESSAGE = 'Session error';
 
     public const REASON_EXPIRED = 'expired';
     public const REASON_INVALID = 'invalid';
@@ -31,7 +31,7 @@ class SessionException extends \Core\Exceptions\AppException
     public function __construct(
         string $message = '',
         string $reason = self::REASON_INVALID,
-        int $code = 419,
+        int $code = self::DEFAULT_CODE,
         ?\Throwable $previous = null
     ) {
         $this->reason = $reason;
@@ -42,7 +42,7 @@ class SessionException extends \Core\Exceptions\AppException
             self::REASON_HIJACKING => 'Suspicious session activity detected',
             self::REASON_ANOMALY => 'Unusual behavior detected in session',
             self::REASON_TIMEOUT => 'Session timeout',
-            default => $this->message,
+            default => self::DEFAULT_MESSAGE,
         };
         
         parent::__construct($fullMessage, $code, $previous);

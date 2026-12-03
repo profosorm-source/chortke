@@ -14,15 +14,13 @@ namespace App\Exceptions;
  */
 class PaymentGatewayConnectionException extends PaymentGatewayException
 {
-    protected $code = 503;
-    protected $message = 'Unable to connect to payment gateway';
+    private const DEFAULT_CODE = 503;
 
-    public function __construct(string $message = '', ?string $gateway = null, ?\Throwable $previous = null)
-    {
+    public function __construct(string $message = '', ?string $gateway = null, ?\Throwable $previous = null) {
         $fullMessage = $gateway 
             ? "Connection failed to gateway [{$gateway}]: {$message}" 
             : "Payment gateway connection error: {$message}";
         
-        parent::__construct($fullMessage, $this->code, $previous);
+        parent::__construct($fullMessage, self::DEFAULT_CODE, $previous);
     }
 }

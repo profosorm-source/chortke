@@ -17,7 +17,11 @@ class CriticalFeatureChangedEvent extends Event
     public string $action;
     public ?\DateTime $changedAt;
     public ?int $changedBy;
+    /** @var array<string, mixed> */
     public array $changes;
+    /**
+     * @param array<string, mixed> $changes
+     */
     public function __construct(
         string $featureName,
         string $action,
