@@ -1,213 +1,26 @@
-<?php $title='جزئیات اختلاف'; $layout='admin'; ob_start(); ?>
-
-<div class="content-header d-flex justify-content-between align-items-center">
-  <h4 class="page-title mb-0">
-    <i class="material-icons text-warning">gavel</i>
-    داوری اختلاف — سفارش #<?= e($order->id ?? '') ?>
-  </h4>
-  <a href="<?= url('/admin/influencer/disputes') ?>" class="btn btn-outline-secondary btn-sm">
-    <i class="material-icons" style="font-size:15px;vertical-align:middle;">arrow_forward</i> بازگشت
-  </a>
-</div>
-
 <?php
-$statusLabels = ['open_peer'=>'گفت‌وگوی طرفین','resolved_peer'=>'حل دوستانه','escalated'=>'ارجاع به مدیر','resolved_admin'=>'رأی مدیر صادر شد','closed'=>'بسته'];
-$isResolved = in_array($dispute->status ?? '', ['resolved_peer','resolved_admin','closed']);
+$title = 'داوری اختلاف اینفلوئنسر';
+$activeInfluencerAdmin = 'disputes';
+$messages = $messages ?? [];
+$h = static fn($v): string => e((string)($v ?? ''));
+$money = static fn($v, ?string $c = null): string => money_label($v, $c ?? 'irt'); /* 🧹 FIX-COSMET-06 (A2-N11/پایین): برچسب ارز از ردیف سفارش */
+$status = (string)($dispute->status ?? '');
+$isResolved = in_array($status, ['resolved_peer','resolved_admin','closed'], true);
+$statusLabel = ['open_peer'=>'گفت‌وگوی طرفین','open'=>'باز','escalated'=>'ارجاع به مدیر','resolved_admin'=>'رأی مدیر صادر شد','resolved_peer'=>'حل دوستانه','closed'=>'بسته'][$status] ?? $status;
+ob_start();
 ?>
-
-<div class="row mt-3 g-3">
-  <!-- اطلاعات طرفین -->
-  <div class="col-md-4">
-    <div class="card h-100">
-      <div class="card-header"><h6 class="card-title mb-0">اطلاعات پرونده</h6></div>
-      <div class="card-body small">
-        <div class="mb-2">
-          <span class="text-muted">وضعیت اختلاف:</span>
-          <span class="badge bg-warning text-dark ms-1">
-            <?= $statusLabels[$dispute->status ?? ''] ?? ($dispute->status ?? '—') ?>
-          </span>
-        </div>
-        <div class="mb-2">
-          <span class="text-muted">تبلیغ‌دهنده:</span>
-          <strong><?= e($dispute->customer_name ?? '—') ?></strong>
-        </div>
-        <div class="mb-2">
-          <span class="text-muted">اینفلوئنسر:</span>
-          <strong>@<?= e($dispute->influencer_username ?? $dispute->influencer_name ?? '—') ?></strong>
-        </div>
-        <hr class="my-2">
-        <div class="mb-2">
-          <span class="text-muted">نوع سفارش:</span>
-          <strong><?= $order->order_type === 'story' ? 'استوری' : 'پست' ?></strong>
-        </div>
-        <div class="mb-2">
-          <span class="text-muted">مبلغ:</span>
-          <strong class="text-success"><?= number_format($order->price ?? 0) ?></strong>
-        </div>
-        <div class="mb-2">
-          <span class="text-muted">درآمد اینفلوئنسر:</span>
-          <strong><?= number_format($order->influencer_earning ?? 0) ?></strong>
-        </div>
-        <?php if(!empty($order->proof_link)): ?>
-        <hr class="my-2">
-        <div>
-          <a href="<?= e($order->proof_link) ?>" target="_blank" class="btn btn-outline-info btn-sm w-100">
-            <i class="material-icons" style="font-size:14px;vertical-align:middle;">open_in_new</i>
-            مشاهده مدرک اینفلوئنسر
-          </a>
-        </div>
-        <?php endif; ?>
-        <?php if(!empty($order->proof_notes)): ?>
-        <div class="mt-2 text-muted border-top pt-2">
-          <strong>توضیح مدرک:</strong><br>
-          <?= e($order->proof_notes) ?>
-        </div>
-        <?php endif; ?>
-        <?php if(!empty($dispute->reason)): ?>
-        <hr class="my-2">
-        <div><strong class="text-danger">دلیل اعتراض:</strong><br>
-          <span class="text-muted"><?= e($dispute->reason) ?></span>
-        </div>
-        <?php endif; ?>
-      </div>
-    </div>
-  </div>
-
-  <!-- پیام‌ها -->
-  <div class="col-md-8">
-    <div class="card">
-      <div class="card-header"><h6 class="card-title mb-0">گفت‌وگوی طرفین</h6></div>
-      <div class="card-body p-3" style="max-height:350px;overflow-y:auto;" id="msgBox">
-        <?php if(empty($messages)): ?>
-          <p class="text-muted text-center small">پیامی وجود ندارد.</p>
-        <?php else: ?>
-          <?php foreach($messages as $m):
-            $roleColor = $m->role === 'customer' ? 'info' : ($m->role === 'influencer' ? 'primary' : 'warning');
-            $roleLabel = $m->role === 'customer' ? 'تبلیغ‌دهنده' : ($m->role === 'influencer' ? 'اینفلوئنسر' : 'مدیر');
-          ?>
-          <div class="mb-3">
-            <div class="d-flex align-items-center gap-2 mb-1">
-              <span class="badge bg-<?= $roleColor ?>"><?= $roleLabel ?></span>
-              <span class="small fw-bold"><?= e($m->sender_name ?? '—') ?></span>
-              <span class="text-muted" style="font-size:11px;"><?= e(substr($m->created_at ?? '', 0, 16)) ?></span>
-            </div>
-            <div class="bg-light rounded p-2 small" style="white-space:pre-wrap;"><?= e($m->message) ?></div>
-            <?php if(!empty($m->attachment)): ?>
-              <div class="mt-1">
-                <a href="<?= e($m->attachment) ?>" target="_blank" class="small text-primary">
-                  <i class="material-icons" style="font-size:12px;vertical-align:middle;">attach_file</i> پیوست
-                </a>
-              </div>
-            <?php endif; ?>
-          </div>
-          <?php endforeach; ?>
-        <?php endif; ?>
-      </div>
-    </div>
-
-    <!-- فرم رأی مدیر -->
-    <?php if(!$isResolved && ($dispute->status ?? '') === 'escalated'): ?>
-    <div class="card mt-3 border-danger">
-      <div class="card-header bg-danger bg-opacity-10">
-        <h6 class="card-title mb-0 text-danger">
-          <i class="material-icons" style="font-size:16px;vertical-align:middle;">gavel</i>
-          صدور رأی نهایی
-        </h6>
-      </div>
-      <div class="card-body">
-        <div class="row g-3">
-          <div class="col-md-6">
-            <label class="form-label fw-bold">رأی <span class="text-danger">*</span></label>
-            <div class="d-flex flex-column gap-2">
-              <label class="d-flex align-items-center gap-2 border rounded p-2 cursor-pointer">
-                <input type="radio" name="verdict" value="favor_influencer" id="v1">
-                <div>
-                  <div class="fw-bold text-success">به نفع اینفلوئنسر</div>
-                  <div class="small text-muted">مبلغ به اینفلوئنسر پرداخت می‌شود</div>
-                </div>
-              </label>
-              <label class="d-flex align-items-center gap-2 border rounded p-2 cursor-pointer">
-                <input type="radio" name="verdict" value="favor_customer" id="v2">
-                <div>
-                  <div class="fw-bold text-danger">به نفع تبلیغ‌دهنده</div>
-                  <div class="small text-muted">مبلغ به تبلیغ‌دهنده بازگشت می‌یابد</div>
-                </div>
-              </label>
-              <label class="d-flex align-items-center gap-2 border rounded p-2 cursor-pointer">
-                <input type="radio" name="verdict" value="partial" id="v3">
-                <div>
-                  <div class="fw-bold text-warning">تسویه جزئی</div>
-                  <div class="small text-muted">بخشی بازگشت، بخشی به اینفلوئنسر</div>
-                </div>
-              </label>
-            </div>
-          </div>
-          <div class="col-md-6">
-            <div id="partialGroup" style="display:none;" class="mb-3">
-              <label class="form-label">درصد بازگشت به تبلیغ‌دهنده</label>
-              <div class="input-group">
-                <input type="number" id="refundPercent" class="form-control"
-                       min="0" max="100" value="50">
-                <span class="input-group-text">%</span>
-              </div>
-            </div>
-            <label class="form-label fw-bold">توضیح رأی <span class="text-danger">*</span></label>
-            <textarea id="verdictNote" class="form-control" rows="4"
-                      placeholder="دلیل رأی را شرح دهید..."></textarea>
-            <button class="btn btn-danger w-100 mt-3" onclick="submitVerdict()">
-              <i class="material-icons" style="font-size:16px;vertical-align:middle;">gavel</i>
-              صدور رأی نهایی
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-    <?php elseif($isResolved): ?>
-    <div class="alert alert-success mt-3">
-      <strong>رأی صادر شد:</strong>
-      <?php
-        $vl = ['favor_influencer'=>'به نفع اینفلوئنسر','favor_customer'=>'به نفع تبلیغ‌دهنده','partial'=>'تسویه جزئی'];
-        echo e($vl[$dispute->admin_verdict ?? ''] ?? '—');
-      ?>
-      <?php if(!empty($dispute->admin_verdict_note)): ?>
-        <div class="mt-1 small"><?= e($dispute->admin_verdict_note) ?></div>
-      <?php endif; ?>
-    </div>
-    <?php endif; ?>
-  </div>
+<div id="influencerRoot" class="ai-page" data-dispute-id="<?= (int)($dispute->id ?? 0) ?>" data-resolve-url="<?= e(url('/admin/influencer/disputes/' . (int)($dispute->id ?? 0) . '/resolve')) ?>">
+  <section class="ai-hero"><div><div class="ai-kicker"><span class="material-icons">balance</span> داوری اینفلوئنسر</div><h1>پرونده اختلاف #<?= (int)($dispute->id ?? 0) ?></h1><p>رأی این صفحه مستقیماً از مسیر escrow سفارش اجرا می‌شود؛ قبل از صدور رأی مدارک را بررسی کنید.</p></div><a class="ai-btn" href="<?= e(url('/admin/influencer/disputes')) ?>"><span class="material-icons">arrow_back</span> بازگشت</a></section>
+  <?php include view_path('admin.influencer._admin-nav'); ?>
+  <section class="ai-detail-grid">
+    <aside class="ai-card"><div class="ai-card-head"><h2><span class="material-icons">info</span> اطلاعات پرونده</h2></div><div class="ai-info"><div><small>وضعیت</small><span class="ai-badge <?= $isResolved?'ok':($status==='escalated'?'danger':'warn') ?>"><?= $h($statusLabel) ?></span></div><div><small>سفارش</small><strong>#<?= (int)($order->id ?? $dispute->ref_id ?? 0) ?></strong></div><div><small>تبلیغ‌دهنده</small><strong><?= $h($dispute->customer_name ?? '—') ?></strong></div><div><small>اینفلوئنسر</small><strong><?= $h($dispute->other_party_name ?? '—') ?></strong></div><div><small>نوع</small><strong><?= (($order->order_type ?? '')==='story')?'استوری':'پست' ?></strong></div><div><small>مبلغ سفارش</small><strong><?= $money($order->price ?? 0, (string)($order->currency ?? 'irt')) ?></strong></div><div><small>سهم اینفلوئنسر</small><strong><?= $money($order->influencer_earning ?? 0, (string)($order->currency ?? 'irt')) ?></strong></div></div><?php if(!empty($order->proof_link)): ?><div class="ai-info"><a class="ai-btn primary" rel="noopener noreferrer" target="_blank" href="<?= sanitize_url($order->proof_link) ?>"><span class="material-icons">open_in_new</span> مشاهده مدرک</a></div><?php endif; ?><?php /* T25-10: مدارک سفارش (ادمین در /file/view مجاز است) */ ?><?php if(!empty($order->proof_screenshot)): ?><div class="ai-info"><a class="ai-btn" rel="noopener noreferrer" target="_blank" href="<?= $h(url('/file/view/inf-proof/' . rawurlencode(basename((string)$order->proof_screenshot)))) ?>"><span class="material-icons">image</span> اسکرین‌شات مدرک</a></div><?php endif; ?><?php if(!empty($order->proof_notes)): ?><div class="ai-info"><small>یادداشت مدرک</small><p><?= $h($order->proof_notes) ?></p></div><?php endif; ?><?php if(!empty($order->media_path)): ?><div class="ai-info"><a class="ai-btn" rel="noopener noreferrer" target="_blank" href="<?= $h(url('/file/view/inf-brief/' . rawurlencode(basename((string)$order->media_path)))) ?>"><span class="material-icons">attach_file</span> فایل بریف</a></div><?php endif; ?></aside>
+    <main class="ai-card"><div class="ai-card-head"><div><h2><span class="material-icons">forum</span> گفت‌وگوی طرفین</h2><p><?= $h($dispute->reason ?? '') ?></p></div></div><div class="ai-messages" id="msgBox"><?php if(empty($messages)): ?><div class="ai-empty">پیامی ثبت نشده است.</div><?php else: ?><?php foreach($messages as $m): ?><div class="ai-message"><div class="ai-message-head"><span class="ai-badge <?= ($m->role ?? '')==='customer'?'info':(($m->role ?? '')==='influencer'?'warn':'muted') ?>"><?= $h(($m->role ?? '')==='customer'?'تبلیغ‌دهنده':(($m->role ?? '')==='influencer'?'اینفلوئنسر':'مدیر')) ?></span><strong><?= $h($m->sender_name ?? '—') ?></strong><small><?= /* 🧹 FIX-COSMET-05 (A2-N10/پایین): تاریخ جلالی به‌جای substr خام میلادی */ $h(to_jalali((string)($m->created_at ?? ''), 'Y/m/d H:i')) ?></small></div><div><?= nl2br($h($m->message ?? '')) ?></div><?php if(!empty($m->attachment)): /* 🛡️ FIX-DISPUTELINK-02: مسیر نسبی ذخیره‌گاه (dispute-evidence/<hash>.<ext>) → مسیر کنترل‌شدهٔ /file/view/dispute-evidence/<basename> با گارد مالکیت FIX-FILEACCESS-04؛ sanitize_url فقط برای مقدار مطلق قدیمی (خروجی‌اش خودش escape شده — دوباره e() نمی‌شود) */ ?><a class="ai-btn" rel="noopener noreferrer" target="_blank" href="<?= preg_match('#^https?://#i', (string)$m->attachment) ? sanitize_url((string)$m->attachment) : e(url('/file/view/dispute-evidence/' . rawurlencode(basename((string)$m->attachment)))) ?>">پیوست</a><?php endif; ?></div><?php endforeach; ?><?php endif; ?></div>
+      <?php if(!$isResolved): ?><div class="ai-verdict"><h2><span class="material-icons">gavel</span> صدور رأی مالی</h2><div class="ai-form"><div class="ai-radio-grid"><label class="ai-radio"><input type="radio" name="verdict" value="favor_influencer">به نفع اینفلوئنسر<br><small>آزادسازی امانت و پرداخت سهم</small></label><label class="ai-radio"><input type="radio" name="verdict" value="favor_customer">به نفع تبلیغ‌دهنده<br><small>بازگشت کامل مبلغ سفارش</small></label><label class="ai-radio"><input type="radio" name="verdict" value="partial">تسویه جزئی<br><small>بخشی بازگشت، بخشی پرداخت</small></label></div><div id="partialGroup" style="display:none"><label>درصد بازگشت به تبلیغ‌دهنده</label><input type="number" id="refundPercent" min="0" max="100" value="50"></div><label>توضیح رأی</label><textarea id="verdictNote" rows="4" placeholder="دلیل رأی را دقیق و قابل پیگیری بنویسید..."></textarea><button type="button" class="ai-btn danger" data-action="submitVerdict"><span class="material-icons">gavel</span> صدور رأی نهایی</button></div></div><?php else: ?><div class="ai-verdict"><span class="ai-badge ok">این پرونده تعیین تکلیف شده است.</span></div><?php endif; ?></main>
+  </section>
 </div>
-
-<script>
-document.querySelectorAll('input[name="verdict"]').forEach(r => {
-  r.addEventListener('change', function() {
-    document.getElementById('partialGroup').style.display =
-      this.value === 'partial' ? 'block' : 'none';
-  });
-});
-
-function submitVerdict() {
-  const verdict = document.querySelector('input[name="verdict"]:checked')?.value;
-  if (!verdict) { alert('رأی را انتخاب کنید.'); return; }
-  const note = document.getElementById('verdictNote').value.trim();
-  if (!note) { alert('توضیح رأی الزامی است.'); return; }
-  const refundPercent = verdict === 'partial'
-    ? parseFloat(document.getElementById('refundPercent').value) : 0;
-
-  if (!confirm('آیا از صدور این رأی اطمینان دارید؟ این عملیات قابل بازگشت نیست.')) return;
-
-  fetch('<?= url('/admin/influencer/disputes/' . (int)($dispute->id ?? 0) . '/resolve') ?>', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json','X-CSRF-TOKEN':'<?= csrf_token() ?>'},
-    body: JSON.stringify({dispute_id: <?= (int)($dispute->id ?? 0) ?>, verdict, note, refund_percent: refundPercent})
-  }).then(r => r.json()).then(d => {
-    if (d.success) location.reload();
-    else alert(d.message || 'خطا');
-  });
-}
-
-// اسکرول به آخر پیام‌ها
-const box = document.getElementById('msgBox');
-if (box) box.scrollTop = box.scrollHeight;
-</script>
-
-<?php $content=ob_get_clean(); include view_path('layouts.'.$layout); ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/admininfluencer.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/influencer.js') . '"></script>';
+include view_path('layouts.admin');
+?>

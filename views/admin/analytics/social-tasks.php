@@ -1,9 +1,11 @@
-<?php view('layouts.header', ['title' => $title]) ?>
-
+<?php
+$title = 'مدیریت';
+ob_start();
+?>
 <div class="container-fluid py-4">
     <div class="row mb-4">
         <div class="col-md-8">
-            <h1><?= h($title) ?></h1>
+            <h1><?= e($title) ?></h1>
         </div>
         <div class="col-md-4 text-end">
             <div class="btn-group" role="group">
@@ -21,7 +23,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">آگهی‌های فعال</h6>
-                    <h2 class="text-success"><?= number_format($metrics['ads']['active']) ?></h2>
+                    <h2 class="text-success"><?= fa_number(number_format($metrics['ads']['active'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -29,7 +31,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">کل اجراها</h6>
-                    <h2 class="text-primary"><?= number_format($metrics['executions']['total']) ?></h2>
+                    <h2 class="text-primary"><?= fa_number(number_format($metrics['executions']['total'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -37,7 +39,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">نرخ تایید</h6>
-                    <h2 class="text-info"><?= $metrics['executions']['approval_rate'] ?>%</h2>
+                    <h2 class="text-info"><?= e($metrics['executions']['approval_rate']) ?>%</h2>
                 </div>
             </div>
         </div>
@@ -45,7 +47,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">میانگین امتیاز</h6>
-                    <h2 class="text-warning"><?= number_format($metrics['executions']['avg_score'], 1) ?>/۱۰</h2>
+                    <h2 class="text-warning"><?= fa_number(number_format($metrics['executions']['avg_score'], 1)) ?>/۱۰</h2>
                 </div>
             </div>
         </div>
@@ -62,19 +64,19 @@
                     <table class="table table-sm">
                         <tr>
                             <td>کل آگهی‌ها</td>
-                            <td><strong><?= number_format($metrics['ads']['total']) ?></strong></td>
+                            <td><strong><?= fa_number(number_format($metrics['ads']['total'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>آگهی‌های فعال</td>
-                            <td><strong class="text-success"><?= number_format($metrics['ads']['active']) ?></strong></td>
+                            <td><strong class="text-success"><?= fa_number(number_format($metrics['ads']['active'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>کل اسلات‌ها</td>
-                            <td><strong><?= number_format($metrics['ads']['total_slots']) ?></strong></td>
+                            <td><strong><?= fa_number(number_format($metrics['ads']['total_slots'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>بودجه کل</td>
-                            <td><strong class="text-info"><?= number_format($metrics['ads']['total_budget']) ?> تومان</strong></td>
+                            <td><strong class="text-info"><?= fa_number(number_format($metrics['ads']['total_budget'])) ?> تومان</strong></td>
                         </tr>
                     </table>
                 </div>
@@ -90,19 +92,19 @@
                     <table class="table table-sm">
                         <tr>
                             <td>کل اجراها</td>
-                            <td><strong><?= number_format($metrics['executions']['total']) ?></strong></td>
+                            <td><strong><?= fa_number(number_format($metrics['executions']['total'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>تایید‌شده</td>
-                            <td><strong class="text-success"><?= number_format($metrics['executions']['approved']) ?></strong></td>
+                            <td><strong class="text-success"><?= fa_number(number_format($metrics['executions']['approved'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>رد‌شده</td>
-                            <td><strong class="text-danger"><?= number_format($metrics['executions']['rejected']) ?></strong></td>
+                            <td><strong class="text-danger"><?= fa_number(number_format($metrics['executions']['rejected'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>منتظر بررسی</td>
-                            <td><strong class="text-warning"><?= number_format($metrics['executions']['pending']) ?></strong></td>
+                            <td><strong class="text-warning"><?= fa_number(number_format($metrics['executions']['pending'])) ?></strong></td>
                         </tr>
                     </table>
                 </div>
@@ -137,14 +139,15 @@
                                         $percentage = $total > 0 ? ($platform->count / $total) * 100 : 0;
                                     ?>
                                         <tr>
-                                            <td><strong><?= h($platform->platform) ?></strong></td>
-                                            <td><?= number_format($platform->count) ?></td>
-                                            <td><?= round($percentage, 1) ?>%</td>
-                                            <td><?= number_format($platform->avg_reward) ?> تومان</td>
+                                            <td><strong><?= e((string)($platform->label ?? $platform->platform ?? '')) // FIX-S20-V20: ستون واقعی «label» است ?></strong></td>
+                                            <td><?= fa_number(number_format($platform->count)) ?></td>
+                                            <td><?= e(round($percentage, 1)) ?>%</td>
+                                            <td><?= fa_number(number_format((float)($platform->avg_reward ?? 0))) ?> تومان</td>
                                             <td>
-                                                <div class="progress" style="height: 20px;">
-                                                    <div class="progress-bar" role="progressbar" style="width: <?= $percentage ?>%">
-                                                        <?= round($percentage, 0) ?>%
+                                                <div class="progress" style="min-width: 80px;">
+                                                    <?php $__pct = max(0, min(100, round($percentage, 0))); ?>
+                                                    <div class="progress-bar" role="progressbar" style="width: <?= e($__pct) ?>%;" aria-valuenow="<?= e($__pct) ?>" aria-valuemin="0" aria-valuemax="100">
+                                                        <?= e(round($percentage, 0)) ?>%
                                                     </div>
                                                 </div>
                                             </td>
@@ -171,4 +174,7 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

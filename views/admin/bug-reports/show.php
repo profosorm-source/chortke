@@ -1,24 +1,36 @@
-<?php $title = 'جزئیات گزارش #' . $report->id; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'جزئیات گزارش #' . $report->id;  ob_start(); ?>
 
 <?php
+// FIX (8-e): برچسب‌ها با ENUMهای واقعیِ زنده هم‌تراز شدند:
+//   status: open/answered/in_progress/on_hold/closed | priority: low/normal/high/urgent/critical
+//   category: ui/functional/performance/security/other (CreateBugReportRequest)
 $statusLabels = [
-    'open' => ['باز', 'bg-primary'], 'in_progress' => ['در حال بررسی', 'bg-info'],
-    'resolved' => ['حل شده', 'bg-success'], 'closed' => ['بسته شده', 'bg-secondary'],
-    'duplicate' => ['تکراری', 'bg-warning'], 'wont_fix' => ['رد شده', 'bg-danger'],
+    'open' => ['باز', 'bg-primary'], 'answered' => ['پاسخ داده شد', 'bg-info'],
+    'in_progress' => ['در حال بررسی', 'bg-info'], 'on_hold' => ['معلق', 'bg-warning'],
+    'closed' => ['بسته شده', 'bg-secondary'],
 ];
 $priorityLabels = [
     'low' => ['کم', 'bg-secondary'], 'normal' => ['متوسط', 'bg-info'],
-    'high' => ['بالا', 'bg-warning'], 'critical' => ['بحرانی', 'bg-danger'],
+    'high' => ['بالا', 'bg-warning'], 'urgent' => ['فوری', 'bg-orange'], 'critical' => ['بحرانی', 'bg-danger'],
 ];
 $categoryLabels = [
-    'ui_issue' => 'ظاهری', 'functional' => 'عملکردی', 'payment' => 'پرداخت',
-    'security' => 'امنیتی', 'performance' => 'سرعت', 'content' => 'محتوا', 'other' => 'سایر',
+    'ui' => 'ظاهری', 'functional' => 'عملکردی', 'performance' => 'کارایی',
+    'security' => 'امنیتی', 'other' => 'سایر',
 ];
 ?>
 
+<!-- 🛡️ FIX-S30-06 (R74): بوت‌استرپ JSON برای bugreportsshow.js — این المان و تگ
+     اسکریپت هر دو غایب بودند → دکمه‌های تغییر وضعیت/اولویت/کامنت/مشکوک/حذف در UI
+     مرده بودند. الگوی FIX-X126 (tickets/show)؛ قرارداد آرایه: [reportId, csrfToken, baseUrl, redirectUrl] -->
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="bug-reports-show-data"><?= json_encode([
+    (int) $report->id,
+    csrf_token(),
+    url('/admin/bug-reports'),
+    url('/admin/bug-reports'),
+], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
 <div class="container-fluid">
     <a href="<?= url('/admin/bug-reports') ?>" class="btn btn-sm btn-outline-secondary mb-3">
-        <span class="material-icons" style="font-size:14px;vertical-align:middle;">arrow_forward</span> بازگشت
+        <span class="material-icons">arrow_forward</span> بازگشت
     </a>
 
     <div class="row">
@@ -38,21 +50,20 @@ $categoryLabels = [
                     </div>
                 </div>
                 <div class="card-body">
-                    <div class="row mb-3" style="font-size:13px;">
-                        <div class="col-md-3"><strong>کاربر:</strong> <?= e($report->user_full_name ?? '') ?></div>
-                        <div class="col-md-3"><strong>دسته:</strong> <?= e($categoryLabels[$report->category] ?? '') ?></div>
+                    <div class="row mb-3">
+                        <div class="col-md-3"><strong>کاربر:</strong> <?= $report->user_id ? '#' . e((string)$report->user_id) : 'ناشناس' ?></div>
+                        <div class="col-md-3"><strong>دسته:</strong> <?= e($categoryLabels[$report->category] ?? ($report->category ?? '—')) ?></div>
                         <div class="col-md-3"><strong>تاریخ:</strong> <?= e(to_jalali($report->created_at ?? '')) ?></div>
-                        <div class="col-md-3"><strong>تعداد امروز:</strong> <?= e($report->daily_report_count) ?></div>
+                        <div class="col-md-3"><strong>آخرین به‌روزرسانی:</strong> <?= e(to_jalali($report->updated_at ?? '')) ?></div>
                     </div>
-                    <div class="row mb-3" style="font-size:13px;">
-                        <div class="col-md-4"><strong>مرورگر:</strong> <?= e($report->browser ?? '—') ?></div>
-                        <div class="col-md-4"><strong>سیستم‌عامل:</strong> <?= e($report->os ?? '—') ?></div>
+                    <div class="row mb-3">
+                        <div class="col-md-8"><strong>عامل کاربر (User Agent):</strong> <?= e(mb_substr((string)($report->user_agent ?? '—'), 0, 80)) ?></div>
                         <div class="col-md-4"><strong>رزولوشن:</strong> <?= e($report->screen_resolution ?? '—') ?></div>
                     </div>
-                    <div class="mb-3" style="font-size:12px;">
+                    <div class="mb-3">
                         <strong>صفحه:</strong> <code dir="ltr"><?= e($report->page_url ?? '') ?></code>
                     </div>
-                    <div class="mb-3" style="font-size:12px;">
+                    <div class="mb-3">
                         <strong>IP:</strong> <code><?= e($report->ip_address ?? '') ?></code>
                         <?php if ($report->device_fingerprint): ?>
                             &nbsp; <strong>FP:</strong> <code><?= e(\mb_substr($report->device_fingerprint, 0, 16)) ?>...</code>
@@ -61,15 +72,28 @@ $categoryLabels = [
 
                     <hr>
                     <strong>توضیحات:</strong>
-                    <div class="p-3 bg-light rounded mt-2" style="white-space:pre-wrap;font-size:13px;"><?= e($report->description) ?></div>
+                    <?php /* 🛡️ FIX-T30-03/T30-09 (قرارداد واحد FIX-CH33): description خام
+                       ذخیره می‌شود (وب و API) — escape فقط همین‌جا در خروجی. */ ?>
+                    <div class="p-3 bg-light rounded mt-2"><?= e($report->description ?? '') ?></div>
 
                     <?php if ($report->screenshot_path): ?>
+                        <?php
+                        // 🛡️ FIX-H18: مقدار stored قابل دست‌کاری است (Stored XSS در href/src).
+                        // فقط مسیرِ تصویرِ وایت‌لیست‌شده (بدون scheme/traversal/HTML) رندر می‌شود
+                        // و خروجی با e() escape می‌شود؛ مقدار نامعتبر اصلاً نمایش داده نمی‌شود.
+                        $shotPath = \App\Services\TicketService::validateScreenshotPath(str_value($report->screenshot_path));
+                        ?>
+                        <?php if ($shotPath !== null): ?>
                         <div class="mt-3">
                             <strong>اسکرین‌شات:</strong><br>
-                            <a href="<?= asset($report->screenshot_path) ?>" target="_blank">
-                                <img src="<?= asset($report->screenshot_path) ?>" alt="screenshot" class="mt-1" style="max-width:100%;max-height:400px;border-radius:8px;border:1px solid #eee;">
+                            <?php /* 🛡️ FIX-T30-N1: فایل در storage/uploads/bug-reports خصوصی است —
+                               asset() عمومی ۴۰۴ دائمی می‌ساخت؛ مسیر صحیح سروِ گارددار FileController
+                               است (ادمین: دسترسی کامل از شاخهٔ isAdmin). */ $shotUrl = url('/file/view/bug-reports/' . rawurlencode(basename($shotPath))); ?>
+                            <a href="<?= e($shotUrl) ?>" rel="noopener noreferrer" target="_blank">
+                                <img src="<?= e($shotUrl) ?>" alt="screenshot" class="mt-1 aggr-cleaned">
                             </a>
                         </div>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </div>
             </div>
@@ -79,21 +103,23 @@ $categoryLabels = [
                 <div class="card-header"><h6 class="mb-0">پیام‌ها و یادداشت‌ها</h6></div>
                 <div class="card-body">
                     <?php if (!empty($comments)): ?>
+                        <?php /* FIX (8-e) + 🛡️ FIX-S30-N1 (R74): getBugReportComments اکنون
+                               user_type (از RBAC: user_roles/roles) و user_full_name
+                               (JOIN users) را به‌عنوان alias برمی‌گرداند — پاسخ پشتیبانی
+                               از کامنت کاربر قابل تمایز است. */ ?>
                         <?php foreach ($comments as $c): ?>
-                            <div class="d-flex mb-3 <?= $c->user_type === 'admin' ? 'flex-row-reverse' : '' ?>">
-                                <div class="p-3 rounded" style="max-width:85%;background:<?= $c->is_internal ? '#fff3e0' : ($c->user_type === 'admin' ? '#e3f2fd' : '#f5f5f5') ?>;">
+                            <div class="d-flex mb-3">
+                                <div class="p-3 rounded">
                                     <div class="d-flex justify-content-between mb-1">
-                                        <strong style="font-size:11px;">
-                                            <?= e($c->user_full_name ?? '') ?>
-                                            <?php if ($c->user_type === 'admin'): ?><span class="badge bg-primary" style="font-size:9px;">ادمین</span><?php endif; ?>
-                                            <?php if ($c->is_internal): ?><span class="badge bg-warning" style="font-size:9px;">داخلی</span><?php endif; ?>
+                                        <strong>
+                                            <?= ($c->user_type ?? '') === 'admin' ? 'تیم پشتیبانی' : ($c->user_id ? 'کاربر #' . e((string)$c->user_id) : 'ناشناس') ?>
+                                            <?php if (!empty($c->is_internal)): /* 🛡️ FIX-S30-27 (R77): نشان یادداشت داخلی */ ?>
+                                                <span class="badge badge-warning">یادداشت داخلی</span>
+                                            <?php endif; ?>
                                         </strong>
-                                        <small class="text-muted" style="font-size:10px;"><?= e(to_jalali($c->created_at ?? '')) ?></small>
+                                        <small class="text-muted"><?= e(to_jalali($c->created_at ?? '')) ?></small>
                                     </div>
-                                    <div style="font-size:13px;white-space:pre-wrap;"><?= e($c->comment) ?></div>
-                                    <?php if ($c->attachment_path): ?>
-                                        <img src="<?= asset($c->attachment_path) ?>" alt="پیوست" class="mt-2" style="max-width:200px;border-radius:6px;">
-                                    <?php endif; ?>
+                                    <div><?= e($c->comment) ?></div>
                                 </div>
                             </div>
                         <?php endforeach; ?>
@@ -107,7 +133,7 @@ $categoryLabels = [
                             <textarea id="adminComment" class="form-control form-control-sm" rows="2" placeholder="پاسخ یا یادداشت..."></textarea>
                         </div>
                         <div class="col-md-3 d-flex flex-column gap-1">
-                            <div class="form-check form-check-inline" style="font-size:12px;">
+                            <div class="form-check form-check-inline">
                                 <input type="checkbox" id="isInternal" class="form-check-input">
                                 <label for="isInternal" class="form-check-label">یادداشت داخلی</label>
                             </div>
@@ -161,65 +187,10 @@ $categoryLabels = [
     </div>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    var reportId = <?= e($report->id) ?>;
-    var csrfToken = '<?= csrf_token() ?>';
-    var baseUrl = '<?= url('/admin/bug-reports/') ?>';
 
-    function apiCall(endpoint, body, onSuccess) {
-        fetch(baseUrl + reportId + endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
-            body: JSON.stringify(body)
-        }).then(function(r) { return r.json(); }).then(function(data) {
-            if (data.success) {
-                if (typeof notyf !== 'undefined') notyf.success(data.message);
-                if (onSuccess) onSuccess(data); else location.reload();
-            } else {
-                if (typeof notyf !== 'undefined') notyf.error(data.message || 'خطا');
-            }
-        });
-    }
 
-    document.getElementById('applyStatus').addEventListener('click', function() {
-        apiCall('/status', {
-            status: document.getElementById('changeStatus').value,
-            note: document.getElementById('statusNote').value
-        });
-    });
 
-    document.getElementById('applyPriority').addEventListener('click', function() {
-        apiCall('/priority', { priority: document.getElementById('changePriority').value });
-    });
-
-    document.getElementById('sendAdminComment').addEventListener('click', function() {
-        var comment = document.getElementById('adminComment').value.trim();
-        if (!comment) return;
-        apiCall('/comment', {
-            comment: comment,
-            is_internal: document.getElementById('isInternal').checked
-        });
-    });
-
-    document.getElementById('toggleSuspicious').addEventListener('click', function() {
-        apiCall('/suspicious', {});
-    });
-
-    document.getElementById('deleteReport').addEventListener('click', function() {
-        Swal.fire({
-            title: 'حذف گزارش', text: 'آیا مطمئنید؟', icon: 'warning',
-            showCancelButton: true, confirmButtonColor: '#f44336',
-            cancelButtonText: 'انصراف', confirmButtonText: 'حذف'
-        }).then(function(result) {
-            if (result.isConfirmed) {
-                apiCall('/delete', {}, function() {
-                    window.location = '<?= url('/admin/bug-reports') ?>';
-                });
-            }
-        });
-    });
-});
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php $content = ob_get_clean();
+// 🛡️ FIX-S30-06 (R74): لود اسکریپت اکشن‌های صفحه (الگوی tickets/show.php)
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/bugreportsshow.js') . '"></script>';
+include view_path('layouts.admin'); ?>

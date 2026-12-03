@@ -1,9 +1,23 @@
 <?php
 $title = 'گزارش‌های باگ';
-$layout = 'admin';
+
 $reports = $reports ?? [];
-$currentPage = $currentPage ?? 1;
+/* FIX-R13B: کنترلر «page» را پاس می‌دهد ولی ویو «currentPage» می‌خواند →
+   هایلایت صفحهٔ فعال صفحه‌بندی همیشه روی صفحهٔ ۱ می‌ماند */
+$page = $page ?? 1;
 $totalPages = $totalPages ?? 1;
+
+// FIX (8-e): ستون‌های user_name/title/priority_label/status_label در bug_reports
+// وجود ندارند (اسکیمای زنده: user_id + JOIN users.full_name + page_title/description؛
+// ENUM وضعیت: open/answered/in_progress/on_hold/closed؛ اولویت: low/normal/high/urgent/critical)
+$bugStatusLabel = [
+    'open' => 'باز', 'answered' => 'پاسخ داده شد', 'in_progress' => 'در حال بررسی',
+    'on_hold' => 'معلق', 'closed' => 'بسته شده',
+];
+$bugPriorityLabel = [
+    'low' => 'کم', 'normal' => 'متوسط', 'high' => 'بالا',
+    'urgent' => 'فوری', 'critical' => 'بحرانی',
+];
 ob_start();
 ?>
 
@@ -15,9 +29,10 @@ ob_start();
 </div>
 
 <?php if (empty($reports)): ?>
-<div class="empty-state">
-    <span class="material-icons">bug_report</span>
-    <p>هیچ گزارش باگی یافت نشد</p>
+<div class="empty-box">
+    <span class="empty-box__icon"><span class="material-icons">bug_report</span></span>
+    <p class="empty-box__title">هیچ گزارش باگی یافت نشد</p>
+    <p class="empty-box__desc">وقتی کاربران مشکلی گزارش کنند، اینجا نمایش داده می‌شود.</p>
 </div>
 <?php else: ?>
 <div class="card shadow-sm border-0">
@@ -36,24 +51,25 @@ ob_start();
             </thead>
             <tbody>
                 <?php foreach ($reports as $r): ?>
+                <?php $bugTitle = trim((string)($r->page_title ?? '')) !== '' ? (string)$r->page_title : (string)($r->description ?? ''); ?>
                 <tr>
                     <td><?= e($r->id) ?></td>
-                    <td><?= e($r->user_name ?? 'ناشناس') ?></td>
-                    <td><?= e(mb_substr($r->title, 0, 60)) ?><?= mb_strlen($r->title) > 60 ? '...' : '' ?></td>
+                    <td><?= e($r->full_name ?? 'ناشناس') ?></td>
+                    <td><?= e(mb_substr($bugTitle, 0, 60)) ?><?= mb_strlen($bugTitle) > 60 ? '...' : '' ?></td>
                     <td>
-                        <span class="badge badge-<?= $r->priority === 'high' ? 'danger' : ($r->priority === 'medium' ? 'warning' : 'secondary') ?>">
-                            <?= e($r->priority_label ?? $r->priority) ?>
+                        <span class="badge badge-<?= in_array($r->priority, ['high', 'urgent', 'critical'], true) ? 'danger' : ($r->priority === 'normal' ? 'warning' : 'secondary') ?>">
+                            <?= e($bugPriorityLabel[$r->priority] ?? ($r->priority ?? '—')) ?>
                         </span>
                     </td>
                     <td>
-                        <span class="badge badge-<?= $r->status === 'resolved' ? 'success' : ($r->status === 'open' ? 'danger' : 'warning') ?>">
-                            <?= e($r->status_label ?? $r->status) ?>
+                        <span class="badge badge-<?= $r->status === 'closed' ? 'success' : ($r->status === 'open' ? 'danger' : 'warning') ?>">
+                            <?= e($bugStatusLabel[$r->status] ?? ($r->status ?? '—')) ?>
                         </span>
                     </td>
                     <td class="text-muted small"><?= e(to_jalali($r->created_at)) ?></td>
                     <td>
                         <a href="<?= url('/admin/bug-reports/' . $r->id) ?>" class="btn btn-view-custom btn-sm">
-                            <span class="material-icons" style="font-size:14px">visibility</span>
+                            <span class="material-icons">visibility</span>
                             مشاهده
                         </a>
                     </td>
@@ -64,20 +80,20 @@ ob_start();
     </div>
 </div>
 
-<?php if ($totalPages > 1): ?>
-<nav class="mt-4 d-flex justify-content-center">
-    <ul class="pagination">
-        <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-        <li class="page-item <?= $i == $currentPage ? 'active' : '' ?>">
-            <a class="page-link" href="<?= url('/admin/bug-reports?page=' . $i) ?>"><?= e($i) ?></a>
-        </li>
-        <?php endfor; ?>
-    </ul>
-</nav>
+<?php
+/* FIX-R29B (رفتار مصوب راند ۲۹): pager فیلترهای GET فعلی را بین صفحات حفظ می‌کند.
+   این نقطه از راند 28-c بدون کلوژر، با fallback خودِ partial کار می‌کند (مسیر جاری از
+   strtok(REQUEST_URI) شامل base path + کل $_GET به‌جز جایگزینی page) → فیلترهای خارجی
+   (status/priority/category/date_from/date_to/search که BugReportController::index:47-56
+   می‌خواند؛ فرم در این ویو نیست و فیلترها از لینک‌های بیرونی می‌آیند) در هر صفحه می‌مانند.
+   base همین مسیر /admin/bug-reports است — هم‌سایر مصرف‌کننده‌های fallback (fraud/logs و...). */
+$totalPages = (int)($totalPages ?? 1);
+if ($totalPages > 1): ?>
+<?php include view_path('partials.pagination'); ?>
 <?php endif; ?>
 <?php endif; ?>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+include view_path('layouts.admin');
 ?>

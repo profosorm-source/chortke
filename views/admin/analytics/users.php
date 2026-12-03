@@ -1,9 +1,12 @@
-<?php view('layouts.header', ['title' => $title]) ?>
-
+<?php
+/* FIX-T4D-09: عنوان هاردکد «مدیریت» حذف شد — کنترلر AdminAnalyticsController
+ * عنوان واقعی («تحلیلات کاربران») پاس می‌دهد و layout از همان استفاده می‌کند. */
+ob_start();
+?>
 <div class="container-fluid py-4">
     <div class="row mb-4">
         <div class="col-md-8">
-            <h1><?= h($title) ?></h1>
+            <h1><?= e($title) ?></h1>
         </div>
         <div class="col-md-4 text-end">
             <div class="btn-group" role="group">
@@ -21,7 +24,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">کل کاربران</h6>
-                    <h2 class="text-primary"><?= number_format($metrics['total_users']) ?></h2>
+                    <h2 class="text-primary"><?= fa_number(number_format($metrics['total_users'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -29,8 +32,8 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">کاربران فعال</h6>
-                    <h2 class="text-success"><?= number_format($metrics['active_users']) ?></h2>
-                    <small class="text-muted">7 روز گذشته</small>
+                    <h2 class="text-success"><?= fa_number(number_format($metrics['active_users'])) ?></h2>
+                    <small class="text-muted"><?= fa_number(7) ?> روز گذشته</small>
                 </div>
             </div>
         </div>
@@ -38,7 +41,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">کاربران جدید</h6>
-                    <h2 class="text-info"><?= number_format($metrics['new_users']) ?></h2>
+                    <h2 class="text-info"><?= fa_number(number_format($metrics['new_users'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -47,7 +50,7 @@
                 <div class="card-body text-center">
                     <h6 class="text-muted">نرخ فعالیت</h6>
                     <h2 class="text-warning">
-                        <?= round(($metrics['total_users'] > 0 ? ($metrics['active_users'] / $metrics['total_users']) * 100 : 0), 1) ?>%
+                        <?= fa_number(round(($metrics['total_users'] > 0 ? ($metrics['active_users'] / $metrics['total_users']) * 100 : 0), 1)) ?>%
                     </h2>
                 </div>
             </div>
@@ -65,30 +68,30 @@
                     <div class="row text-center">
                         <div class="col-md-3">
                             <h6 class="text-muted">تأیید‌شده</h6>
-                            <h3 class="text-success"><?= number_format($metrics['kyc_verified']) ?></h3>
+                            <h3 class="text-success"><?= fa_number(number_format($metrics['kyc_verified'])) ?></h3>
                             <small class="text-muted">
-                                (<?= round(($metrics['total_users'] > 0 ? ($metrics['kyc_verified'] / $metrics['total_users']) * 100 : 0), 1) ?>%)
+                                (<?= fa_number(round(($metrics['total_users'] > 0 ? ($metrics['kyc_verified'] / $metrics['total_users']) * 100 : 0), 1)) ?>%)
                             </small>
                         </div>
                         <div class="col-md-3">
                             <h6 class="text-muted">منتظر بررسی</h6>
-                            <h3 class="text-warning"><?= number_format($metrics['kyc_pending']) ?></h3>
+                            <h3 class="text-warning"><?= fa_number(number_format($metrics['kyc_pending'])) ?></h3>
                             <small class="text-muted">
-                                (<?= round(($metrics['total_users'] > 0 ? ($metrics['kyc_pending'] / $metrics['total_users']) * 100 : 0), 1) ?>%)
+                                (<?= fa_number(round(($metrics['total_users'] > 0 ? ($metrics['kyc_pending'] / $metrics['total_users']) * 100 : 0), 1)) ?>%)
                             </small>
                         </div>
                         <div class="col-md-3">
                             <h6 class="text-muted">رد‌شده</h6>
-                            <h3 class="text-danger"><?= number_format($metrics['kyc_rejected']) ?></h3>
+                            <h3 class="text-danger"><?= fa_number(number_format($metrics['kyc_rejected'])) ?></h3>
                             <small class="text-muted">
-                                (<?= round(($metrics['total_users'] > 0 ? ($metrics['kyc_rejected'] / $metrics['total_users']) * 100 : 0), 1) ?>%)
+                                (<?= fa_number(round(($metrics['total_users'] > 0 ? ($metrics['kyc_rejected'] / $metrics['total_users']) * 100 : 0), 1)) ?>%)
                             </small>
                         </div>
                         <div class="col-md-3">
                             <h6 class="text-muted">ارسال نکرده</h6>
-                            <h3 class="text-secondary"><?= number_format($metrics['kyc_not_submitted']) ?></h3>
+                            <h3 class="text-secondary"><?= fa_number(number_format($metrics['kyc_not_submitted'])) ?></h3>
                             <small class="text-muted">
-                                (<?= round(($metrics['total_users'] > 0 ? ($metrics['kyc_not_submitted'] / $metrics['total_users']) * 100 : 0), 1) ?>%)
+                                (<?= fa_number(round(($metrics['total_users'] > 0 ? ($metrics['kyc_not_submitted'] / $metrics['total_users']) * 100 : 0), 1)) ?>%)
                             </small>
                         </div>
                     </div>
@@ -106,6 +109,20 @@
                 </div>
                 <div class="card-body">
                     <?php if (!empty($metrics['users_by_level'])): ?>
+                        <?php /* FIX-T4D-02: ردیف‌های users_by_level فقط slug + count دارند
+                              (level_name وجود ندارد — «بدون سطح» همیشه) — نام فارسی
+                              از user_levels (الگوی export/index.php FIX-H07-3). */
+                        $levelNameMap = [];
+                        try {
+                            foreach ((array) app(\App\Models\UserLevel::class)->getActiveLevels() as $levelOpt) {
+                                $slugOpt = is_scalar($levelOpt->slug ?? null) ? (string)$levelOpt->slug : '';
+                                if ($slugOpt !== '') {
+                                    $levelNameMap[$slugOpt] = is_scalar($levelOpt->name ?? null) ? (string)$levelOpt->name : $slugOpt;
+                                }
+                            }
+                        } catch (\Throwable $levelErr) {
+                            $levelNameMap = []; // fail-open: slug خام نمایش داده می‌شود
+                        } ?>
                         <table class="table table-hover">
                             <thead class="table-light">
                                 <tr>
@@ -122,13 +139,14 @@
                                     $percentage = $total > 0 ? ($level->count / $total) * 100 : 0;
                                 ?>
                                     <tr>
-                                        <td><strong><?= h($level->level_name ?? 'بدون سطح') ?></strong></td>
-                                        <td><?= number_format($level->count) ?></td>
-                                        <td><?= round($percentage, 1) ?>%</td>
+                                        <td><strong><?= e($levelNameMap[(string)($level->level ?? '')] ?? ((string)($level->level ?? 'بدون سطح'))) ?></strong></td>
+                                        <td><?= fa_number(number_format($level->count)) ?></td>
+                                        <td><?= fa_number(round($percentage, 1)) ?>%</td>
                                         <td>
-                                            <div class="progress" style="height: 20px;">
-                                                <div class="progress-bar" role="progressbar" style="width: <?= $percentage ?>%">
-                                                    <?= round($percentage, 0) ?>%
+                                            <div class="progress" style="min-width: 80px;">
+                                                <?php $__pct = max(0, min(100, round($percentage, 0))); ?>
+                                                <div class="progress-bar" role="progressbar" style="width: <?= fa_number($__pct) ?>%;" aria-valuenow="<?= e($__pct) ?>" aria-valuemin="0" aria-valuemax="100">
+                                                    <?= fa_number(round($percentage, 0)) ?>%
                                                 </div>
                                             </div>
                                         </td>
@@ -152,4 +170,7 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

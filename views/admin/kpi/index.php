@@ -1,18 +1,19 @@
-<?php $title = 'داشبورد KPI و آنالیتیکس'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'داشبورد KPI و آنالیتیکس';  ob_start(); ?>
+<div id="kpiRoot" data-chart-url="<?= url('/admin/kpi/chart-data') ?>"></div>
 
 <?php
 $curr = $financialStats['currency'] ?? 'irt';
 $currSymbol = $curr === 'usdt' ? 'USDT' : 'تومان';
 
 function formatMoney($amount, $curr) {
-    if ($curr === 'usdt') return number_format((float)$amount, 2) . ' USDT';
-    return number_format((float)$amount) . ' تومان';
+    if ($curr === 'usdt') return fa_number(number_format((float)$amount, 2)) . ' USDT';
+    return fa_number(number_format((float)$amount)) . ' تومان';
 }
 ?>
 
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4><span class="material-icons me-1" style="vertical-align:middle;">analytics</span> داشبورد KPI</h4>
+        <h4><span class="material-icons me-1">analytics</span> داشبورد KPI</h4>
         <div class="btn-group btn-group-sm">
             <a href="<?= url('/admin/kpi/financial') ?>" class="btn btn-outline-primary">مالی</a>
             <a href="<?= url('/admin/kpi/users') ?>" class="btn btn-outline-primary">کاربران</a>
@@ -31,12 +32,12 @@ function formatMoney($amount, $curr) {
     <div class="row mb-4">
         <div class="col-xl-3 col-md-6 mb-3">
             <div class="card stat-card">
-                <div class="stat-card-accent" style="background:linear-gradient(135deg,#4fc3f7,#29b6f6);"></div>
+                <div class="stat-card-accent"></div>
                 <div class="card-body d-flex align-items-center p-3">
-                    <div class="stat-icon" style="background:rgba(79,195,247,0.1);color:#4fc3f7;"><span class="material-icons">people</span></div>
+                    <div class="stat-icon"><span class="material-icons">people</span></div>
                     <div class="me-3">
                         <div class="stat-label">کل کاربران</div>
-                        <div class="stat-value"><?= number_format($userStats['total']) ?></div>
+                        <div class="stat-value"><?= fa_number(number_format($userStats['total'])) ?></div>
                         <small class="text-success">+<?= e($userStats['new_today']) ?> امروز</small>
                     </div>
                 </div>
@@ -44,12 +45,12 @@ function formatMoney($amount, $curr) {
         </div>
         <div class="col-xl-3 col-md-6 mb-3">
             <div class="card stat-card">
-                <div class="stat-card-accent" style="background:linear-gradient(135deg,#4caf50,#43a047);"></div>
+                <div class="stat-card-accent"></div>
                 <div class="card-body d-flex align-items-center p-3">
-                    <div class="stat-icon" style="background:rgba(76,175,80,0.1);color:#4caf50;"><span class="material-icons">account_balance_wallet</span></div>
+                    <div class="stat-icon"><span class="material-icons">account_balance_wallet</span></div>
                     <div class="me-3">
                         <div class="stat-label">درآمد ماهانه</div>
-                        <div class="stat-value" style="font-size:18px;"><?= formatMoney($financialStats['monthly_revenue'], $curr) ?></div>
+                        <div class="stat-value"><?= formatMoney($financialStats['monthly_revenue'], $curr) ?></div>
                         <small class="text-muted">امروز: <?= formatMoney($financialStats['today_revenue'], $curr) ?></small>
                     </div>
                 </div>
@@ -57,25 +58,25 @@ function formatMoney($amount, $curr) {
         </div>
         <div class="col-xl-3 col-md-6 mb-3">
             <div class="card stat-card">
-                <div class="stat-card-accent" style="background:linear-gradient(135deg,#ffa726,#ff9800);"></div>
+                <div class="stat-card-accent"></div>
                 <div class="card-body d-flex align-items-center p-3">
-                    <div class="stat-icon" style="background:rgba(255,167,38,0.1);color:#ffa726;"><span class="material-icons">task_alt</span></div>
+                    <div class="stat-icon"><span class="material-icons">task_alt</span></div>
                     <div class="me-3">
                         <div class="stat-label">تسک‌های تکمیل (ماهانه)</div>
-                        <div class="stat-value"><?= number_format($taskStats['completed_month']) ?></div>
-                        <small class="text-muted">امروز: <?= number_format($taskStats['completed_today']) ?></small>
+                        <div class="stat-value"><?= fa_number(number_format($taskStats['completed_month'])) ?></div>
+                        <small class="text-muted">امروز: <?= fa_number(number_format($taskStats['completed_today'])) ?></small>
                     </div>
                 </div>
             </div>
         </div>
         <div class="col-xl-3 col-md-6 mb-3">
             <div class="card stat-card">
-                <div class="stat-card-accent" style="background:linear-gradient(135deg,#ab47bc,#9c27b0);"></div>
+                <div class="stat-card-accent"></div>
                 <div class="card-body d-flex align-items-center p-3">
-                    <div class="stat-icon" style="background:rgba(171,71,188,0.1);color:#ab47bc;"><span class="material-icons">trending_up</span></div>
+                    <div class="stat-icon"><span class="material-icons">trending_up</span></div>
                     <div class="me-3">
                         <div class="stat-label">ARPU ماهانه</div>
-                        <div class="stat-value" style="font-size:18px;"><?= formatMoney($financialStats['arpu'], $curr) ?></div>
+                        <div class="stat-value"><?= formatMoney($financialStats['arpu'], $curr) ?></div>
                     </div>
                 </div>
             </div>
@@ -86,37 +87,38 @@ function formatMoney($amount, $curr) {
     <div class="row mb-4">
         <div class="col-lg-2 col-md-4 col-6 mb-3">
             <div class="card text-center p-3">
-                <div class="text-primary" style="font-size:28px;font-weight:bold;"><?= e($userStats['dau']) ?></div>
+                <div class="text-primary"><?= e($userStats['dau']) ?></div>
                 <small class="text-muted">DAU</small>
             </div>
         </div>
         <div class="col-lg-2 col-md-4 col-6 mb-3">
             <div class="card text-center p-3">
-                <div class="text-info" style="font-size:28px;font-weight:bold;"><?= e($userStats['wau']) ?></div>
+                <div class="text-info"><?= e($userStats['wau']) ?></div>
                 <small class="text-muted">WAU</small>
             </div>
         </div>
         <div class="col-lg-2 col-md-4 col-6 mb-3">
             <div class="card text-center p-3">
-                <div class="text-success" style="font-size:28px;font-weight:bold;"><?= e($userStats['mau']) ?></div>
+                <div class="text-success"><?= e($userStats['mau']) ?></div>
                 <small class="text-muted">MAU</small>
             </div>
         </div>
         <div class="col-lg-2 col-md-4 col-6 mb-3">
             <div class="card text-center p-3">
-                <div style="font-size:28px;font-weight:bold;color:<?= $churnRate > 20 ? '#f44336' : ($churnRate > 10 ? '#ff9800' : '#4caf50') ?>;"><?= e($churnRate) ?>%</div>
+                <div ><?= e($churnRate) ?>%</div>
                 <small class="text-muted">Churn Rate</small>
             </div>
         </div>
         <div class="col-lg-2 col-md-4 col-6 mb-3">
             <div class="card text-center p-3">
-                <div style="font-size:28px;font-weight:bold;color:<?= $conversionRate > 30 ? '#4caf50' : ($conversionRate > 15 ? '#ff9800' : '#f44336') ?>;"><?= e($conversionRate) ?>%</div>
-                <small class="text-muted">Conversion</small>
+                <?php // 🛡️ FIX-S31-36d: این متریک «نرخ اجرا» است (اجراهای تأییدشده ÷ آگهی‌های متمایز)، نه نرخ تبدیل کاربر ?>
+                <div ><?= e($conversionRate) ?>%</div>
+                <small class="text-muted">نرخ اجرا</small>
             </div>
         </div>
         <div class="col-lg-2 col-md-4 col-6 mb-3">
             <div class="card text-center p-3">
-                <div style="font-size:28px;font-weight:bold;color:<?= $fraudStats['suspicious_users'] > 10 ? '#f44336' : '#4caf50' ?>;"><?= e($fraudStats['suspicious_users']) ?></div>
+                <div ><?= e($fraudStats['suspicious_users']) ?></div>
                 <small class="text-muted">مشکوک</small>
             </div>
         </div>
@@ -135,7 +137,7 @@ function formatMoney($amount, $curr) {
                     </div>
                 </div>
                 <div class="card-body">
-                    <canvas id="revenueChart" height="280"></canvas>
+                    <canvas id="revenueChart"></canvas>
                 </div>
             </div>
         </div>
@@ -143,7 +145,7 @@ function formatMoney($amount, $curr) {
             <div class="card">
                 <div class="card-header"><h6 class="mb-0">تسک‌ها بر اساس پلتفرم</h6></div>
                 <div class="card-body">
-                    <canvas id="platformChart" height="280"></canvas>
+                    <canvas id="platformChart"></canvas>
                 </div>
             </div>
         </div>
@@ -155,7 +157,7 @@ function formatMoney($amount, $curr) {
             <div class="card">
                 <div class="card-header"><h6 class="mb-0">ثبت‌نام روزانه</h6></div>
                 <div class="card-body">
-                    <canvas id="registrationChart" height="220"></canvas>
+                    <canvas id="registrationChart"></canvas>
                 </div>
             </div>
         </div>
@@ -163,7 +165,7 @@ function formatMoney($amount, $curr) {
             <div class="card">
                 <div class="card-header"><h6 class="mb-0">تسک‌های تکمیل‌شده روزانه</h6></div>
                 <div class="card-body">
-                    <canvas id="taskChart" height="220"></canvas>
+                    <canvas id="taskChart"></canvas>
                 </div>
             </div>
         </div>
@@ -186,7 +188,12 @@ function formatMoney($amount, $curr) {
                         <span>کل تیکت‌ها:</span><strong><?= e($ticketStats['total']) ?></strong>
                     </div>
                     <div class="d-flex justify-content-between">
-                        <span>میانگین پاسخ:</span><strong><?= e($ticketStats['avg_response_hours']) ?> ساعت</strong>
+                        <?php
+                        // 🛡️ FIX-S31-36b: میانگین واقعیِ «اولین پاسخ ادمین» (از
+                        // ticket_messages)؛ بدون داده «نامشخص» — پیش‌فرند جعلی ۲.۵ ساعت حذف شد.
+                        $avgResponseHours = $ticketStats['avg_response_hours'] ?? null;
+                        ?>
+                        <span>میانگین پاسخ:</span><strong><?= is_numeric($avgResponseHours) ? e($avgResponseHours) . ' ساعت' : 'نامشخص' ?></strong>
                     </div>
                 </div>
             </div>
@@ -196,7 +203,7 @@ function formatMoney($amount, $curr) {
         <div class="col-lg-3 col-md-6 mb-3">
             <div class="card">
                 <div class="card-header"><h6 class="mb-0">مالی</h6></div>
-                <div class="card-body" style="font-size:13px;">
+                <div class="card-body">
                     <div class="d-flex justify-content-between mb-2">
                         <span>واریز امروز:</span><strong class="text-success"><?= formatMoney($financialStats['today_deposits'], $curr) ?></strong>
                     </div>
@@ -227,8 +234,23 @@ function formatMoney($amount, $curr) {
                     <div class="d-flex justify-content-between mb-2">
                         <span>لیست سیاه:</span><strong><?= e($fraudStats['silent_blacklisted']) ?></strong>
                     </div>
-                    <div class="d-flex justify-content-between">
+                    <div class="d-flex justify-content-between mb-2">
                         <span>تقلب تسک (ماه):</span><strong><?= e($fraudStats['fraud_tasks_month']) ?></strong>
+                    </div>
+                    <?php
+                    // X374/راند ۹۳ — رندر دو شاخصِ محاسبه‌شده اما بدون نمایش از getFraudStats()
+                    // (کلیدهای «reports» = گزارش‌های در صف و «detected» = بررسی‌شده) + پیوند صف گزارش‌ها
+                    // (صف گزارش‌های تخلف: /admin/fraud/reports) + پیوند تب KPI شبکه‌های S2S.
+                    ?>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>گزارش تخلف در صف:</span><strong class="text-warning"><?= fa_number(number_format((int)($fraudStats['reports'] ?? 0))) ?></strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>گزارش بررسی‌شده:</span><strong class="text-success"><?= fa_number(number_format((int)($fraudStats['detected'] ?? 0))) ?></strong>
+                    </div>
+                    <div class="d-flex flex-wrap gap-1 mt-2">
+                        <a href="<?= url('/admin/fraud/reports') ?>" class="btn btn-sm btn-outline-danger">صف گزارش‌های تخلف</a>
+                        <a href="<?= url('/admin/kpi?tab=s2s') ?>" class="btn btn-sm btn-outline-primary">KPI شبکه‌های S2S</a>
                     </div>
                 </div>
             </div>
@@ -240,16 +262,16 @@ function formatMoney($amount, $curr) {
                 <div class="card-header"><h6 class="mb-0">سطح‌بندی</h6></div>
                 <div class="card-body">
                     <div class="d-flex justify-content-between mb-2">
-                        <span>🥈 Silver:</span><strong><?= number_format($userStats['tiers']['silver'] ?? 0) ?></strong>
+                        <span>🥈 Silver:</span><strong><?= fa_number(number_format($userStats['tiers']['silver'] ?? 0)) ?></strong>
                     </div>
                     <div class="d-flex justify-content-between mb-2">
-                        <span>🥇 Gold:</span><strong><?= number_format($userStats['tiers']['gold'] ?? 0) ?></strong>
+                        <span>🥇 Gold:</span><strong><?= fa_number(number_format($userStats['tiers']['gold'] ?? 0)) ?></strong>
                     </div>
                     <div class="d-flex justify-content-between mb-2">
-                        <span>💎 VIP:</span><strong><?= number_format($userStats['tiers']['vip'] ?? 0) ?></strong>
+                        <span>💎 VIP:</span><strong><?= fa_number(number_format($userStats['tiers']['vip'] ?? 0)) ?></strong>
                     </div>
                     <div class="d-flex justify-content-between">
-                        <span>KYC تأیید:</span><strong class="text-success"><?= number_format($userStats['kyc_verified']) ?></strong>
+                        <span>KYC تأیید:</span><strong class="text-success"><?= fa_number(number_format($userStats['kyc_verified'])) ?></strong>
                     </div>
                 </div>
             </div>
@@ -257,145 +279,9 @@ function formatMoney($amount, $curr) {
     </div>
 </div>
 
-<script src="<?= asset('assets/vendor/chartjs/chart.umd.min.js') ?>"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    var chartBaseUrl = '<?= url('/admin/kpi/chart-data') ?>';
-    var revenueChartInstance = null;
-    var registrationChartInstance = null;
-    var taskChartInstance = null;
-    var platformChartInstance = null;
 
-    function loadChart(type, days, callback) {
-        fetch(chartBaseUrl + '?type=' + type + '&days=' + days)
-        .then(function(r) { return r.json(); })
-        .then(function(res) {
-            if (res.success) callback(res.data);
-        });
-    }
 
-    // نمودار درآمد
-    function renderRevenueChart(days) {
-        loadChart('revenue', days, function(data) {
-            var labels = data.map(function(d) { return d.date; });
-            var values = data.map(function(d) { return parseFloat(d.total); });
 
-            if (revenueChartInstance) revenueChartInstance.destroy();
-            revenueChartInstance = new Chart(document.getElementById('revenueChart'), {
-                type: 'line',
-                data: {
-                    labels: labels,
-                    datasets: [{
-                        label: 'درآمد',
-                        data: values,
-                        borderColor: '#4fc3f7',
-                        backgroundColor: 'rgba(79,195,247,0.1)',
-                        tension: 0.4,
-                        fill: true,
-                        pointRadius: 3,
-                        pointBackgroundColor: '#4fc3f7'
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    plugins: { legend: { display: false } },
-                    scales: {
-                        y: { beginAtZero: true, ticks: { callback: function(v) { return v.toLocaleString(); } } }
-                    }
-                }
-            });
-        });
-    }
-
-    // نمودار ثبت‌نام
-    loadChart('registrations', 30, function(data) {
-        registrationChartInstance = new Chart(document.getElementById('registrationChart'), {
-            type: 'bar',
-            data: {
-                labels: data.map(function(d) { return d.date; }),
-                datasets: [{
-                    label: 'ثبت‌نام',
-                    data: data.map(function(d) { return d.count; }),
-                    backgroundColor: 'rgba(76,175,80,0.6)',
-                    borderColor: '#4caf50',
-                    borderWidth: 1,
-                    borderRadius: 4
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: { legend: { display: false } },
-                scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
-            }
-        });
-    });
-
-    // نمودار تسک
-    loadChart('tasks', 30, function(data) {
-        taskChartInstance = new Chart(document.getElementById('taskChart'), {
-            type: 'bar',
-            data: {
-                labels: data.map(function(d) { return d.date; }),
-                datasets: [{
-                    label: 'تسک تکمیل‌شده',
-                    data: data.map(function(d) { return d.count; }),
-                    backgroundColor: 'rgba(255,167,38,0.6)',
-                    borderColor: '#ffa726',
-                    borderWidth: 1,
-                    borderRadius: 4
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: { legend: { display: false } },
-                scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
-            }
-        });
-    });
-
-    // نمودار پلتفرم
-    loadChart('platforms', 30, function(data) {
-        var colors = {
-            instagram: '#e91e63', youtube: '#f44336', telegram: '#2196f3',
-            tiktok: '#000', twitter: '#1da1f2', google: '#4caf50'
-        };
-        var bgColors = data.map(function(d) {
-            var p = (typeof d === 'object' && d !== null) ? (d.platform || 'other') : 'other';
-            return colors[p] || '#9e9e9e';
-        });
-
-        platformChartInstance = new Chart(document.getElementById('platformChart'), {
-            type: 'doughnut',
-            data: {
-                labels: data.map(function(d) { return d.platform || d[0] || '?'; }),
-                datasets: [{
-                    data: data.map(function(d) { return parseInt(d.count || d[1] || 0); }),
-                    backgroundColor: bgColors,
-                    borderWidth: 2,
-                    borderColor: '#fff'
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: {
-                    legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } }
-                }
-            }
-        });
-    });
-
-    // دکمه‌های دوره زمانی
-    document.querySelectorAll('.btn-chart-period').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            document.querySelectorAll('.btn-chart-period').forEach(function(b) { b.classList.remove('active'); });
-            this.classList.add('active');
-            renderRevenueChart(parseInt(this.dataset.days));
-        });
-    });
-
-    // بارگذاری اولیه
-    renderRevenueChart(30);
-});
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/kpi.js') . '"></script>';
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/vendor/chartjs/chart.umd.min.js') . '"></script>';
+include view_path('layouts.admin'); ?>

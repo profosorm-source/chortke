@@ -1,6 +1,6 @@
 <?php
 $title = 'جزئیات سرمایه‌گذاری';
-$layout = 'admin';
+
 ob_start();
 $investment = $investment ?? null;
 $profits = $profits ?? [];
@@ -16,22 +16,28 @@ $withdrawals = $withdrawals ?? [];
 </div>
 
 <!-- آمار کلی -->
+<?php
+// FIX-R7: ارز خودِ سرمایه‌گذاری (ستون currency؛ legacy → usdt) برای همهٔ مبالغ این صفحه
+$invCur = function_exists('investment_currency_of') && !empty($investment) ? investment_currency_of($investment) : 'usdt';
+$invUnit = $invCur === 'usdt' ? 'USDT' : 'تومان';
+$invDec = $invCur === 'usdt' ? 2 : 0;
+?>
 <div class="row g-3 mb-4">
     <div class="col-md-3"><div class="card text-center p-3">
         <div class="text-muted small">سرمایه اولیه</div>
-        <div class="fs-5 fw-bold text-primary"><?= number_format((float)($investment->amount ?? 0), 2) ?> USDT</div>
+        <div class="fs-5 fw-bold text-primary"><?= fa_number(number_format((float)($investment->amount ?? 0), $invDec)) ?> <?= e($invUnit) ?></div>
     </div></div>
     <div class="col-md-3"><div class="card text-center p-3">
         <div class="text-muted small">موجودی فعلی</div>
-        <div class="fs-5 fw-bold"><?= number_format((float)($investment->current_balance ?? 0), 2) ?> USDT</div>
+        <div class="fs-5 fw-bold"><?= fa_number(number_format((float)($investment->current_balance ?? 0), $invDec)) ?> <?= e($invUnit) ?></div>
     </div></div>
     <div class="col-md-3"><div class="card text-center p-3">
         <div class="text-muted small">مجموع سود</div>
-        <div class="fs-5 fw-bold text-success"><?= number_format((float)($totalStats->total_profit ?? 0), 2) ?></div>
+        <div class="fs-5 fw-bold text-success"><?= fa_number(number_format((float)($totalStats->total_profit ?? 0), 2)) ?></div>
     </div></div>
     <div class="col-md-3"><div class="card text-center p-3">
         <div class="text-muted small">مجموع ضرر</div>
-        <div class="fs-5 fw-bold text-danger"><?= number_format((float)($totalStats->total_loss ?? 0), 2) ?></div>
+        <div class="fs-5 fw-bold text-danger"><?= fa_number(number_format((float)($totalStats->total_loss ?? 0), 2)) ?></div>
     </div></div>
 </div>
 
@@ -49,12 +55,12 @@ $withdrawals = $withdrawals ?? [];
                 <tr>
                     <td><?= to_jalali($p->profit_date ?? $p->created_at) ?></td>
                     <td class="<?= $pos ? 'text-success' : 'text-danger' ?> font-monospace">
-                        <?= $pos ? '+' : '' ?><?= number_format((float)($p->amount ?? 0), 4) ?>
+                        <?= $pos ? '+' : '' ?><?= fa_number(number_format((float)($p->amount ?? 0), 4)) ?>
                     </td>
                     <td class="<?= $pos ? 'text-success' : 'text-danger' ?>">
-                        <?= !empty($p->percent) ? ($pos ? '+' : '') . number_format((float)$p->percent, 2) . '%' : '—' ?>
+                        <?= !empty($p->percent) ? ($pos ? '+' : '') . fa_number(number_format((float)$p->percent, 2)) . '%' : '—' ?>
                     </td>
-                    <td><?= !empty($p->balance_after) ? number_format((float)$p->balance_after, 4) : '—' ?></td>
+                    <td><?= !empty($p->balance_after) ? fa_number(number_format((float)$p->balance_after, 4)) : '—' ?></td>
                 </tr>
                 <?php endforeach; ?>
                 <?php if (empty($profits)): ?>
@@ -78,7 +84,7 @@ $withdrawals = $withdrawals ?? [];
                 <?php foreach ($withdrawals as $w): ?>
                 <tr>
                     <td><?= to_jalali($w->created_at) ?></td>
-                    <td><?= number_format((float)($w->amount ?? 0), 4) ?></td>
+                    <td><?= fa_number(number_format((float)($w->amount ?? 0), 4)) ?></td>
                     <td>
                         <?php $stMap=['pending'=>'warning','approved'=>'success','rejected'=>'danger']; ?>
                         <span class="badge bg-<?= $stMap[$w->status??'']??'secondary' ?>"><?= e($w->status??'—') ?></span>

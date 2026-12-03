@@ -1,9 +1,11 @@
-<?php view('layouts.header', ['title' => $title]) ?>
-
+<?php
+$title = 'تحلیلات امتیازات';
+ob_start();
+?>
 <div class="container-fluid py-4">
     <div class="row mb-4">
         <div class="col-md-8">
-            <h1><?= h($title) ?></h1>
+            <h1><?= e($title) ?></h1>
         </div>
         <div class="col-md-4 text-end">
             <div class="btn-group" role="group">
@@ -21,7 +23,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">کل امتیازات</h6>
-                    <h2 class="text-primary"><?= number_format($metrics['ratings']['total']) ?></h2>
+                    <h2 class="text-primary"><?= fa_number(number_format($metrics['ratings']['total'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -29,7 +31,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">میانگین امتیاز</h6>
-                    <h2 class="text-success"><?= number_format($metrics['ratings']['average'], 1) ?>/۵</h2>
+                    <h2 class="text-success"><?= fa_number(number_format($metrics['ratings']['average'], 1)) ?>/۵</h2>
                 </div>
             </div>
         </div>
@@ -37,7 +39,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">امتیازات ۵ ستاره</h6>
-                    <h2 class="text-warning"><?= number_format($metrics['ratings']['five_star']) ?></h2>
+                    <h2 class="text-warning"><?= fa_number(number_format($metrics['ratings']['five_star'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -45,7 +47,7 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">امتیازات ۱ ستاره</h6>
-                    <h2 class="text-danger"><?= number_format($metrics['ratings']['one_star']) ?></h2>
+                    <h2 class="text-danger"><?= fa_number(number_format($metrics['ratings']['one_star'])) ?></h2>
                 </div>
             </div>
         </div>
@@ -80,19 +82,21 @@
                                             <td>
                                                 <div class="d-flex align-items-center">
                                                     <span class="me-2">
+                                                        <?php $ratingStars = (int)($rating->label ?? $rating->stars ?? 0); // FIX-S20-V19: ستون واقعی safeGroupedRows «label» است ?>
                                                         <?php for ($i = 1; $i <= 5; $i++): ?>
-                                                            <i class="fas fa-star <?= $i <= $rating->stars ? 'text-warning' : 'text-muted' ?>"></i>
+                                                            <span class="material-icons <?= $i <= $ratingStars ? 'text-warning' : 'text-muted' ?>" aria-hidden="true" class="aggr-cleaned"><?= $i <= $ratingStars ? 'star' : 'star_border' ?></span>
                                                         <?php endfor; ?>
                                                     </span>
-                                                    <strong><?= $rating->stars ?> ستاره</strong>
+                                                    <strong><?= e((string)$ratingStars) ?> ستاره</strong>
                                                 </div>
                                             </td>
-                                            <td><?= number_format($rating->count) ?></td>
-                                            <td><?= round($percentage, 1) ?>%</td>
+                                            <td><?= fa_number(number_format($rating->count)) ?></td>
+                                            <td><?= e(round($percentage, 1)) ?>%</td>
                                             <td>
-                                                <div class="progress" style="height: 20px;">
-                                                    <div class="progress-bar bg-warning" role="progressbar" style="width: <?= $percentage ?>%">
-                                                        <?= round($percentage, 0) ?>%
+                                                <div class="progress" style="min-width: 80px;">
+                                                    <?php $__pct = max(0, min(100, round($percentage, 0))); ?>
+                                                    <div class="progress-bar bg-warning" role="progressbar" style="width: <?= e($__pct) ?>%;" aria-valuenow="<?= e($__pct) ?>" aria-valuemin="0" aria-valuemax="100">
+                                                        <?= e(round($percentage, 0)) ?>%
                                                     </div>
                                                 </div>
                                             </td>
@@ -117,27 +121,27 @@
                     <table class="table table-sm">
                         <tr>
                             <td>کل امتیازات</td>
-                            <td><strong><?= number_format($metrics['ratings']['total']) ?></strong></td>
+                            <td><strong><?= fa_number(number_format($metrics['ratings']['total'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>میانگین امتیاز</td>
-                            <td><strong class="text-success"><?= number_format($metrics['ratings']['average'], 1) ?>/۵</strong></td>
+                            <td><strong class="text-success"><?= fa_number(number_format($metrics['ratings']['average'], 1)) ?>/۵</strong></td>
                         </tr>
                         <tr>
                             <td>امتیازات ۵ ستاره</td>
-                            <td><strong class="text-warning"><?= number_format($metrics['ratings']['five_star']) ?></strong></td>
+                            <td><strong class="text-warning"><?= fa_number(number_format($metrics['ratings']['five_star'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>امتیازات ۱ ستاره</td>
-                            <td><strong class="text-danger"><?= number_format($metrics['ratings']['one_star']) ?></strong></td>
+                            <td><strong class="text-danger"><?= fa_number(number_format($metrics['ratings']['one_star'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>امتیازات با کامنت</td>
-                            <td><strong class="text-info"><?= number_format($metrics['ratings']['with_comments']) ?></strong></td>
+                            <td><strong class="text-info"><?= fa_number(number_format($metrics['ratings']['with_comments'])) ?></strong></td>
                         </tr>
                         <tr>
                             <td>امتیازات بدون کامنت</td>
-                            <td><strong class="text-muted"><?= number_format($metrics['ratings']['without_comments']) ?></strong></td>
+                            <td><strong class="text-muted"><?= fa_number(number_format($metrics['ratings']['without_comments'])) ?></strong></td>
                         </tr>
                     </table>
                 </div>
@@ -155,4 +159,7 @@
     </div>
 </div>
 
-<?php view('layouts.footer') ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

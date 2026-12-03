@@ -1,471 +1,200 @@
 <?php
-/**
- * Admin - لیست مدیریت محتوا
- * 
- * @var object $stats
- * @var array $submissions
- * @var int $total
- * @var int $totalPages
- * @var int $currentPage
- * @var array $filters
- */
+/** @var object $stats */
+/** @var array $submissions */
+$title = 'مدیریت محتوای درآمدزا';
+$activeAdminContent = 'submissions';
+$filters = $filters ?? [];
+$search = $search ?? '';
+$submissions = $submissions ?? [];
+$total = (int)($total ?? 0);
+$currentPage = (int)($currentPage ?? 1);
+$totalPages = (int)($totalPages ?? 1);
 
-$title = 'مدیریت محتوا';
-$layout = 'admin';
+$h = static fn($value): string => e((string)($value ?? ''));
+$int = static fn($value): string => function_exists('fa_number') ? fa_number((int)$value) : fa_number(number_format((int)$value));
+$platformLabel = static fn($platform): string => match ((string)$platform) {
+    'aparat' => 'آپارات',
+    'youtube' => 'یوتیوب',
+    'upload_center' => 'آپلود سنتر',
+    default => (string)$platform ?: 'نامشخص',
+};
+$platformClass = static fn($platform): string => match ((string)$platform) {
+    'aparat' => 'info',
+    'youtube' => 'danger',
+    'upload_center' => 'primary',
+    default => 'muted',
+};
+$statusMeta = static fn($status): array => match ((string)$status) {
+    'pending' => ['در انتظار بررسی', 'warning', 'hourglass_empty'],
+    'under_review' => ['در حال بررسی', 'info', 'rate_review'],
+    'approved' => ['تأیید شده', 'success', 'check_circle'],
+    'published' => ['منتشر شده', 'primary', 'public'],
+    'rejected' => ['رد شده', 'danger', 'cancel'],
+    'suspended' => ['تعلیق شده', 'dark', 'block'],
+    default => ['نامشخص', 'muted', 'help'],
+};
+
 ob_start();
-
-// Helper function
-function safe_escape($value) {
-    return e((string)$value, ENT_QUOTES, 'UTF-8');
-}
 ?>
+<div id="contentRoot" class="ac-page"
+     data-base="<?= e(url('/admin/content')) ?>"
+     data-revenue-base="<?= e(url('/admin/content/revenue')) ?>"
+     data-bulk-approve="<?= e(url('/admin/content/bulk-approve')) ?>"
+     data-bulk-reject="<?= e(url('/admin/content/bulk-reject')) ?>"
+     data-export-url="<?= e(url('/admin/content/export')) ?>"
+     data-filter-status="<?= $h($filters['status'] ?? '') ?>"
+     data-filter-platform="<?= $h($filters['platform'] ?? '') ?>"
+     data-filter-search="<?= $h($search) ?>">
 
-<div class="content-header">
-    <h4><i class="material-icons">video_library</i> مدیریت محتوا و استعداد</h4>
-    <div class="header-actions">
-        <button class="btn btn-sm btn-success" onclick="exportContent()">
-            <i class="material-icons">download</i> صادرات
-        </button>
-        <button class="btn btn-sm btn-primary" onclick="showBulkActions()" id="bulkActionsBtn" style="display:none;">
-            <i class="material-icons">done_all</i> عملیات گروهی
-        </button>
-    </div>
-</div>
+    <section class="ac-hero">
+        <div>
+            <div class="ac-kicker"><span class="material-icons">movie_filter</span> مرکز مدیریت کسب درآمد از محتوا</div>
+            <h1>بررسی محتواهای ارسالی کاربران</h1>
+            <p>در این بخش محتواها را تأیید یا رد کنید، انتشار را ثبت کنید و بعد از فعال شدن محتوا، درآمد دوره‌ای را ایجاد و مدیریت کنید.</p>
+        </div>
+        <div class="ac-hero-actions">
+            <a href="<?= e(url('/admin/content/revenues')) ?>" class="ac-btn ac-btn-ghost"><span class="material-icons">payments</span> درآمدها</a>
+            <button type="button" class="ac-btn ac-btn-ghost" data-click="exportContent"><span class="material-icons">download</span> خروجی CSV</button>
+        </div>
+    </section>
 
-<!-- آمار -->
-<div class="stats-grid">
-    <div class="stat-card stat-orange">
-        <div class="stat-icon"><i class="material-icons">hourglass_empty</i></div>
-        <div class="stat-info">
-            <span class="stat-label">در انتظار</span>
-            <span class="stat-value"><?= safe_escape($stats->pending_count ?? 0) ?></span>
-        </div>
-    </div>
-    <div class="stat-card stat-blue">
-        <div class="stat-icon"><i class="material-icons">rate_review</i></div>
-        <div class="stat-info">
-            <span class="stat-label">در حال بررسی</span>
-            <span class="stat-value"><?= safe_escape($stats->review_count ?? 0) ?></span>
-        </div>
-    </div>
-    <div class="stat-card stat-green">
-        <div class="stat-icon"><i class="material-icons">public</i></div>
-        <div class="stat-info">
-            <span class="stat-label">منتشر شده</span>
-            <span class="stat-value"><?= safe_escape($stats->published_count ?? 0) ?></span>
-        </div>
-    </div>
-    <div class="stat-card stat-red">
-        <div class="stat-icon"><i class="material-icons">cancel</i></div>
-        <div class="stat-info">
-            <span class="stat-label">رد شده</span>
-            <span class="stat-value"><?= safe_escape($stats->rejected_count ?? 0) ?></span>
-        </div>
-    </div>
-</div>
+    <?php include view_path('admin.content._admin-nav'); ?>
 
-<!-- فیلتر -->
-<div class="card">
-    <div class="card-header">
-        <h5>لیست محتواها (<?= number_format($total) ?>)</h5>
-        <div class="header-actions">
-            <form method="GET" class="d-flex gap-2" style="display:flex; gap:8px;">
-                <select name="status" class="form-control form-control-sm" onchange="this.form.submit()" 
-                        aria-label="فیلتر وضعیت">
-                    <option value="">همه وضعیت‌ها</option>
-                    <option value="pending" <?= ($filters['status'] ?? '') === 'pending' ? 'selected' : '' ?>>در انتظار</option>
-                    <option value="under_review" <?= ($filters['status'] ?? '') === 'under_review' ? 'selected' : '' ?>>در حال بررسی</option>
-                    <option value="approved" <?= ($filters['status'] ?? '') === 'approved' ? 'selected' : '' ?>>تأیید شده</option>
-                    <option value="published" <?= ($filters['status'] ?? '') === 'published' ? 'selected' : '' ?>>منتشر شده</option>
-                    <option value="rejected" <?= ($filters['status'] ?? '') === 'rejected' ? 'selected' : '' ?>>رد شده</option>
-                </select>
-                <select name="platform" class="form-control form-control-sm" onchange="this.form.submit()"
-                        aria-label="فیلتر پلتفرم">
-                    <option value="">همه پلتفرم‌ها</option>
-                    <option value="aparat" <?= ($filters['platform'] ?? '') === 'aparat' ? 'selected' : '' ?>>آپارات</option>
-                    <option value="youtube" <?= ($filters['platform'] ?? '') === 'youtube' ? 'selected' : '' ?>>یوتیوب</option>
-                </select>
-                <input type="text" name="search" class="form-control form-control-sm" placeholder="جستجو..."
-                       value="<?= safe_escape($filters['search'] ?? '') ?>"
-                       aria-label="جستجو">
-                <button type="submit" class="btn btn-sm btn-primary">
-                    <i class="material-icons">search</i>
-                </button>
-            </form>
+    <section class="ac-stats-grid" aria-label="آمار مدیریت محتوا">
+        <article class="ac-stat-card"><span class="ac-stat-icon gold"><i class="material-icons">video_library</i></span><div><small>کل محتواها</small><strong><?= $int($stats->total ?? 0) ?></strong></div></article>
+        <article class="ac-stat-card"><span class="ac-stat-icon warning"><i class="material-icons">hourglass_empty</i></span><div><small>در انتظار</small><strong><?= $int($stats->pending_count ?? 0) ?></strong></div></article>
+        <article class="ac-stat-card"><span class="ac-stat-icon success"><i class="material-icons">check_circle</i></span><div><small>تأیید شده</small><strong><?= $int($stats->approved_count ?? 0) ?></strong></div></article>
+        <article class="ac-stat-card"><span class="ac-stat-icon primary"><i class="material-icons">public</i></span><div><small>منتشر شده</small><strong><?= $int($stats->published_count ?? 0) ?></strong></div></article>
+        <article class="ac-stat-card"><span class="ac-stat-icon danger"><i class="material-icons">cancel</i></span><div><small>رد/تعلیق</small><strong><?= $int((int)($stats->rejected_count ?? 0) + (int)($stats->suspended_count ?? 0)) ?></strong></div></article>
+    </section>
+
+    <section class="ac-card ac-filter-card">
+        <form method="GET" class="ac-filter-form">
+            <div class="ac-input-wrap search">
+                <span class="material-icons">search</span>
+                <input type="text" name="search" value="<?= $h($search) ?>" placeholder="جستجو بر اساس عنوان، لینک یا کاربر..." aria-label="جستجو">
+            </div>
+            <select name="status" aria-label="فیلتر وضعیت">
+                <option value="">همه وضعیت‌ها</option>
+                <?php foreach (['pending' => 'در انتظار', 'under_review' => 'در حال بررسی', 'approved' => 'تأیید شده', 'published' => 'منتشر شده', 'rejected' => 'رد شده', 'suspended' => 'تعلیق شده'] as $value => $label): ?>
+                    <option value="<?= e($value) ?>" <?= ($filters['status'] ?? '') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="platform" aria-label="فیلتر پلتفرم">
+                <option value="">همه پلتفرم‌ها</option>
+                <?php foreach (['aparat' => 'آپارات', 'youtube' => 'یوتیوب', 'upload_center' => 'آپلود سنتر'] as $value => $label): ?>
+                    <option value="<?= e($value) ?>" <?= ($filters['platform'] ?? '') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <button type="submit" class="ac-btn ac-btn-primary"><span class="material-icons">filter_alt</span> اعمال فیلتر</button>
+            <a href="<?= e(url('/admin/content')) ?>" class="ac-btn ac-btn-ghost"><span class="material-icons">restart_alt</span> پاک‌سازی</a>
+            <span class="ac-result-count"><?= $int($total) ?> مورد</span>
+        </form>
+    </section>
+
+    <section class="ac-card">
+        <div class="ac-card-head">
+            <div>
+                <h2>فهرست محتواها</h2>
+                <p>عملیات اصلی هر محتوا از همین جدول یا صفحه جزئیات انجام می‌شود.</p>
+            </div>
+            <button type="button" class="ac-btn ac-btn-ghost ac-hidden" data-click="showBulkActions" id="bulkActionsBtn"><span class="material-icons">done_all</span> عملیات گروهی</button>
         </div>
-    </div>
-    <div class="card-body">
+
         <?php if (empty($submissions)): ?>
-            <div class="empty-state">
-                <i class="material-icons">inbox</i>
-                <p>محتوایی یافت نشد.</p>
+            <div class="ac-empty">
+                <span class="material-icons">inbox</span>
+                <h3>محتوایی پیدا نشد</h3>
+                <p>با تغییر فیلترها یا جستجو، دوباره بررسی کنید.</p>
             </div>
         <?php else: ?>
-            <div class="table-responsive">
-                <table class="table">
+            <div class="ac-table-wrap">
+                <table class="ac-table">
                     <thead>
-                        <tr>
-                            <th>
-                                <input type="checkbox" id="selectAll" onchange="toggleSelectAll(this)"
-                                       aria-label="انتخاب همه">
-                            </th>
-                            <th>#</th>
-                            <th>کاربر</th>
-                            <th>عنوان</th>
-                            <th>پلتفرم</th>
-                            <th>وضعیت</th>
-                            <th>تاریخ</th>
-                            <th>عملیات</th>
-                        </tr>
+                    <tr>
+                        <th><input type="checkbox" id="selectAll" data-change="toggleSelectAll" data-pass-el aria-label="انتخاب همه"></th>
+                        <th>شناسه</th>
+                        <th>عنوان و کاربر</th>
+                        <th>پلتفرم</th>
+                        <th>وضعیت</th>
+                        <th>تاریخ ثبت</th>
+                        <th>عملیات</th>
+                    </tr>
                     </thead>
                     <tbody>
-                        <?php foreach ($submissions as $item): ?>
+                    <?php foreach ($submissions as $item):
+                        $status = (string)($item->status ?? '');
+                        $meta = $statusMeta($status);
+                        $userName = $item->user_name ?? $item->full_name ?? $item->user_email ?? 'نامشخص';
+                        $titleText = (string)($item->title ?? 'بدون عنوان');
+                    ?>
                         <tr>
+                            <td><input type="checkbox" class="content-checkbox" value="<?= (int)$item->id ?>" data-change="updateBulkActionsBtn" aria-label="انتخاب محتوا #<?= (int)$item->id ?>"></td>
+                            <td class="ac-id">#<?= $int($item->id ?? 0) ?></td>
                             <td>
-                                <input type="checkbox" class="content-checkbox" 
-                                       value="<?= safe_escape($item->id) ?>"
-                                       onchange="updateBulkActionsBtn()"
-                                       aria-label="انتخاب محتوا">
+                                <div class="ac-title-cell">
+                                    <a href="<?= e(url('/admin/content/' . (int)$item->id)) ?>"><?= $h(mb_substr($titleText, 0, 70)) ?><?= mb_strlen($titleText) > 70 ? '…' : '' ?></a>
+                                    <small><span class="material-icons">person</span> <?= $h($userName) ?></small>
+                                </div>
                             </td>
-                            <td><?= safe_escape($item->id) ?></td>
+                            <td><span class="ac-badge <?= e($platformClass($item->platform ?? '')) ?>"><?= e($platformLabel($item->platform ?? '')) ?></span></td>
+                            <td><span class="ac-badge <?= e($meta[1]) ?>"><i class="material-icons"><?= e($meta[2]) ?></i><?= e($meta[0]) ?></span></td>
+                            <td><?= $h(!empty($item->created_at) ? to_jalali($item->created_at) : '—') ?></td>
                             <td>
-                                <a href="<?= url('/admin/users/' . ($item->user_id ?? 0)) ?>">
-                                    <?= safe_escape($item->user_name ?? 'نامشخص') ?>
-                                </a>
-                            </td>
-                            <td>
-                                <a href="<?= url('/admin/content/' . $item->id) ?>">
-                                    <?= safe_escape(mb_substr($item->title, 0, 40)) ?>
-                                    <?= mb_strlen($item->title) > 40 ? '...' : '' ?>
-                                </a>
-                            </td>
-                            <td>
-                                <span class="badge <?= $item->platform === 'aparat' ? 'badge-info' : 'badge-danger' ?>">
-                                    <?= $item->platform === 'aparat' ? 'آپارات' : 'یوتیوب' ?>
-                                </span>
-                            </td>
-                            <td>
-                                <?php
-                                $statusLabels = [
-                                    'pending' => ['در انتظار', 'badge-warning'],
-                                    'under_review' => ['بررسی', 'badge-info'],
-                                    'approved' => ['تأیید', 'badge-success'],
-                                    'published' => ['منتشر', 'badge-primary'],
-                                    'rejected' => ['رد', 'badge-danger'],
-                                    'suspended' => ['تعلیق', 'badge-dark'],
-                                ];
-                                $sl = $statusLabels[$item->status] ?? ['؟', 'badge-secondary'];
-                                ?>
-                                <span class="badge <?= safe_escape($sl[1]) ?>"><?= safe_escape($sl[0]) ?></span>
-                            </td>
-                            <td><?= safe_escape(to_jalali($item->created_at ?? '')) ?></td>
-                            <td>
-                                <div class="btn-group">
-                                    <a href="<?= url('/admin/content/' . $item->id) ?>" 
-                                       class="btn btn-sm btn-outline-primary" 
-                                       title="مشاهده"
-                                       aria-label="مشاهده محتوا">
-                                        <i class="material-icons">visibility</i>
-                                    </a>
-                                    <?php if ($item->status === 'pending' || $item->status === 'under_review'): ?>
-                                    <button class="btn btn-sm btn-outline-success" 
-                                            title="تأیید"
-                                            onclick="approveContent(<?= safe_escape($item->id) ?>)"
-                                            aria-label="تأیید محتوا">
-                                        <i class="material-icons">check</i>
-                                    </button>
-                                    <button class="btn btn-sm btn-outline-danger" 
-                                            title="رد"
-                                            onclick="rejectContent(<?= safe_escape($item->id) ?>)"
-                                            aria-label="رد محتوا">
-                                        <i class="material-icons">close</i>
-                                    </button>
+                                <div class="ac-actions">
+                                    <a href="<?= e(url('/admin/content/' . (int)$item->id)) ?>" class="ac-icon-btn" title="جزئیات"><span class="material-icons">visibility</span></a>
+                                    <?php if (in_array($status, ['pending', 'under_review'], true)): ?>
+                                        <button type="button" class="ac-icon-btn success" data-click="approveContent" data-args="<?= (int)$item->id ?>" title="تأیید"><span class="material-icons">check</span></button>
+                                        <button type="button" class="ac-icon-btn danger" data-click="rejectContent" data-args="<?= (int)$item->id ?>" title="رد"><span class="material-icons">close</span></button>
                                     <?php endif; ?>
-                                    <?php if ($item->status === 'approved'): ?>
-                                    <button class="btn btn-sm btn-outline-info" 
-                                            title="ثبت انتشار"
-                                            onclick="publishContent(<?= safe_escape($item->id) ?>)"
-                                            aria-label="ثبت انتشار">
-                                        <i class="material-icons">public</i>
-                                    </button>
+                                    <?php if ($status === 'approved'): ?>
+                                        <button type="button" class="ac-icon-btn primary" data-click="publishContent" data-args="<?= (int)$item->id ?>" title="ثبت انتشار"><span class="material-icons">public</span></button>
+                                    <?php endif; ?>
+                                    <?php if (in_array($status, ['approved', 'published'], true)): ?>
+                                        <button type="button" class="ac-icon-btn dark" data-click="suspendContent" data-args="<?= (int)$item->id ?>" title="تعلیق"><span class="material-icons">block</span></button>
+                                    <?php endif; ?>
+                                    <?php if ($status === 'suspended'): ?>
+                                        <!-- 🛡️ FIX-MOD24-06: رفع تعلیق -->
+                                        <button type="button" class="ac-icon-btn success" data-click="unsuspendContent" data-args="<?= (int)$item->id ?>" title="رفع تعلیق"><span class="material-icons">restore</span></button>
+                                    <?php endif; ?>
+                                    <?php if ($status === 'published'): ?>
+                                        <a href="<?= e(url('/admin/content/' . (int)$item->id . '/revenue/create')) ?>" class="ac-icon-btn gold" title="ثبت درآمد"><span class="material-icons">add_chart</span></a>
                                     <?php endif; ?>
                                 </div>
                             </td>
                         </tr>
-                        <?php endforeach; ?>
+                    <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
 
-            <?php if ($totalPages > 1): ?>
-            <div class="pagination-wrapper">
-                <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                    <?php
-                    $queryParams = http_build_query(array_merge($filters, ['page' => $i]));
-                    ?>
-                    <a href="<?= url('/admin/content?' . $queryParams) ?>"
-                       class="page-link <?= $i === $currentPage ? 'active' : '' ?>"
-                       aria-label="صفحه <?= $i ?>"
-                       <?= $i === $currentPage ? 'aria-current="page"' : '' ?>>
-                        <?= safe_escape($i) ?>
-                    </a>
-                <?php endfor; ?>
-            </div>
+            <?php
+            /* FIX-R28C: pager دست‌ساز ac-pagination (حلقهٔ for با query دستی) حذف شد → partial مشترک
+               (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی) داخل همان nav (جداکنندهٔ بالای صفحه‌بندی حفظ شد).
+               دقیقاً مثل قبل: status/platform از $filters و search از $search، فقط ''/null حذف
+               (کال‌بک strict خود ویو — «۰» حذف نمی‌شود)، base url(). */
+            $totalPages = (int)($totalPages ?? 1);
+            if ($totalPages > 1):
+                $pgFilters = [
+                    'status'   => $filters['status'] ?? '',
+                    'platform' => $filters['platform'] ?? '',
+                    'search'   => $search,
+                ];
+                $pageUrl = static function (int $i) use ($pgFilters): string {
+                    $query = array_filter(array_merge($pgFilters, ['page' => $i]), static fn($v): bool => $v !== '' && $v !== null);
+                    return url('/admin/content') . '?' . http_build_query($query);
+                };
+            ?>
+                <nav class="ac-pagination" aria-label="صفحه‌بندی محتوا">
+                    <?php include view_path('partials.pagination'); ?>
+                </nav>
             <?php endif; ?>
         <?php endif; ?>
-    </div>
+    </section>
 </div>
-
-<script>
-// CSRF Token
-const csrfToken = '<?= csrf_token() ?>';
-
-// Select All
-function toggleSelectAll(checkbox) {
-    document.querySelectorAll('.content-checkbox').forEach(cb => {
-        cb.checked = checkbox.checked;
-    });
-    updateBulkActionsBtn();
-}
-
-// Update Bulk Actions Button
-function updateBulkActionsBtn() {
-    const selected = getSelectedIds();
-    const btn = document.getElementById('bulkActionsBtn');
-    btn.style.display = selected.length > 0 ? 'inline-block' : 'none';
-}
-
-// Get Selected IDs
-function getSelectedIds() {
-    return Array.from(document.querySelectorAll('.content-checkbox:checked'))
-        .map(cb => parseInt(cb.value));
-}
-
-// Bulk Actions
-function showBulkActions() {
-    const selectedIds = getSelectedIds();
-    
-    if (selectedIds.length === 0) {
-        notyf.error('هیچ محتوایی انتخاب نشده است.');
-        return;
-    }
-    
-    Swal.fire({
-        title: 'عملیات گروهی',
-        html: `
-            <div style="text-align:right; direction:rtl;">
-                <p>${selectedIds.length} محتوا انتخاب شده است.</p>
-                <p>عملیات مورد نظر را انتخاب کنید:</p>
-            </div>
-        `,
-        showDenyButton: true,
-        showCancelButton: true,
-        confirmButtonText: 'تأیید گروهی',
-        denyButtonText: 'رد گروهی',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#4caf50',
-        denyButtonColor: '#f44336'
-    }).then(result => {
-        if (result.isConfirmed) {
-            bulkApprove(selectedIds);
-        } else if (result.isDenied) {
-            bulkReject(selectedIds);
-        }
-    });
-}
-
-// Bulk Approve
-function bulkApprove(ids) {
-    fetch('<?= url('/admin/content/bulk-approve') ?>', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-TOKEN': csrfToken
-        },
-        body: JSON.stringify({ ids })
-    })
-    .then(r => r.json())
-    .then(res => {
-        if (res.success) {
-            notyf.success(res.message);
-            setTimeout(() => location.reload(), 1500);
-        } else {
-            notyf.error(res.message);
-        }
-    })
-    .catch(err => {
-        notyf.error('خطا در ارتباط با سرور');
-    });
-}
-
-// Bulk Reject
-function bulkReject(ids) {
-    Swal.fire({
-        title: 'رد گروهی',
-        input: 'textarea',
-        inputLabel: 'دلیل رد',
-        inputPlaceholder: 'دلیل رد محتوا را وارد کنید (حداقل ۱۰ کاراکتر)...',
-        inputAttributes: { minlength: 10, required: true },
-        showCancelButton: true,
-        confirmButtonText: 'رد کن',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#f44336',
-        inputValidator: (value) => {
-            if (!value || value.length < 10) return 'حداقل ۱۰ کاراکتر وارد کنید.';
-        }
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch('<?= url('/admin/content/bulk-reject') ?>', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify({ ids, reason: result.value })
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1500);
-                } else {
-                    notyf.error(res.message);
-                }
-            });
-        }
-    });
-}
-
-// Single Approve
-function approveContent(id) {
-    Swal.fire({
-        title: 'تأیید محتوا',
-        text: 'آیا از تأیید این محتوا مطمئن هستید؟',
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: 'بله، تأیید کن',
-        cancelButtonText: 'انصراف'
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/approve`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                }
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-// Single Reject
-function rejectContent(id) {
-    Swal.fire({
-        title: 'رد محتوا',
-        input: 'textarea',
-        inputLabel: 'دلیل رد',
-        inputPlaceholder: 'دلیل رد محتوا را وارد کنید (حداقل ۱۰ کاراکتر)...',
-        inputAttributes: { minlength: 10, required: true },
-        showCancelButton: true,
-        confirmButtonText: 'رد کن',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#f44336',
-        inputValidator: (value) => {
-            if (!value || value.length < 10) return 'حداقل ۱۰ کاراکتر وارد کنید.';
-        }
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/reject`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify({ reason: result.value })
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-// Publish Content
-function publishContent(id) {
-    Swal.fire({
-        title: 'ثبت انتشار',
-        html: `
-            <div style="text-align:right; direction:rtl;">
-                <div class="form-group" style="margin-bottom:10px;">
-                    <label>لینک ویدیو منتشرشده</label>
-                    <input id="swal-url" class="swal2-input" dir="ltr" placeholder="https://...">
-                </div>
-                <div class="form-group">
-                    <label>نام کانال</label>
-                    <input id="swal-channel" class="swal2-input" placeholder="نام کانال مجموعه">
-                </div>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'ثبت انتشار',
-        cancelButtonText: 'انصراف',
-        preConfirm: () => ({
-            published_url: document.getElementById('swal-url').value,
-            channel_name: document.getElementById('swal-channel').value
-        })
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/publish`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify(result.value)
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-// Export Content
-function exportContent() {
-    const status = '<?= safe_escape($filters['status'] ?? '') ?>';
-    const platform = '<?= safe_escape($filters['platform'] ?? '') ?>';
-    const search = '<?= safe_escape($filters['search'] ?? '') ?>';
-    
-    const params = new URLSearchParams({
-        status, platform, search
-    }).toString();
-    
-    window.location.href = '<?= url('/admin/content/export') ?>?' + params;
-}
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/admincontent.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/content.js') . '"></script>';
+include view_path('layouts.admin');
+?>

@@ -1,446 +1,180 @@
 <?php
-/**
- * Admin - نمایش جزئیات محتوا
- * 
- * @var object $submission
- * @var array $revenues
- * @var object|null $agreement
- */
+/** @var object $submission */
+/** @var array $revenues */
+/** @var object|null $agreement */
+$title = 'جزئیات محتوا #' . (int)$submission->id;
+$activeAdminContent = 'submissions';
+$revenues = $revenues ?? [];
 
-$title = 'جزئیات محتوا #' . $submission->id;
-$layout = 'admin';
+$h = static fn($value): string => e((string)($value ?? ''));
+$int = static fn($value): string => function_exists('fa_number') ? fa_number((int)$value) : fa_number(number_format((int)$value));
+$money = static fn($value): string => fa_number(number_format((float)($value ?? 0)));
+$platformLabel = static fn($platform): string => match ((string)$platform) {
+    'aparat' => 'آپارات',
+    'youtube' => 'یوتیوب',
+    'upload_center' => 'آپلود سنتر',
+    default => (string)$platform ?: 'نامشخص',
+};
+$statusMeta = static fn($status): array => match ((string)$status) {
+    'pending' => ['در انتظار بررسی', 'warning', 'hourglass_empty'],
+    'under_review' => ['در حال بررسی', 'info', 'rate_review'],
+    'approved' => ['تأیید شده', 'success', 'check_circle'],
+    'published' => ['منتشر شده', 'primary', 'public'],
+    'rejected' => ['رد شده', 'danger', 'cancel'],
+    'suspended' => ['تعلیق شده', 'dark', 'block'],
+    default => ['نامشخص', 'muted', 'help'],
+};
+$revenueMeta = static fn($status): array => match ((string)$status) {
+    'pending' => ['در انتظار تأیید', 'warning', 'hourglass_empty'],
+    'approved' => ['آماده پرداخت', 'info', 'verified'],
+    'paid' => ['پرداخت شده', 'success', 'paid'],
+    'cancelled' => ['لغو شده', 'danger', 'cancel'],
+    default => ['نامشخص', 'muted', 'help'],
+};
+$status = (string)($submission->status ?? '');
+$meta = $statusMeta($status);
+
 ob_start();
-
-// Helper function
-function safe_escape($value) {
-    return e((string)$value, ENT_QUOTES, 'UTF-8');
-}
 ?>
+<div id="contentRoot" class="ac-page"
+     data-base="<?= e(url('/admin/content')) ?>"
+     data-revenue-base="<?= e(url('/admin/content/revenue')) ?>">
 
-<div class="content-header">
-    <h4><i class="material-icons">movie</i> <?= safe_escape($submission->title) ?></h4>
-    <div>
-        <a href="<?= url('/admin/content') ?>" class="btn btn-outline-secondary btn-sm">
-            <i class="material-icons">arrow_back</i> بازگشت
-        </a>
-        <?php if ($submission->status === 'published'): ?>
-        <a href="<?= url('/admin/content/' . $submission->id . '/revenue/create') ?>" class="btn btn-primary btn-sm">
-            <i class="material-icons">add</i> ثبت درآمد
-        </a>
-        <?php endif; ?>
-    </div>
-</div>
-
-<?php
-$statusLabels = [
-    'pending' => ['در انتظار بررسی', 'badge-warning', 'hourglass_empty'],
-    'under_review' => ['در حال بررسی', 'badge-info', 'rate_review'],
-    'approved' => ['تأیید شده', 'badge-success', 'check_circle'],
-    'published' => ['منتشر شده', 'badge-primary', 'public'],
-    'rejected' => ['رد شده', 'badge-danger', 'cancel'],
-    'suspended' => ['تعلیق شده', 'badge-dark', 'block'],
-];
-$sl = $statusLabels[$submission->status] ?? ['نامشخص', 'badge-secondary', 'help'];
-?>
-
-<!-- اطلاعات محتوا -->
-<div class="card">
-    <div class="card-header">
-        <h5>اطلاعات محتوا</h5>
-        <span class="badge <?= safe_escape($sl[1]) ?>" style="font-size: 13px;">
-            <i class="material-icons" style="font-size:14px; vertical-align:middle;"><?= safe_escape($sl[2]) ?></i>
-            <?= safe_escape($sl[0]) ?>
-        </span>
-    </div>
-    <div class="card-body">
-        <div class="detail-grid">
-            <div class="detail-item">
-                <span class="detail-label">شناسه</span>
-                <span class="detail-value">#<?= safe_escape($submission->id) ?></span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">کاربر</span>
-                <span class="detail-value">
-                    <a href="<?= url('/admin/users/' . ($submission->user_id ?? 0) . '/edit') ?>">
-                        <?= safe_escape($submission->user_name ?? 'نامشخص') ?>
-                    </a>
-                </span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">پلتفرم</span>
-                <span class="detail-value"><?= $submission->platform === 'aparat' ? 'آپارات' : 'یوتیوب' ?></span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">لینک ویدیو</span>
-                <span class="detail-value">
-                    <a href="<?= safe_escape($submission->video_url) ?>" target="_blank" 
-                       rel="noopener noreferrer" dir="ltr" style="word-break:break-all;">
-                        <?= safe_escape($submission->video_url) ?>
-                    </a>
-                </span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">دسته‌بندی</span>
-                <span class="detail-value"><?= safe_escape($submission->category ?? '-') ?></span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">تاریخ ارسال</span>
-                <span class="detail-value"><?= safe_escape(to_jalali($submission->created_at ?? '')) ?></span>
-            </div>
-            <?php if ($submission->approved_at): ?>
-            <div class="detail-item">
-                <span class="detail-label">تاریخ تأیید</span>
-                <span class="detail-value"><?= safe_escape(to_jalali($submission->approved_at)) ?></span>
-            </div>
-            <?php endif; ?>
-            <?php if ($submission->published_at ?? false): ?>
-            <div class="detail-item">
-                <span class="detail-label">تاریخ انتشار</span>
-                <span class="detail-value"><?= safe_escape(to_jalali($submission->published_at)) ?></span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">کانال</span>
-                <span class="detail-value"><?= safe_escape($submission->channel_name ?? '-') ?></span>
-            </div>
+    <section class="ac-hero compact">
+        <div>
+            <div class="ac-kicker"><span class="material-icons">movie</span> جزئیات محتوا</div>
+            <h1><?= $h($submission->title ?? 'بدون عنوان') ?></h1>
+            <p>وضعیت، تعهدنامه، لینک انتشار و تاریخچه درآمد این محتوا را از این صفحه مدیریت کنید.</p>
+        </div>
+        <div class="ac-hero-actions">
+            <a href="<?= e(url('/admin/content')) ?>" class="ac-btn ac-btn-ghost"><span class="material-icons">arrow_back</span> بازگشت</a>
+            <?php if ($status === 'published'): ?>
+                <a href="<?= e(url('/admin/content/' . (int)$submission->id . '/revenue/create')) ?>" class="ac-btn ac-btn-primary"><span class="material-icons">add_chart</span> ثبت درآمد</a>
             <?php endif; ?>
         </div>
+    </section>
 
-        <?php if (!empty($submission->description)): ?>
-        <div class="mt-3">
-            <strong>توضیحات:</strong>
-            <p style="color:#666; margin-top:5px;"><?= nl2br(safe_escape($submission->description)) ?></p>
+    <?php include view_path('admin.content._admin-nav'); ?>
+
+    <section class="ac-detail-grid">
+        <article class="ac-card ac-detail-main">
+            <div class="ac-card-head">
+                <div>
+                    <h2>اطلاعات محتوا</h2>
+                    <p>شناسه #<?= $int($submission->id ?? 0) ?> · <?= $h(!empty($submission->created_at) ? to_jalali($submission->created_at) : '—') ?></p>
+                </div>
+                <span class="ac-badge <?= e($meta[1]) ?>"><i class="material-icons"><?= e($meta[2]) ?></i><?= e($meta[0]) ?></span>
+            </div>
+
+            <div class="ac-info-grid">
+                <div><small>کاربر</small><strong><a href="<?= e(url('/admin/users/' . (int)($submission->user_id ?? 0) . '/edit')) ?>"><?= $h($submission->user_name ?? 'نامشخص') ?></a></strong></div>
+                <div><small>ایمیل</small><strong><?= $h($submission->user_email ?? '—') ?></strong></div>
+                <div><small>پلتفرم</small><strong><?= e($platformLabel($submission->platform ?? '')) ?></strong></div>
+                <div><small>دسته‌بندی</small><strong><?= $h($submission->category ?? '—') ?></strong></div>
+                <div><small>تاریخ تأیید</small><strong><?= $h(!empty($submission->approved_at) ? to_jalali($submission->approved_at) : '—') ?></strong></div>
+                <div><small>تاریخ انتشار</small><strong><?= $h(!empty($submission->published_at) ? to_jalali($submission->published_at) : '—') ?></strong></div>
+                <div class="wide"><small>لینک ارسالی کاربر</small><strong><a href="<?= sanitize_url($submission->video_url ?? $submission->url ?? '#') ?>" target="_blank" rel="noopener noreferrer" dir="ltr"><?= $h($submission->video_url ?? $submission->url ?? '—') ?></a></strong></div>
+                <?php if (!empty($submission->published_url)): ?>
+                    <div class="wide"><small>لینک منتشرشده</small><strong><a href="<?= sanitize_url($submission->published_url) ?>" target="_blank" rel="noopener noreferrer" dir="ltr"><?= $h($submission->published_url) ?></a></strong></div>
+                <?php endif; ?>
+                <?php if (!empty($submission->channel_name)): ?>
+                    <div><small>نام کانال</small><strong><?= $h($submission->channel_name) ?></strong></div>
+                <?php endif; ?>
+            </div>
+
+            <?php if (!empty($submission->description)): ?>
+                <div class="ac-note"><strong>توضیحات کاربر</strong><p><?= nl2br($h($submission->description)) ?></p></div>
+            <?php endif; ?>
+            <?php if (!empty($submission->rejection_reason)): ?>
+                <div class="ac-note danger"><strong>دلیل رد یا تعلیق</strong><p><?= nl2br($h($submission->rejection_reason)) ?></p></div>
+            <?php endif; ?>
+
+            <div class="ac-action-bar">
+                <?php if (in_array($status, ['pending', 'under_review'], true)): ?>
+                    <button type="button" class="ac-btn ac-btn-success" data-click="approveContent" data-args="<?= (int)$submission->id ?>"><span class="material-icons">check</span> تأیید محتوا</button>
+                    <button type="button" class="ac-btn ac-btn-danger" data-click="rejectContent" data-args="<?= (int)$submission->id ?>"><span class="material-icons">close</span> رد محتوا</button>
+                <?php endif; ?>
+                <?php if ($status === 'approved'): ?>
+                    <button type="button" class="ac-btn ac-btn-primary" data-click="publishContent" data-args="<?= (int)$submission->id ?>"><span class="material-icons">public</span> ثبت انتشار</button>
+                <?php endif; ?>
+                <?php if (in_array($status, ['approved', 'published'], true)): ?>
+                    <button type="button" class="ac-btn ac-btn-dark" data-click="suspendContent" data-args="<?= (int)$submission->id ?>"><span class="material-icons">block</span> تعلیق محتوا</button>
+                <?php endif; ?>
+                <?php if ($status === 'suspended'): ?>
+                    <!-- 🛡️ FIX-MOD24-06: رفع تعلیق — متقارن تعلیق؛ محتوا به «تأییدشده» برمی‌گردد و
+                         بعد از آن دکمهٔ ثبت انتشار (بلوک approved) ظاهر می‌شود -->
+                    <button type="button" class="ac-btn ac-btn-success" data-click="unsuspendContent" data-args="<?= (int)$submission->id ?>"><span class="material-icons">restore</span> رفع تعلیق</button>
+                <?php endif; ?>
+            </div>
+        </article>
+
+        <aside class="ac-side-stack">
+            <article class="ac-card ac-mini-card">
+                <span class="material-icons">policy</span>
+                <h3>قانون درآمد</h3>
+                <p>درآمد فقط برای محتوای منتشرشده و پس از گذشت حداقل ۲ ماه از تأیید کاربر قابل ثبت است.</p>
+            </article>
+            <?php if ($agreement): ?>
+                <article class="ac-card ac-agreement-card">
+                    <div class="ac-card-head small"><h2><span class="material-icons">gavel</span> تعهدنامه</h2></div>
+                    <div class="ac-agreement-text"><?= nl2br($h($agreement->agreement_text ?? '')) ?></div>
+                    <div class="ac-agreement-meta">
+                        <span>IP: <?= $h($agreement->ip_address ?? '—') ?></span>
+                        <span>تاریخ: <?= $h(!empty($agreement->accepted_at) ? to_jalali($agreement->accepted_at) : '—') ?></span>
+                    </div>
+                </article>
+            <?php endif; ?>
+        </aside>
+    </section>
+
+    <section class="ac-card">
+        <div class="ac-card-head">
+            <div>
+                <h2>تاریخچه درآمد</h2>
+                <p>هر دوره ابتدا ثبت، سپس تأیید و در پایان به کیف پول کاربر پرداخت می‌شود.</p>
+            </div>
+            <?php if ($status === 'published'): ?>
+                <a href="<?= e(url('/admin/content/' . (int)$submission->id . '/revenue/create')) ?>" class="ac-btn ac-btn-primary"><span class="material-icons">add</span> ثبت درآمد جدید</a>
+            <?php endif; ?>
         </div>
-        <?php endif; ?>
 
-        <?php if (!empty($submission->rejection_reason)): ?>
-        <div class="alert alert-danger mt-3">
-            <strong>دلیل رد/تعلیق:</strong>
-            <p style="margin:5px 0 0;"><?= nl2br(safe_escape($submission->rejection_reason)) ?></p>
-        </div>
-        <?php endif; ?>
-    </div>
-
-    <!-- دکمه‌های عملیات -->
-    <div class="card-footer" style="display:flex; gap:8px; flex-wrap:wrap;">
-        <?php if (in_array($submission->status, ['pending', 'under_review'], true)): ?>
-            <button class="btn btn-success btn-sm" onclick="approveContent(<?= safe_escape($submission->id) ?>)">
-                <i class="material-icons">check</i> تأیید
-            </button>
-            <button class="btn btn-danger btn-sm" onclick="rejectContent(<?= safe_escape($submission->id) ?>)">
-                <i class="material-icons">close</i> رد
-            </button>
-        <?php endif; ?>
-        <?php if ($submission->status === 'approved'): ?>
-            <button class="btn btn-info btn-sm" onclick="publishContent(<?= safe_escape($submission->id) ?>)">
-                <i class="material-icons">public</i> ثبت انتشار
-            </button>
-        <?php endif; ?>
-        <?php if (in_array($submission->status, ['approved', 'published'], true)): ?>
-            <button class="btn btn-dark btn-sm" onclick="suspendContent(<?= safe_escape($submission->id) ?>)">
-                <i class="material-icons">block</i> تعلیق
-            </button>
-        <?php endif; ?>
-    </div>
-</div>
-
-<!-- تعهدنامه -->
-<?php if ($agreement): ?>
-<div class="card mt-4">
-    <div class="card-header">
-        <h5><i class="material-icons">gavel</i> تعهدنامه</h5>
-    </div>
-    <div class="card-body">
-        <div style="background:#f8f9fa; padding:15px; border-radius:6px; font-size:13px; line-height:2;">
-            <?= nl2br(safe_escape($agreement->agreement_text)) ?>
-        </div>
-        <div class="mt-2" style="font-size:12px; color:#999;">
-            <span>IP: <?= safe_escape($agreement->ip_address ?? '-') ?></span> |
-            <span>تاریخ: <?= safe_escape(to_jalali($agreement->accepted_at ?? '')) ?></span>
-        </div>
-    </div>
-</div>
-<?php endif; ?>
-
-<!-- درآمدها -->
-<div class="card mt-4">
-    <div class="card-header">
-        <h5><i class="material-icons">monetization_on</i> تاریخچه درآمد</h5>
-        <?php if ($submission->status === 'published'): ?>
-        <a href="<?= url('/admin/content/' . $submission->id . '/revenue/create') ?>" class="btn btn-primary btn-sm">
-            <i class="material-icons">add</i> ثبت درآمد جدید
-        </a>
-        <?php endif; ?>
-    </div>
-    <div class="card-body">
         <?php if (empty($revenues)): ?>
-            <p class="text-muted text-center">هنوز درآمدی ثبت نشده.</p>
+            <div class="ac-empty compact"><span class="material-icons">payments</span><p>هنوز درآمدی برای این محتوا ثبت نشده است.</p></div>
         <?php else: ?>
-            <div class="table-responsive">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>دوره</th>
-                            <th>بازدید</th>
-                            <th>درآمد کل</th>
-                            <th>سهم سایت</th>
-                            <th>سهم کاربر</th>
-                            <th>مالیات</th>
-                            <th>خالص</th>
-                            <th>وضعیت</th>
-                            <th>عملیات</th>
-                        </tr>
-                    </thead>
+            <div class="ac-table-wrap">
+                <table class="ac-table">
+                    <thead><tr><th>دوره</th><th>بازدید</th><th>درآمد کل</th><th>سهم سایت</th><th>سهم کاربر</th><th>مالیات</th><th>خالص</th><th>وضعیت</th><th>عملیات</th></tr></thead>
                     <tbody>
-                        <?php foreach ($revenues as $rev): ?>
+                    <?php foreach ($revenues as $rev): $rm = $revenueMeta($rev->status ?? ''); ?>
                         <tr>
-                            <td><?= safe_escape($rev->period) ?></td>
-                            <td><?= number_format($rev->views ?? 0) ?></td>
-                            <td><?= number_format($rev->total_revenue ?? 0) ?></td>
-                            <td><?= number_format($rev->site_share_amount ?? 0) ?> (<?= safe_escape($rev->site_share_percent ?? 0) ?>%)</td>
-                            <td><?= number_format($rev->user_share_amount ?? 0) ?> (<?= safe_escape($rev->user_share_percent ?? 0) ?>%)</td>
-                            <td><?= number_format($rev->tax_amount ?? 0) ?></td>
-                            <td><strong><?= number_format($rev->net_user_amount ?? 0) ?></strong></td>
-                            <td>
-                                <?php
-                                $rsl = [
-                                    'pending' => ['در انتظار', 'badge-warning'],
-                                    'approved' => ['تأیید', 'badge-info'],
-                                    'paid' => ['پرداخت شده', 'badge-success'],
-                                    'cancelled' => ['لغو', 'badge-danger'],
-                                ][$rev->status] ?? ['؟', 'badge-secondary'];
-                                ?>
-                                <span class="badge <?= safe_escape($rsl[1]) ?>"><?= safe_escape($rsl[0]) ?></span>
-                            </td>
-                            <td>
-                                <?php if ($rev->status === 'pending'): ?>
-                                    <button class="btn btn-xs btn-success" onclick="approveRevenue(<?= safe_escape($rev->id) ?>)">تأیید</button>
-                                <?php elseif ($rev->status === 'approved'): ?>
-                                    <button class="btn btn-xs btn-primary" onclick="payRevenue(<?= safe_escape($rev->id) ?>)">پرداخت</button>
+                            <td><?= $h($rev->period ?? '—') ?></td>
+                            <td><?= $int($rev->views ?? 0) ?></td>
+                            <td><?= $money($rev->total_revenue ?? 0) ?></td>
+                            <td><?= $money($rev->site_share_amount ?? 0) ?> <small>(<?= $h($rev->site_share_percent ?? 0) ?>٪)</small></td>
+                            <td><?= $money($rev->user_share_amount ?? 0) ?> <small>(<?= $h($rev->user_share_percent ?? 0) ?>٪)</small></td>
+                            <td><?= $money($rev->tax_amount ?? 0) ?></td>
+                            <td><strong><?= $money($rev->net_user_amount ?? 0) ?></strong></td>
+                            <td><span class="ac-badge <?= e($rm[1]) ?>"><i class="material-icons"><?= e($rm[2]) ?></i><?= e($rm[0]) ?></span></td>
+                            <td><div class="ac-actions">
+                                <?php if (($rev->status ?? '') === 'pending'): ?>
+                                    <button type="button" class="ac-btn ac-btn-success sm" data-click="approveRevenue" data-args="<?= (int)$rev->id ?>">تأیید</button>
+                                <?php elseif (($rev->status ?? '') === 'approved'): ?>
+                                    <button type="button" class="ac-btn ac-btn-primary sm" data-click="payRevenue" data-args="<?= (int)$rev->id ?>">پرداخت</button>
+                                <?php else: ?>
+                                    <span class="ac-muted">—</span>
                                 <?php endif; ?>
-                            </td>
+                            </div></td>
                         </tr>
-                        <?php endforeach; ?>
+                    <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
         <?php endif; ?>
-    </div>
+    </section>
 </div>
-
-<script>
-const csrfToken = '<?= csrf_token() ?>';
-
-function approveContent(id) {
-    Swal.fire({
-        title: 'تأیید محتوا',
-        text: 'آیا از تأیید این محتوا مطمئن هستید؟',
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: 'بله، تأیید کن',
-        cancelButtonText: 'انصراف'
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/approve`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                }
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-function rejectContent(id) {
-    Swal.fire({
-        title: 'رد محتوا',
-        input: 'textarea',
-        inputLabel: 'دلیل رد',
-        inputPlaceholder: 'دلیل رد محتوا را وارد کنید (حداقل ۱۰ کاراکتر)...',
-        inputAttributes: { minlength: 10, required: true },
-        showCancelButton: true,
-        confirmButtonText: 'رد کن',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#f44336',
-        inputValidator: (value) => {
-            if (!value || value.length < 10) return 'حداقل ۱۰ کاراکتر وارد کنید.';
-        }
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/reject`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify({ reason: result.value })
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-function publishContent(id) {
-    Swal.fire({
-        title: 'ثبت انتشار',
-        html: `
-            <div style="text-align:right; direction:rtl;">
-                <div class="form-group" style="margin-bottom:10px;">
-                    <label>لینک ویدیو منتشرشده</label>
-                    <input id="swal-url" class="swal2-input" dir="ltr" placeholder="https://...">
-                </div>
-                <div class="form-group">
-                    <label>نام کانال</label>
-                    <input id="swal-channel" class="swal2-input" placeholder="نام کانال مجموعه">
-                </div>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'ثبت انتشار',
-        cancelButtonText: 'انصراف',
-        preConfirm: () => ({
-            published_url: document.getElementById('swal-url').value,
-            channel_name: document.getElementById('swal-channel').value
-        })
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/publish`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify(result.value)
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-function suspendContent(id) {
-    Swal.fire({
-        title: 'تعلیق محتوا',
-        input: 'textarea',
-        inputLabel: 'دلیل تعلیق',
-        inputPlaceholder: 'حداقل ۱۰ کاراکتر...',
-        showCancelButton: true,
-        confirmButtonText: 'تعلیق',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#333',
-        inputValidator: v => (!v || v.length < 10) ? 'حداقل ۱۰ کاراکتر' : null
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/') ?>${id}/suspend`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify({ reason: result.value })
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-function approveRevenue(id) {
-    Swal.fire({
-        title: 'تأیید درآمد',
-        text: 'آیا از تأیید این درآمد مطمئنید؟',
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: 'بله',
-        cancelButtonText: 'انصراف'
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/revenue/') ?>${id}/approve`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                }
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-
-function payRevenue(id) {
-    Swal.fire({
-        title: 'پرداخت درآمد',
-        text: 'آیا مطمئنید؟ مبلغ به کیف پول کاربر واریز خواهد شد.',
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: 'بله، واریز شود',
-        cancelButtonText: 'انصراف'
-    }).then(result => {
-        if (result.isConfirmed) {
-            fetch(`<?= url('/admin/content/revenue/') ?>${id}/pay`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                }
-            })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    notyf.success(res.message);
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    notyf.error(res.message);
-                }
-            })
-            .catch(() => notyf.error('خطا در ارتباط با سرور'));
-        }
-    });
-}
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/admincontent.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/content.js') . '"></script>';
+include view_path('layouts.admin');
+?>

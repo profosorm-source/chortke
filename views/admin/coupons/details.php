@@ -15,7 +15,7 @@ ob_start();
                     <table class="table table-sm">
                         <tr>
                             <th>کد:</th>
-                            <td><span class="badge bg-gradient-info"><?= e(e($coupon->code)) ?></span></td>
+                            <td><span class="badge bg-gradient-info"><?= e($coupon->code) ?></span></td>
                         </tr>
                         <tr>
                             <th>نوع:</th>
@@ -23,7 +23,7 @@ ob_start();
                                 <?php if ($coupon->type === 'percent'): ?>
                                     <span class="badge bg-gradient-success">درصدی - <?= e($coupon->value) ?>%</span>
                                 <?php else: ?>
-                                    <span class="badge bg-gradient-warning">ثابت - <?= number_format($coupon->value) ?> تومان</span>
+                                    <span class="badge bg-gradient-warning">ثابت - <?= fa_number(number_format($coupon->value)) ?> <?= function_exists('currency_label') ? currency_label(strtolower(trim((string)($coupon->currency ?? 'irt')))) : 'تومان' ?></span>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -36,7 +36,8 @@ ob_start();
                                     'task' => 'سفارش تسک',
                                     'investment' => 'سرمایه‌گذاری',
                                     'vip' => 'VIP',
-                                    'story_order' => 'سفارش استوری'
+                                    'story_order' => 'سفارش استوری',
+                                    'ads_campaign' => 'کمپین تبلیغاتی'
                                 ];
                                 ?>
                                 <?= e($labels[$coupon->applicable_to] ?? $coupon->applicable_to) ?>
@@ -45,13 +46,13 @@ ob_start();
                         <?php if ($coupon->min_purchase): ?>
                         <tr>
                             <th>حداقل خرید:</th>
-                            <td><?= number_format($coupon->min_purchase) ?> تومان</td>
+                            <td><?= fa_number(number_format($coupon->min_purchase)) ?> <?= function_exists('currency_label') ? currency_label(strtolower(trim((string)($coupon->currency ?? 'irt')))) : 'تومان' ?></td>
                         </tr>
                         <?php endif; ?>
                         <?php if ($coupon->max_discount): ?>
                         <tr>
                             <th>حداکثر تخفیف:</th>
-                            <td><?= number_format($coupon->max_discount) ?> تومان</td>
+                            <td><?= fa_number(number_format($coupon->max_discount)) ?> <?= function_exists('currency_label') ? currency_label(strtolower(trim((string)($coupon->currency ?? 'irt')))) : 'تومان' ?></td>
                         </tr>
                         <?php endif; ?>
                         <tr>
@@ -91,11 +92,11 @@ ob_start();
                     </table>
 
                     <div class="mt-3">
-                        <a href="<?= url('admin/coupons/edit?id=' . $coupon->id) ?>" class="btn btn-warning btn-sm w-100 mb-2">
-                            <i class="fas fa-edit"></i> ویرایش
+                        <a href="<?= url('admin/coupons/' . (int)$coupon->id . '/edit') /* FIX-R11-6: edit?id روتی نداشت — مسیر واقعی /admin/coupons/{id}/edit */ ?>" class="btn btn-warning btn-sm w-100 mb-2">
+                            <span class="material-icons" aria-hidden="true">edit</span> ویرایش
                         </a>
                         <a href="<?= url('admin/coupons') ?>" class="btn btn-secondary btn-sm w-100">
-                            <i class="fas fa-arrow-right"></i> بازگشت
+                            <span class="material-icons" aria-hidden="true">arrow_forward</span> بازگشت
                         </a>
                     </div>
                 </div>
@@ -119,7 +120,7 @@ ob_start();
                     <div class="card">
                         <div class="card-body p-3 text-center">
                             <h6 class="text-muted mb-0">مجموع تخفیف</h6>
-                            <h3 class="mb-0"><?= number_format($stats->total_discount ?? 0) ?></h3>
+                            <h3 class="mb-0"><?= fa_number(number_format($stats->total_discount ?? 0)) ?></h3>
                             <small class="text-muted">تومان</small>
                         </div>
                     </div>
@@ -129,7 +130,7 @@ ob_start();
                     <div class="card">
                         <div class="card-body p-3 text-center">
                             <h6 class="text-muted mb-0">میانگین تخفیف</h6>
-                            <h3 class="mb-0"><?= number_format($stats->avg_discount ?? 0) ?></h3>
+                            <h3 class="mb-0"><?= fa_number(number_format($stats->avg_discount ?? 0)) ?></h3>
                             <small class="text-muted">تومان</small>
                         </div>
                     </div>
@@ -139,7 +140,7 @@ ob_start();
                     <div class="card">
                         <div class="card-body p-3 text-center">
                             <h6 class="text-muted mb-0">بیشترین تخفیف</h6>
-                            <h3 class="mb-0"><?= number_format($stats->max_discount ?? 0) ?></h3>
+                            <h3 class="mb-0"><?= fa_number(number_format($stats->max_discount ?? 0)) ?></h3>
                             <small class="text-muted">تومان</small>
                         </div>
                     </div>
@@ -172,9 +173,9 @@ ob_start();
                                     <?php foreach ($recent_uses as $use): ?>
                                         <tr>
                                             <td><?= e($use->username ?? 'ناشناس') ?></td>
-                                            <td><?= number_format($use->original_amount) ?></td>
-                                            <td class="text-danger">-<?= number_format($use->discount_amount) ?></td>
-                                            <td><strong><?= number_format($use->final_amount) ?></strong></td>
+                                            <td><?= fa_number(number_format($use->original_amount)) ?></td>
+                                            <td class="text-danger">-<?= fa_number(number_format($use->discount_amount)) ?></td>
+                                            <td><strong><?= fa_number(number_format($use->final_amount)) ?></strong></td>
                                             <td><?= jdate('Y/m/d H:i', strtotime($use->created_at)) ?></td>
                                         </tr>
                                     <?php endforeach; ?>
@@ -190,5 +191,5 @@ ob_start();
 
 <?php
 $content = ob_get_clean();
-include 'views/admin/layout.php';
+include view_path('layouts.admin');
 ?>

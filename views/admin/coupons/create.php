@@ -11,7 +11,13 @@ ob_start();
                     <h5 class="mb-0">ایجاد کوپن تخفیف جدید</h5>
                 </div>
                 <div class="card-body">
-                    <form id="createCouponForm">
+                    <!-- 🛡️ FIX-COUPON-ADMIN-FORM: تگ فرم قبلاً چندخطی و شکسته بود —
+                         اینپوت CSRF داخل اتریبیوت data-action-url بلعیده می‌شد، فرم نه method
+                         داشت نه action؛ نتیجه: ارسال فرم GET به آدرس خود صفحه می‌شد و
+                         کارکرد AJAX هم به‌خاطر عدم لود JS (فیکس wiring) هرگز اجرا نمی‌شد. -->
+                    <form id="createCouponForm" method="POST" action="<?= url('admin/coupons/store') ?>"
+                          data-action-url="<?= url('admin/coupons/store') ?>">
+                        <input type="hidden" name="_csrf_token" value="<?= csrf_token() ?>">
                         <div class="row">
                             <!-- کد کوپن -->
                             <div class="col-md-6 mb-3">
@@ -31,6 +37,17 @@ ob_start();
                                     <option value="percent">درصدی</option>
                                     <option value="fixed">مبلغ ثابت</option>
                                 </select>
+                            </div>
+
+                            <!-- FIX-CY3-A6 (یافتهٔ ۶ بچ CY3): ارز کوپن — دیفالت = ارز فعال پلتفرم.
+                                 ارزش/حداقل خرید/سقف تخفیفِ کوپن مبلغی‌ثابت در همین ارز تفسیر می‌شود. -->
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">ارز کوپن *</label>
+                                <select name="currency" class="form-select" required>
+                                    <option value="irt" <?= (function_exists('currency_active') && currency_active() === 'irt') ? 'selected' : '' ?>>تومان</option>
+                                    <option value="usdt" <?= (function_exists('currency_active') && currency_active() === 'usdt') ? 'selected' : '' ?>>تتر</option>
+                                </select>
+                                <small class="text-muted">کوپن فقط روی خریدهای هم‌ارز اعمال می‌شود</small>
                             </div>
 
                             <!-- مقدار تخفیف -->
@@ -55,12 +72,13 @@ ob_start();
                                     <option value="investment">سرمایه‌گذاری</option>
                                     <option value="vip">خرید VIP</option>
                                     <option value="story_order">سفارش استوری</option>
+                                    <option value="ads_campaign">کمپین تبلیغاتی</option>
                                 </select>
                             </div>
 
                             <!-- حداقل خرید -->
                             <div class="col-md-6 mb-3">
-                                <label class="form-label">حداقل مبلغ خرید (تومان)</label>
+                                <label class="form-label">حداقل مبلغ خرید (<?= function_exists('currency_label') ? e(currency_label()) : 'تومان' ?>)</label>
                                 <input type="number" 
                                        name="min_purchase" 
                                        class="form-control" 
@@ -69,7 +87,7 @@ ob_start();
 
                             <!-- حداکثر تخفیف -->
                             <div class="col-md-6 mb-3" id="maxDiscountField">
-                                <label class="form-label">حداکثر تخفیف (تومان)</label>
+                                <label class="form-label">حداکثر تخفیف (<?= function_exists('currency_label') ? e(currency_label()) : 'تومان' ?>)</label>
                                 <input type="number" 
                                        name="max_discount" 
                                        class="form-control" 
@@ -119,10 +137,10 @@ ob_start();
 
                         <div class="d-flex justify-content-between">
                             <a href="<?= url('admin/coupons') ?>" class="btn btn-secondary">
-                                <i class="fas fa-arrow-right"></i> بازگشت
+                                <span class="material-icons" aria-hidden="true">arrow_forward</span> بازگشت
                             </a>
                             <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save"></i> ذخیره کوپن
+                                <span class="material-icons" aria-hidden="true">save</span> ذخیره کوپن
                             </button>
                         </div>
                     </form>
@@ -132,58 +150,10 @@ ob_start();
     </div>
 </div>
 
-<script>
-$(document).ready(function() {
-    // تغییر نوع تخفیف
-    $('#discountType').on('change', function() {
-        if ($(this).val() === 'percent') {
-            $('#valueHint').text('درصد تخفیف (0-100)');
-            $('#maxDiscountField').show();
-        } else {
-            $('#valueHint').text('مبلغ تخفیف به تومان');
-            $('#maxDiscountField').hide();
-        }
-    });
 
-    // ارسال فرم
-    $('#createCouponForm').on('submit', function(e) {
-        e.preventDefault();
-
-        const formData = new FormData(this);
-        const data = Object.fromEntries(formData);
-
-        $.ajax({
-            url: '<?= url('admin/coupons/store') ?>',
-            method: 'POST',
-            data: JSON.stringify(data),
-            contentType: 'application/json',
-            success: function(response) {
-                if (response.success) {
-                    showAlert('success', response.message);
-                    setTimeout(() => {
-                        window.location.href = response.redirect;
-                    }, 1500);
-                } else {
-                    if (response.errors) {
-                        let errorMsg = '';
-                        for (let field in response.errors) {
-                            errorMsg += response.errors[field].join('<br>') + '<br>';
-                        }
-                        showAlert('error', errorMsg);
-                    } else {
-                        showAlert('error', response.message);
-                    }
-                }
-            },
-            error: function() {
-                showAlert('error', 'خطا در ایجاد کوپن');
-            }
-        });
-    });
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include 'views/admin/layout.php';
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/couponscreate.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

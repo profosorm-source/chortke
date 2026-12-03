@@ -1,4 +1,6 @@
-<?php $title = 'ثبت ترید جدید'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'ثبت ترید جدید';  ob_start(); ?>
+<div id="investmentRoot" data-base="<?= url('/admin/investment') ?>" data-withdrawals-base="<?= url('/admin/investment/withdrawals') ?>" data-apply-url="<?= url('/admin/investment/apply-profit') ?>" data-trades-base="<?= url('/admin/investment/trades') ?>" data-trades-store="<?= url('/admin/investment/trades/store') ?>" data-trades-list="<?= url('/admin/investment/trades') ?>"></div>
+
 
 <div class="content-header">
     <h4><i class="material-icons">candlestick_chart</i> ثبت ترید جدید</h4>
@@ -11,6 +13,7 @@
     <div class="card-header"><h5>اطلاعات معامله</h5></div>
     <div class="card-body">
         <form id="tradeForm">
+  <input type="hidden" name="_csrf_token" value="<?= csrf_token() ?>">
             <div class="form-row">
                 <div class="form-group col-md-3">
                     <label>جفت ارز</label>
@@ -79,30 +82,7 @@
     </div>
 </div>
 
-<script>
-document.getElementById('tradeForm').addEventListener('submit', function(e) {
-    e.preventDefault();
-    const btn = document.getElementById('submitBtn');
-    btn.disabled = true;
 
-    const fd = new FormData(this);
-    const data = {};
-    fd.forEach((v, k) => { if (v) data[k] = v; });
 
-    fetch('<?= url('/admin/investment/trades/store') ?>', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '<?= csrf_token() ?>' },
-        body: JSON.stringify(data)
-    }).then(r => r.json()).then(res => {
-        if (res.success) {
-            notyf.success(res.message);
-            setTimeout(() => window.location.href = '<?= url('/admin/investment/trades') ?>', 1500);
-        } else {
-            notyf.error(res.message);
-            btn.disabled = false;
-        }
-    }).catch(() => { notyf.error('خطا'); btn.disabled = false; });
-});
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/investment.js') . '"></script>';
+include view_path('layouts.admin'); ?>

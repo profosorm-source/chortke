@@ -1,19 +1,23 @@
 <?php
-// views/admin/api-tokens/index.php
 /** @var array $tokens لیست توکن‌ها */
 /** @var int $total */
 $title = 'مدیریت توکن‌های API';
-$filterSearch = $filterSearch ?? e($_GET['search'] ?? '', ENT_QUOTES, 'UTF-8');
-$filterStatus = $filterStatus ?? e($_GET['status'] ?? '', ENT_QUOTES, 'UTF-8');
-include BASE_PATH . '/views/layouts/admin.php';
+// FIX-M11-SF-007 (گزارش دوم ماژول ۱۱): مقدار خام نگه داشته می‌شود و فقط در محل
+// چاپ HTML با e() escape می‌شود — قبلاً اینجا e() و در value دوباره e() داشتیم که
+// double-escape می‌ساخت (a&b → a&amp;amp;b) و search term پس از submit تغییر می‌کرد.
+$filterSearch = trim((string)($search ?? ($_GET['search'] ?? '')));
+$filterStatus = $statusFilter ?? ($_GET['status'] ?? '');
+ob_start();
 ?>
 
 <div class="main-content">
 <div class="container-fluid py-4">
 
+    <script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="api-tokens-index-data"><?= json_encode([csrf_token(), url('/admin/api-tokens'), url('/admin/api-tokens/revoke-expired')], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
+
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h4 class="mb-0">🔑 مدیریت توکن‌های API</h4>
-        <div class="text-muted small">مجموع: <?= number_format($total ?? 0) ?> توکن فعال</div>
+        <div class="text-muted small">نتایج: <?= fa_number(number_format($total ?? 0)) ?> توکن (همهٔ وضعیت‌های فیلترشده)<!-- FIX-M11-R22-18: برچسب غلط «توکن فعال» اصلاح شد — $total همهٔ وضعیت‌هاست؛ آمار فعال در کارت پایین --></div>
     </div>
 
     <!-- آمار سریع -->
@@ -22,7 +26,7 @@ include BASE_PATH . '/views/layouts/admin.php';
             <div class="card border-0 shadow-sm">
                 <div class="card-body text-center py-3">
                     <span class="material-icons text-success fs-3">vpn_key</span>
-                    <h4 class="mb-0 mt-1"><?= number_format($stats['active'] ?? 0) ?></h4>
+                    <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['active'] ?? 0)) ?></h4>
                     <small class="text-muted">فعال</small>
                 </div>
             </div>
@@ -31,7 +35,7 @@ include BASE_PATH . '/views/layouts/admin.php';
             <div class="card border-0 shadow-sm">
                 <div class="card-body text-center py-3">
                     <span class="material-icons text-danger fs-3">key_off</span>
-                    <h4 class="mb-0 mt-1"><?= number_format($stats['revoked'] ?? 0) ?></h4>
+                    <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['revoked'] ?? 0)) ?></h4>
                     <small class="text-muted">باطل شده</small>
                 </div>
             </div>
@@ -40,7 +44,7 @@ include BASE_PATH . '/views/layouts/admin.php';
             <div class="card border-0 shadow-sm">
                 <div class="card-body text-center py-3">
                     <span class="material-icons text-warning fs-3">timer_off</span>
-                    <h4 class="mb-0 mt-1"><?= number_format($stats['expired'] ?? 0) ?></h4>
+                    <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['expired'] ?? 0)) ?></h4>
                     <small class="text-muted">منقضی</small>
                 </div>
             </div>
@@ -49,7 +53,7 @@ include BASE_PATH . '/views/layouts/admin.php';
             <div class="card border-0 shadow-sm">
                 <div class="card-body text-center py-3">
                     <span class="material-icons text-info fs-3">touch_app</span>
-                    <h4 class="mb-0 mt-1"><?= number_format($stats['used_today'] ?? 0) ?></h4>
+                    <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['used_today'] ?? 0)) ?></h4>
                     <small class="text-muted">استفاده امروز</small>
                 </div>
             </div>
@@ -60,10 +64,8 @@ include BASE_PATH . '/views/layouts/admin.php';
     <div class="card border-0 shadow-sm mb-3">
         <div class="card-body py-2">
             <form method="GET" class="d-flex gap-2 flex-wrap align-items-center">
-                <input type="text" name="search" class="form-control form-control-sm"
-                       placeholder="جستجو نام توکن یا ایمیل کاربر..." value="<?= e($filterSearch) ?>"
-                       style="width:260px">
-                <select name="status" class="form-select form-select-sm" style="width:auto">
+                <input type="text" name="search" class="form-control form-control-sm" placeholder="جستجو نام توکن یا ایمیل کاربر..." value="<?= e($filterSearch) ?>">
+                <select name="status" class="form-select form-select-sm">
                     <option value="">همه</option>
                     <option value="active"  <?= $filterStatus==='active'  ? 'selected':'' ?>>فعال</option>
                     <option value="revoked" <?= $filterStatus==='revoked' ? 'selected':'' ?>>باطل</option>
@@ -72,8 +74,8 @@ include BASE_PATH . '/views/layouts/admin.php';
                 <button class="btn btn-secondary btn-sm">فیلتر</button>
                 <a href="<?= url('/admin/api-tokens') ?>" class="btn btn-outline-secondary btn-sm">پاک</a>
                 <div class="ms-auto">
-                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="revokeExpired()">
-                        <span class="material-icons align-middle" style="font-size:16px">cleanup</span>
+                    <button type="button" class="btn btn-outline-danger btn-sm" data-click="revokeExpired">
+                        <span class="material-icons align-middle">cleanup</span>
                         باطل کردن منقضی‌ها
                     </button>
                 </div>
@@ -103,7 +105,7 @@ include BASE_PATH . '/views/layouts/admin.php';
                         <?php if (empty($tokens)): ?>
                             <tr><td colspan="9" class="text-center py-4 text-muted">موردی یافت نشد</td></tr>
                         <?php else: ?>
-                        <?php foreach ($tokens as $token): $t = (object)$token; ?>
+                        <?php foreach ($tokens as $t): ?>
                         <tr>
                             <td class="text-muted"><?= (int)$t->id ?></td>
                             <td>
@@ -119,7 +121,7 @@ include BASE_PATH . '/views/layouts/admin.php';
                                 <?php endforeach; ?>
                             </td>
                             <td class="text-muted"><?= $t->last_used_at ? to_jalali($t->last_used_at) : 'هرگز' ?></td>
-                            <td><?= number_format((int)($t->use_count ?? 0)) ?></td>
+                            <td><?= fa_number(number_format((int)($t->use_count ?? 0))) ?></td>
                             <td>
                                 <?php if (!$t->expires_at): ?>
                                     <span class="text-muted">بدون انقضا</span>
@@ -140,10 +142,15 @@ include BASE_PATH . '/views/layouts/admin.php';
                             </td>
                             <td>
                                 <?php if (!$t->revoked): ?>
+                                <button class="btn btn-xs btn-outline-success"
+                                        data-click="renewToken" data-args="<?= (int)$t->id ?>"
+                                        title="تمدید ۹۰ روزه">
+                                    <span class="material-icons">autorenew</span>
+                                </button>
                                 <button class="btn btn-xs btn-outline-danger"
-                                        onclick="revokeToken(<?= (int)$t->id ?>)"
+                                        data-click="revokeToken" data-args="<?= (int)$t->id ?>"
                                         title="باطل کردن">
-                                    <span class="material-icons" style="font-size:14px">block</span>
+                                    <span class="material-icons">block</span>
                                 </button>
                                 <?php endif; ?>
                             </td>
@@ -155,29 +162,47 @@ include BASE_PATH . '/views/layouts/admin.php';
             </div>
         </div>
     </div>
+
+    <!-- FIX-M11-R22-18: صفحه‌بندی — توکن‌های بعد از صفحهٔ اول دیگر فقط با جستجو
+         در دسترس نیستند؛ search/status در لینک‌ها حفظ می‌شوند -->
+    <?php if (($totalPages ?? 0) > 1): ?>
+    <nav class="mt-3" aria-label="صفحه‌بندی توکن‌ها">
+        <ul class="pagination pagination-sm justify-content-center mb-0">
+            <?php
+            $qs = static function (int $p) use ($filterSearch, $filterStatus): string {
+                return '?' . http_build_query(array_filter([
+                    'page' => $p,
+                    'search' => $filterSearch !== '' ? $filterSearch : null,
+                    'status' => $filterStatus !== '' ? $filterStatus : null,
+                ], static fn($v): bool => $v !== null));
+            };
+            ?>
+            <li class="page-item <?= ($page ?? 1) <= 1 ? 'disabled' : '' ?>">
+                <a class="page-link" href="<?= $qs(max(1, (int)($page ?? 1) - 1)) ?>">&laquo;</a>
+            </li>
+            <?php for ($i = 1; $i <= (int)($totalPages ?? 1); $i++): ?>
+                <?php if ($i > 1 && $i < (int)($totalPages ?? 1) && abs($i - (int)($page ?? 1)) > 2): ?>
+                    <?php if (abs($i - (int)($page ?? 1)) === 3): ?>
+                        <li class="page-item disabled"><span class="page-link">…</span></li>
+                    <?php endif; ?>
+                    <?php continue; ?>
+                <?php endif; ?>
+                <li class="page-item <?= $i === (int)($page ?? 1) ? 'active' : '' ?>">
+                    <a class="page-link" href="<?= $qs($i) ?>"><?= fa_number($i) ?></a>
+                </li>
+            <?php endfor; ?>
+            <li class="page-item <?= ($page ?? 1) >= ($totalPages ?? 1) ? 'disabled' : '' ?>">
+                <a class="page-link" href="<?= $qs(min((int)($totalPages ?? 1), (int)($page ?? 1) + 1)) ?>">&raquo;</a>
+            </li>
+        </ul>
+    </nav>
+    <?php endif; ?>
 </div>
 </div>
-
-<script>
-const csrfToken = '<?= csrf_token() ?>';
-
-function revokeToken(id) {
-    if (!confirm('این توکن را باطل کنید؟')) return;
-    fetch(`<?= url('/admin/api-tokens') ?>/${id}/revoke`, {
-        method: 'POST', headers: {'X-CSRF-TOKEN': csrfToken}
-    }).then(r => r.json()).then(d => {
-        if (d.success) { notyf.success('توکن باطل شد'); setTimeout(() => location.reload(), 1000); }
-        else notyf.error(d.message);
-    });
-}
-
-function revokeExpired() {
-    if (!confirm('همه توکن‌های منقضی باطل شوند؟')) return;
-    fetch('<?= url('/admin/api-tokens/revoke-expired') ?>', {
-        method: 'POST', headers: {'X-CSRF-TOKEN': csrfToken}
-    }).then(r => r.json()).then(d => {
-        notyf.success(`${d.count ?? 0} توکن باطل شد`);
-        setTimeout(() => location.reload(), 1000);
-    });
-}
-</script>
+<?php
+$content = ob_get_clean();
+// W4-E: اتصال JS پنل توکن‌ها (هندلرهای revoke/renew) — همان الگوی features/cache:
+// المنت JSON «api-tokens-index-data» بالای صفحه CSRF و base URLها را به اسکریپت می‌دهد.
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/apitokensindex.js') . '?v=' . asset_ver() . '"></script>';
+include view_path('layouts.admin');
+?>

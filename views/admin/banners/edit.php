@@ -1,37 +1,39 @@
 <?php
-$pageTitle = 'ویرایش بنر';
-include __DIR__ . '/../../partials/admin/header.php';
+$title = 'ویرایش بنر';
+require_once dirname(__DIR__, 3) . '/helpers/banner_helpers.php';
+ob_start();
 ?>
 
 <div class="admin-content">
     <div class="page-header">
         <h1>ویرایش بنر</h1>
-        <a href="/admin/banners" class="btn btn-secondary">بازگشت</a>
+        <a href="<?= url('/admin/banners') ?>" class="btn btn-secondary">بازگشت</a>
     </div>
 
     <div class="form-container">
-        <form method="POST" action="/admin/banners/update" enctype="multipart/form-data">
-            <input type="hidden" name="id" value="<?= $banner->id ?>">
+        <form method="POST" action="<?= url('/admin/banners/update') ?>" enctype="multipart/form-data">
+            <?= csrf_field() ?>
+            <input type="hidden" name="id" value="<?= (int)$banner->id ?>">
 
             <div class="form-group">
                 <label>عنوان *</label>
-                <input type="text" name="title" value="<?= e($banner->title) ?>" required class="form-control">
+                <input type="text" name="title" value="<?= e($banner->title ?? '') ?>" required class="form-control">
             </div>
 
             <div class="form-row">
                 <div class="form-group">
                     <label>نوع بنر</label>
-                    <input type="text" value="<?= banner_type_label($banner->banner_type) ?>" readonly class="form-control">
+                    <input type="text" value="<?= banner_type_label($banner->banner_type ?? 'system') ?>" readonly class="form-control">
                 </div>
 
-                <?php if ($banner->category): ?>
+                <?php if (!empty($banner->category)): ?>
                     <div class="form-group">
                         <label>دسته‌بندی</label>
                         <select name="category" class="form-control">
                             <option value="">انتخاب کنید</option>
-                            <option value="startup" <?= $banner->category === 'startup' ? 'selected' : '' ?>>استارتاپ</option>
-                            <option value="ngo" <?= $banner->category === 'ngo' ? 'selected' : '' ?>>NGO</option>
-                            <option value="educational" <?= $banner->category === 'educational' ? 'selected' : '' ?>>آموزشی</option>
+                            <option value="startup" <?= ($banner->category ?? '') === 'startup' ? 'selected' : '' ?>>استارتاپ</option>
+                            <option value="ngo" <?= ($banner->category ?? '') === 'ngo' ? 'selected' : '' ?>>NGO</option>
+                            <option value="educational" <?= ($banner->category ?? '') === 'educational' ? 'selected' : '' ?>>آموزشی</option>
                         </select>
                     </div>
                 <?php endif; ?>
@@ -41,17 +43,17 @@ include __DIR__ . '/../../partials/admin/header.php';
                 <label>جایگاه *</label>
                 <select name="placement" required class="form-control">
                     <?php foreach ($placements as $p): ?>
-                        <option value="<?= $p->slug ?>" <?= $banner->placement === $p->slug ? 'selected' : '' ?>>
-                            <?= e($p->title) ?>
+                        <option value="<?= e($p->slug) ?>" <?= ($banner->placement ?? '') === $p->slug ? 'selected' : '' ?>>
+                            <?= e($p->name) // FIX-S20-V21: ستون واقعی banner_placements «name» است نه title ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
             </div>
 
             <div class="form-group">
-                <?php if ($banner->image_path): ?>
-                    <div style="margin-bottom:10px;">
-                        <img src="<?= e($banner->image_path) ?>" alt="" style="max-width:300px;max-height:150px;border-radius:4px;">
+                <?php if (!empty($banner->image_path)): ?>
+                    <div >
+                        <img src="<?= e($banner->image_path ?? '') ?>" alt="" class="aggr-cleaned">
                     </div>
                 <?php endif; ?>
                 <label>تصویر جدید (اختیاری)</label>
@@ -67,14 +69,14 @@ include __DIR__ . '/../../partials/admin/header.php';
                 <div class="form-group">
                     <label>تاریخ شروع</label>
                     <input type="datetime-local" name="start_date" 
-                           value="<?= $banner->start_date ? date('Y-m-d\TH:i', strtotime($banner->start_date)) : '' ?>" 
+                           value="<?= !empty($banner->start_date) ? date('Y-m-d\TH:i', strtotime($banner->start_date)) : '' ?>" 
                            class="form-control">
                 </div>
 
                 <div class="form-group">
                     <label>تاریخ پایان</label>
                     <input type="datetime-local" name="end_date" 
-                           value="<?= $banner->end_date ? date('Y-m-d\TH:i', strtotime($banner->end_date)) : '' ?>" 
+                           value="<?= !empty($banner->end_date) ? date('Y-m-d\TH:i', strtotime($banner->end_date)) : '' ?>" 
                            class="form-control">
                 </div>
             </div>
@@ -82,14 +84,14 @@ include __DIR__ . '/../../partials/admin/header.php';
             <div class="form-row">
                 <div class="form-group">
                     <label>ترتیب نمایش</label>
-                    <input type="number" name="sort_order" value="<?= $banner->sort_order ?>" class="form-control">
+                    <input type="number" name="sort_order" value="<?= (int)($banner->sort_order ?? 0) ?>" class="form-control">
                 </div>
 
                 <div class="form-group">
                     <label>باز شدن در</label>
                     <select name="target" class="form-control">
-                        <option value="_blank" <?= $banner->target === '_blank' ? 'selected' : '' ?>>پنجره جدید</option>
-                        <option value="_self" <?= $banner->target === '_self' ? 'selected' : '' ?>>همین پنجره</option>
+                        <option value="_blank" <?= ($banner->target ?? '_blank') === '_blank' ? 'selected' : '' ?>>پنجره جدید</option>
+                        <option value="_self" <?= ($banner->target ?? '_blank') === '_self' ? 'selected' : '' ?>>همین پنجره</option>
                     </select>
                 </div>
             </div>
@@ -101,27 +103,25 @@ include __DIR__ . '/../../partials/admin/header.php';
 
             <div class="form-group">
                 <label class="checkbox-label">
-                    <input type="checkbox" name="is_active" value="1" <?= $banner->is_active ? 'checked' : '' ?>>
+                    <!-- FIX-M-VIEW-CKBOX: hidden-0 تا برداشتن تیک (غیرفعال‌سازی بنر) واقعاً 0 ذخیره شود -->
+                    <input type="hidden" name="is_active" value="0">
+                    <input type="checkbox" name="is_active" value="1" <?= !empty($banner->is_active) ? 'checked' : '' ?>>
                     فعال
                 </label>
             </div>
 
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary">بروزرسانی</button>
-                <a href="/admin/banners" class="btn btn-secondary">انصراف</a>
+                <a href="<?= url('/admin/banners') ?>" class="btn btn-secondary">انصراف</a>
             </div>
         </form>
     </div>
 </div>
 
-<style>
-.form-container{background:#fff;padding:30px;border-radius:8px;max-width:800px;margin:0 auto}
-.form-group{margin-bottom:20px}
-.form-group label{display:block;margin-bottom:8px;font-weight:500}
-.form-control{width:100%;padding:10px;border:1px solid #ddd;border-radius:4px;font-size:14px}
-.form-row{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-.form-actions{display:flex;gap:10px;margin-top:30px}
-.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer}
-</style>
 
-<?php include __DIR__ . '/../../partials/admin/footer.php'; ?>
+
+<?php
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/adminbannersedit.css') . '">';
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

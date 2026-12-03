@@ -1,16 +1,19 @@
 <?php
 $pageTitle = $pageTitle ?? 'بررسی پرداخت‌های آنلاین معلق';
 $payments = $payments ?? [];
-$layout = 'admin';
+
 ob_start();
 ?>
 
+
+<!-- 🛡️ FIX-ADMIN-PAGE-JS-DATA: بوت‌استرپ JSON برای JS صفحه (استخراج‌شده CSP) -->
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="gateway-payments-index-data"><?= json_encode(['_csrf_token', csrf_token(), url('/admin/gateway-payments/verify')], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <div class="main-content">
     <!-- Header -->
     <div class="content-header">
         <h1>مدیریت پرداخت‌های آنلاین معلق (Pending Verification)</h1>
         <div class="header-stats">
-            <div class="stat-badge pending" style="background: #fff3e0; color: #e65100;">
+            <div class="stat-badge pending">
                 <i class="material-icons">schedule</i>
                 <span><?= count($payments) ?> تراکنش در انتظار بررسی</span>
             </div>
@@ -20,10 +23,11 @@ ob_start();
     <!-- جدول -->
     <div class="table-card">
         <?php if (empty($payments)): ?>
-        <div class="empty-state" style="padding: 40px; text-align: center;">
-            <i class="material-icons" style="font-size: 48px; color: #ccc;">credit_card</i>
+        <div class="empty-state">
+            <i class="material-icons">credit_card</i>
             <h3>پرداخت معلقی یافت نشد</h3>
-            <p>همه تراکنش‌های آنلاین با موفقیت تایید شده‌اند و هیچ موردی در صف بررسی دستی نیست.</p>
+            <?php /* FIX-S33-R06: پیام قبلی «همه تراکنش‌ها موفق تأیید شده‌اند» غلط بود — خالی‌بودن صف به معنی نبود مشکل نیست (ردیف‌های >۲۴h یا failed اینجا نمی‌آیند) */ ?>
+            <p>هیچ پرداخت معلقی در صف بررسی دستی نیست. این صفحه فقط تراکنش‌های pending_verification را نشان می‌دهد؛ وضعیت کامل تراکنش‌ها را در بخش «تراکنش‌ها» ببینید.</p>
         </div>
         <?php else: ?>
         <div class="table-responsive">
@@ -55,47 +59,47 @@ ob_start();
                         <td>
                             <div class="user-info">
                                 <strong>شناسه کاربر: <?= e($pay->user_id) ?></strong>
-                                <small style="display: block; color: #666;"><?= e($pay->email ?? $pay->mobile ?? '') ?></small>
+                                <small ><?= e($pay->email ?? $pay->mobile ?? '') ?></small>
                             </div>
                         </td>
                         <td>
-                            <span class="status-badge" style="background: #e3f2fd; color: #0d47a1; font-weight: bold; padding: 4px 8px; border-radius: 4px;">
+                            <span class="status-badge">
                                 <?= strtoupper(e($pay->gateway)) ?>
                             </span>
                         </td>
                         <td>
+                            <?php /* FIX-S33-R06: ستون «کارت بانکی» قبلاً مقدار ساختگی ****-...-**** رندر می‌کرد (card_last4 در query/model وجود خارجی نداشت) — به شناسهٔ کارت ارجاع صادقانه تبدیل شد */ ?>
                             <code class="card-number">
-                                ****-****-****-<?= e($pay->card_last4 ?? '****') ?>
+                                <?= ((int)($pay->bank_card_id ?? 0) > 0) ? 'کارت #' . (int)$pay->bank_card_id : '—' ?>
                             </code>
                         </td>
                         <td>
-                            <span class="amount-badge" style="font-weight: bold; color: #2e7d32;">
-                                <?= number_format((float)$pay->amount) ?> تومان
+                            <span class="amount-badge">
+                                <!-- FIX-CYB (بچ تومان): مبلغ پرداخت با ارز خودش (payment_logs.currency) -->
+                                <?= fa_number(number_format((float)$pay->amount)) ?> <?= function_exists('currency_label') ? currency_label(strtolower(trim((string)($pay->currency ?? 'irt')))) : 'تومان' ?>
                             </span>
                         </td>
                         <td>
-                            <code class="tracking-code" style="background: #f5f5f5; padding: 2px 6px; border-radius: 4px; font-size: 0.9em;"><?= e($pay->authority) ?></code>
+                            <code class="tracking-code"><?= e($pay->authority) ?></code>
                         </td>
                         <td>
                             <span class="date-badge" dir="ltr"><?= e($pay->created_at) ?></span>
                         </td>
                         <td>
-                            <div style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="<?= e($lastError) ?>">
-                                <span class="text-danger" style="font-size: 0.85em;">
-                                    <i class="material-icons" style="font-size: 14px; vertical-align: middle;">error_outline</i>
+                            <div title="<?= e($lastError) ?>">
+                                <span class="text-danger">
+                                    <i class="material-icons">error_outline</i>
                                     <?= e($lastError) ?>
                                 </span>
                                 <?php if ($attempts > 0): ?>
-                                <small class="text-muted" style="display:block;">(تعداد تلاش: <?= $attempts ?>)</small>
+                                <small class="text-muted">(تعداد تلاش: <?= (int)$attempts /* FIX-R36-W3 (F-A5-05) */ ?>)</small>
                                 <?php endif; ?>
                             </div>
                         </td>
                         <td>
                             <div class="action-buttons">
-                                <button class="btn btn-sm btn-success" 
-                                        style="display: inline-flex; align-items: center; gap: 4px;"
-                                        onclick="verifyPayment(<?= e($pay->id) ?>, '<?= e($pay->authority) ?>')">
-                                    <i class="material-icons" style="font-size: 16px;">check_circle</i>
+                                <button class="btn btn-sm btn-success" data-click="verifyPayment" data-args="<?= e($pay->id) ?>|<?= e($pay->authority) ?>">
+                                    <i class="material-icons">check_circle</i>
                                     استعلام و تأیید
                                 </button>
                             </div>
@@ -109,72 +113,12 @@ ob_start();
     </div>
 </div>
 
-<script>
-function verifyPayment(paymentId, authority) {
-    Swal.fire({
-        title: 'استعلام مجدد و تایید دستی پرداخت',
-        html: `
-            <p>سیستم به صورت مستقیم با درگاه بانکی ارتباط برقرار کرده و صحت تراکنش <strong>#${paymentId}</strong> را بررسی می‌کند.</p>
-            <p style="font-size: 13px; color: #666;">کد مرجع درگاه: <code>${authority}</code></p>
-            <div style="margin-top: 15px; padding: 15px; background: #e8f5e9; border-radius: 8px; text-align: right;">
-                <strong style="color: #2e7d32;">راهنما:</strong>
-                <p style="margin: 5px 0 0 0; font-size: 12px; color: #555;">
-                    اگر تراکنش در درگاه موفقیت‌آمیز بوده باشد، کیف پول کاربر شارژ شده و وضعیت تراکنش به <strong>تکمیل شده (Completed)</strong> تغییر خواهد یافت.
-                </p>
-            </div>
-        `,
-        icon: 'info',
-        showCancelButton: true,
-        confirmButtonColor: '#2e7d32',
-        cancelButtonColor: '#757575',
-        confirmButtonText: 'بله، استعلام و تأیید شود',
-        cancelButtonText: 'انصراف',
-        showLoaderOnConfirm: true,
-        preConfirm: () => {
-            const formData = new FormData();
-            formData.append('payment_id', paymentId);
-            formData.append('<?= csrf_token() ?>', '<?= csrf_token() ?>');
 
-            return fetch('<?= url('/admin/gateway-payments/verify') ?>', {
-                method: 'POST',
-                body: formData
-            })
-            .then(response => {
-                if (!response.ok) {
-                    return response.json().then(err => { throw new Error(err.message || 'خطا در انجام عملیات') });
-                }
-                return response.json();
-            })
-            .catch(error => {
-                Swal.showValidationMessage(`خطا: ${error.message}`);
-            });
-        },
-        allowOutsideClick: () => !Swal.isLoading()
-    }).then((result) => {
-        if (result.isConfirmed && result.value) {
-            if (result.value.success) {
-                Swal.fire({
-                    title: 'تأیید موفقیت‌آمیز',
-                    text: result.value.message || 'تراکنش با موفقیت تأیید و کیف پول کاربر شارژ شد.',
-                    icon: 'success',
-                    confirmButtonText: 'باشه'
-                }).then(() => {
-                    location.reload();
-                });
-            } else {
-                Swal.fire({
-                    title: 'خطا در تایید',
-                    text: result.value.message || 'تایید تراکنش ناموفق بود.',
-                    icon: 'error',
-                    confirmButtonText: 'باشه'
-                });
-            }
-        }
-    });
-}
-</script>
+
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/gatewaypaymentsindex.js') . '"></script>';
+include view_path('layouts.admin');
 ?>
+

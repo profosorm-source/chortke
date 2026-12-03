@@ -1,5 +1,5 @@
 <?php
-$pageTitle = 'داشبورد ضد تقلب';
+$title = 'داشبورد ضد تقلب';
 ob_start();
 ?>
 
@@ -10,8 +10,8 @@ ob_start();
     <div class="row mb-4">
         <div class="col-md-3">
             <div class="stats-card">
-                <div class="stats-icon" style="background: rgba(244, 67, 54, 0.1);">
-                    <i class="material-icons" style="color: #f44336;">warning</i>
+                <div class="stats-icon">
+                    <i class="material-icons">warning</i>
                 </div>
                 <div class="stats-content">
                     <h3><?= e($stats['high_risk_users']) ?></h3>
@@ -21,7 +21,7 @@ ob_start();
         </div>
         <div class="col-md-3">
             <div class="stats-card">
-                <div class="stats-icon" style="background: rgba(0, 0, 0, 0.1);">
+                <div class="stats-icon">
                     <i class="material-icons">block</i>
                 </div>
                 <div class="stats-content">
@@ -32,8 +32,8 @@ ob_start();
         </div>
         <div class="col-md-3">
             <div class="stats-card">
-                <div class="stats-icon" style="background: rgba(255, 152, 0, 0.1);">
-                    <i class="material-icons" style="color: #ff9800;">report_problem</i>
+                <div class="stats-icon">
+                    <i class="material-icons">report_problem</i>
                 </div>
                 <div class="stats-content">
                     <h3><?= e($stats['today_suspicious']) ?></h3>
@@ -43,8 +43,8 @@ ob_start();
         </div>
         <div class="col-md-3">
             <div class="stats-card">
-                <div class="stats-icon" style="background: rgba(244, 67, 54, 0.1);">
-                    <i class="material-icons" style="color: #f44336;">cancel</i>
+                <div class="stats-icon">
+                    <i class="material-icons">cancel</i>
                 </div>
                 <div class="stats-content">
                     <h3><?= e($stats['today_rejected']) ?></h3>
@@ -71,6 +71,9 @@ ob_start();
                         </tr>
                     </thead>
                     <tbody>
+                        <?php if (empty($recentSuspicious)): ?>
+                        <tr><td colspan="4" class="text-center text-muted">فعالیتی مشکوک ثبت نشده است</td></tr>
+                        <?php endif; ?>
                         <?php foreach ($recentSuspicious as $activity): ?>
                         <tr>
                             <td>
@@ -100,17 +103,23 @@ ob_start();
                         <table class="table table-sm">
                             <thead>
                                 <tr>
+                                    <?php /* FIX-X222b (راند 59): دادهٔ سرویس آرایه است (ip_address/user_count/fraud_count) —
+                                           ستون «جلسات» کلید موهومی total_sessions را می‌خواند که در سرویس نیست */ ?>
                                     <th>IP</th>
                                     <th>تعداد کاربر</th>
-                                    <th>جلسات</th>
+                                    <th>تعداد تقلب</th>
                                 </tr>
                             </thead>
                             <tbody>
+                                <?php if (empty($suspiciousIPs)): ?>
+                                <tr><td colspan="3" class="text-center text-muted">IP مشکوکی ثبت نشده است</td></tr>
+                                <?php endif; ?>
                                 <?php foreach ($suspiciousIPs as $ip): ?>
+                                <?php /* X367: سرویس مرزِ تایپ‌شدهٔ list<array> می‌دهد — coerce در ویو ممنوع (ViewDataBoundary) */ ?>
                                 <tr>
-                                    <td><code><?= e($ip->ip_address) ?></code></td>
-                                    <td><span class="badge badge-danger"><?= e($ip->user_count) ?></span></td>
-                                    <td><?= e($ip->total_sessions) ?></td>
+                                    <td><code><?= e($ip['ip_address'] ?? '—') ?></code></td>
+                                    <td><span class="badge badge-danger"><?= (int)($ip['user_count'] ?? 0) ?></span></td>
+                                    <td><?= (int)($ip['fraud_count'] ?? 0) ?></td>
                                 </tr>
                                 <?php endforeach; ?>
                             </tbody>
@@ -120,26 +129,35 @@ ob_start();
             </div>
         </div>
 
-        <!-- Fingerprint های تکراری -->
+        <!-- FIX-X222 (راند 59): این بخش «Fingerprint های تکراری» بود ولی دادهٔ واقعی
+             top_suspicious_users است (آرایهٔ username/fraud_count) — خواندن $fp->fingerprint
+             هرگز وجود نداشت (ایسوی #20/#21). اکنون هم‌راستا با دادهٔ واقعی سرویس. -->
         <div class="col-md-6">
             <div class="card">
                 <div class="card-header">
-                    <h5 class="mb-0">Fingerprint های مشترک</h5>
+                    <h5 class="mb-0">کاربران مشکوک برتر</h5>
                 </div>
                 <div class="card-body">
                     <div class="table-responsive">
                         <table class="table table-sm">
                             <thead>
                                 <tr>
-                                    <th>Fingerprint</th>
-                                    <th>تعداد کاربر</th>
+                                    <th>کاربر</th>
+                                    <th>تعداد تقلب</th>
                                 </tr>
                             </thead>
                             <tbody>
+                                <?php if (empty($duplicateFingerprints)): ?>
+                                <tr><td colspan="2" class="text-center text-muted">کاربر مشکوکی ثبت نشده است</td></tr>
+                                <?php endif; ?>
                                 <?php foreach ($duplicateFingerprints as $fp): ?>
+                                <?php /* X367: سرویس مرزِ تایپ‌شدهٔ list<array> می‌دهد — coerce در ویو ممنوع (ViewDataBoundary) */ ?>
                                 <tr>
-                                    <td><code><?= substr(e($fp->fingerprint), 0, 16) ?>...</code></td>
-                                    <td><span class="badge badge-warning"><?= e($fp->user_count) ?></span></td>
+                                    <td>
+                                        <code><?= e($fp['username'] ?? ('#' . ($fp['user_id'] ?? '?'))) ?></code>
+                                        <?php if (!empty($fp['is_blacklisted'])): ?><span class="badge badge-danger">سیاه</span><?php endif; ?>
+                                    </td>
+                                    <td><span class="badge badge-warning"><?= (int)($fp['fraud_count'] ?? 0) ?></span></td>
                                 </tr>
                                 <?php endforeach; ?>
                             </tbody>
@@ -153,5 +171,5 @@ ob_start();
 
 <?php
 $content = ob_get_clean();
-require_once view_path('layouts.admin');
+include view_path('layouts.admin');
 ?>

@@ -1,6 +1,4 @@
-<?php
-ob_start();
-?>
+<?php ob_start(); ?>
 <div class="admin-page-header">
     <h1>آمار پشتیبان‌گیری</h1>
     <p class="text-muted">تفصیلات و آمار کلی پشتیبان‌های دیتابیس.</p>
@@ -39,10 +37,10 @@ ob_start();
             <div class="card-body">
                 <h5 class="card-title">توصیات</h5>
                 <ul class="list-unstyled">
-                    <li class="mb-2">✓ پشتیبان‌گیری روزانه انجام می‌شود</li>
-                    <li class="mb-2">✓ پشتیبان‌های قدیمی‌تر از ۳۰ روز حذف می‌شوند</li>
-                    <li class="mb-2">✓ پشتیبان‌ها به طور خودکار فشرده می‌شوند</li>
-                    <li class="mb-2">✓ تغییرات منظم ثبت می‌شوند</li>
+                    <li class="mb-2">✓ پشتیبان‌گیری روزانه زمان‌بندی‌شده انجام می‌شود (job «database_backup»، ساعت ۰۳:۲۵)</li>
+                    <li class="mb-2">✓ پشتیبان‌های قدیمی‌تر از ۳۰ روز حذف می‌شوند؛ حداقل ۷ نسخهٔ سالم و آخرین نسخهٔ آف‌سایت نگه داشته می‌شود</li>
+                    <li class="mb-2">✓ پشتیبان‌ها به طور خودکار فشرده و رمزنگاری می‌شوند (CHBKEAP2)</li>
+                    <li class="mb-2">✓ تمامی بکاپ‌ها در backup_logs ثبت می‌شوند</li>
                 </ul>
             </div>
         </div>
@@ -58,3 +56,7 @@ ob_start();
 <?php else: ?>
 <div class="alert alert-danger">خطا: دریافت آمار ناموفق بود</div>
 <?php endif; ?>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

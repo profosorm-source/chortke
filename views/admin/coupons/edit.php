@@ -8,10 +8,13 @@ ob_start();
         <div class="col-md-8 mx-auto">
             <div class="card">
                 <div class="card-header">
-                    <h5 class="mb-0">ویرایش کوپن: <?= e(e($coupon->code)) ?></h5>
+                    <h5 class="mb-0">ویرایش کوپن: <?= e($coupon->code) ?></h5>
                 </div>
                 <div class="card-body">
-                    <form id="editCouponForm">
+                    <!-- 🛡️ FIX-COUPON-ADMIN-FORM: همان باگ فرم چندخطی create.php — اینجا هم اصلاح شد. -->
+                    <form id="editCouponForm" method="POST" action="<?= url('admin/coupons/' . (int)$coupon->id . '/update') ?>"
+                          data-action-url="<?= url('admin/coupons/update') ?>">
+                        <input type="hidden" name="_csrf_token" value="<?= csrf_token() ?>">
                         <input type="hidden" name="id" value="<?= e($coupon->id) ?>">
 
                         <div class="row">
@@ -20,7 +23,7 @@ ob_start();
                                 <label class="form-label">کد کوپن</label>
                                 <input type="text" 
                                        class="form-control" 
-                                       value="<?= e(e($coupon->code)) ?>"
+                                       value="<?= e($coupon->code) ?>"
                                        disabled>
                             </div>
 
@@ -30,6 +33,16 @@ ob_start();
                                 <select name="type" class="form-select" id="discountType" required>
                                     <option value="percent" <?= $coupon->type === 'percent' ? 'selected' : '' ?>>درصدی</option>
                                     <option value="fixed" <?= $coupon->type === 'fixed' ? 'selected' : '' ?>>مبلغ ثابت</option>
+                                </select>
+                            </div>
+
+                            <!-- FIX-CY3-A6 (یافتهٔ ۶ بچ CY3): ارز کوپن — ویرایش‌پذیر؛ مقدار فعلی
+                                 رکورد انتخاب شده است (کوپن فقط روی خریدهای هم‌ارز اعمال می‌شود). -->
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">ارز کوپن *</label>
+                                <select name="currency" class="form-select" required>
+                                    <option value="irt" <?= (string)($coupon->currency ?? 'irt') === 'irt' ? 'selected' : '' ?>>تومان</option>
+                                    <option value="usdt" <?= (string)($coupon->currency ?? 'irt') === 'usdt' ? 'selected' : '' ?>>تتر</option>
                                 </select>
                             </div>
 
@@ -54,12 +67,13 @@ ob_start();
                                     <option value="investment" <?= $coupon->applicable_to === 'investment' ? 'selected' : '' ?>>سرمایه‌گذاری</option>
                                     <option value="vip" <?= $coupon->applicable_to === 'vip' ? 'selected' : '' ?>>خرید VIP</option>
                                     <option value="story_order" <?= $coupon->applicable_to === 'story_order' ? 'selected' : '' ?>>سفارش استوری</option>
+                                    <option value="ads_campaign" <?= $coupon->applicable_to === 'ads_campaign' ? 'selected' : '' ?>>کمپین تبلیغاتی</option>
                                 </select>
                             </div>
 
                             <!-- حداقل خرید -->
                             <div class="col-md-6 mb-3">
-                                <label class="form-label">حداقل مبلغ خرید (تومان)</label>
+                                <label class="form-label">حداقل مبلغ خرید (<?= function_exists('currency_label') ? e(currency_label((string)($coupon->currency ?? 'irt'))) : 'تومان' ?>)</label>
                                 <input type="number" 
                                        name="min_purchase" 
                                        class="form-control" 
@@ -68,7 +82,7 @@ ob_start();
 
                             <!-- حداکثر تخفیف -->
                             <div class="col-md-6 mb-3">
-                                <label class="form-label">حداکثر تخفیف (تومان)</label>
+                                <label class="form-label">حداکثر تخفیف (<?= function_exists('currency_label') ? e(currency_label((string)($coupon->currency ?? 'irt'))) : 'تومان' ?>)</label>
                                 <input type="number" 
                                        name="max_discount" 
                                        class="form-control" 
@@ -120,10 +134,10 @@ ob_start();
 
                         <div class="d-flex justify-content-between">
                             <a href="<?= url('admin/coupons') ?>" class="btn btn-secondary">
-                                <i class="fas fa-arrow-right"></i> بازگشت
+                                <span class="material-icons" aria-hidden="true">arrow_forward</span> بازگشت
                             </a>
                             <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save"></i> بروزرسانی
+                                <span class="material-icons" aria-hidden="true">save</span> بروزرسانی
                             </button>
                         </div>
                     </form>
@@ -133,46 +147,10 @@ ob_start();
     </div>
 </div>
 
-<script>
-$(document).ready(function() {
-    $('#editCouponForm').on('submit', function(e) {
-        e.preventDefault();
 
-        const formData = new FormData(this);
-        const data = Object.fromEntries(formData);
-
-        $.ajax({
-            url: '<?= url('admin/coupons/update') ?>',
-            method: 'POST',
-            data: JSON.stringify(data),
-            contentType: 'application/json',
-            success: function(response) {
-                if (response.success) {
-                    showAlert('success', response.message);
-                    setTimeout(() => {
-                        window.location.href = response.redirect;
-                    }, 1500);
-                } else {
-                    if (response.errors) {
-                        let errorMsg = '';
-                        for (let field in response.errors) {
-                            errorMsg += response.errors[field].join('<br>') + '<br>';
-                        }
-                        showAlert('error', errorMsg);
-                    } else {
-                        showAlert('error', response.message);
-                    }
-                }
-            },
-            error: function() {
-                showAlert('error', 'خطا در بروزرسانی کوپن');
-            }
-        });
-    });
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include 'views/admin/layout.php';
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/couponsedit.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

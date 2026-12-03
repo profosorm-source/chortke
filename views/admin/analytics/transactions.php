@@ -1,9 +1,13 @@
-<?php view('layouts.header', ['title' => $title]) ?>
-
+<?php
+// FIX-M12-33 (گزارش ماژول ۱۲): title عمومی «مدیریت» قرارداد صفحه را پنهان می‌کرد —
+// title کنترلر مصرف و fallback صریح می‌شود.
+$title = $title ?? 'تحلیلات تراکنش‌ها';
+ob_start();
+?>
 <div class="container-fluid py-4">
     <div class="row mb-4">
         <div class="col-md-8">
-            <h1><?= h($title) ?></h1>
+            <h1><?= e($title) ?></h1>
         </div>
         <div class="col-md-4 text-end">
             <div class="btn-group" role="group">
@@ -21,8 +25,8 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">واریز‌ها</h6>
-                    <h3 class="text-success"><?= number_format($metrics['deposits']['count']) ?></h3>
-                    <small class="text-muted"><?= number_format($metrics['deposits']['amount']) ?> تومان</small>
+                    <h3 class="text-success"><?= fa_number(number_format($metrics['deposits']['count'])) ?></h3>
+                    <small class="text-muted"><?= fa_number(number_format($metrics['deposits']['amount'])) ?> تومان (IRT)</small>
                 </div>
             </div>
         </div>
@@ -30,8 +34,8 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">برداشت‌ها</h6>
-                    <h3 class="text-danger"><?= number_format($metrics['withdrawals']['count']) ?></h3>
-                    <small class="text-muted"><?= number_format($metrics['withdrawals']['amount']) ?> تومان</small>
+                    <h3 class="text-danger"><?= fa_number(number_format($metrics['withdrawals']['count'])) ?></h3>
+                    <small class="text-muted"><?= fa_number(number_format($metrics['withdrawals']['amount'])) ?> تومان (IRT)</small>
                 </div>
             </div>
         </div>
@@ -39,8 +43,8 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">پرداخت‌ها</h6>
-                    <h3 class="text-info"><?= number_format($metrics['payments']['count']) ?></h3>
-                    <small class="text-muted"><?= number_format($metrics['payments']['amount']) ?> تومان</small>
+                    <h3 class="text-info"><?= fa_number(number_format($metrics['payments']['count'])) ?></h3>
+                    <small class="text-muted"><?= fa_number(number_format($metrics['payments']['amount'])) ?> تومان (IRT)</small>
                 </div>
             </div>
         </div>
@@ -48,8 +52,10 @@
             <div class="card shadow-sm border-0">
                 <div class="card-body text-center">
                     <h6 class="text-muted">درآمد پلتفرم</h6>
-                    <h3 class="text-warning"><?= number_format((int)$metrics['platform_fee']) ?></h3>
-                    <small class="text-muted">تومان</small>
+                    <h3 class="text-warning"><?= fa_number(number_format((int)$metrics['platform_fee'])) ?></h3>
+                    <!-- S32-4b: برچسب ارز صریح شد — جمع‌های دوره‌ای اکنون فقط IRT
+                         هستند (getPeriodFinancialTotals با فیلتر currency). -->
+                    <small class="text-muted">تومان (IRT)</small>
                 </div>
             </div>
         </div>
@@ -66,8 +72,8 @@
                     <div class="row text-center">
                         <div class="col-md-6">
                             <h6 class="text-muted">جریان خالص</h6>
-                            <h2 class="text-<?= $metrics['net_flow'] > 0 ? 'success' : 'danger' ?>">
-                                <?= number_format((int)$metrics['net_flow']) ?> تومان
+                            <h2 class="text-<?= e($metrics['net_flow'] > 0 ? 'success' : 'danger') ?>">
+                                <?= fa_number(number_format((int)$metrics['net_flow'])) ?> تومان (IRT)
                             </h2>
                             <small class="text-muted">
                                 (واریز - برداشت)
@@ -80,7 +86,7 @@
                                 $depositAmount = $metrics['deposits']['amount'];
                                 $withdrawalAmount = $metrics['withdrawals']['amount'];
                                 $ratio = $depositAmount > 0 ? ($withdrawalAmount / $depositAmount) * 100 : 0;
-                                echo round($ratio, 1) . '%';
+                                echo e(round($ratio, 1)) . '%';
                                 ?>
                             </h2>
                             <small class="text-muted">
@@ -98,11 +104,11 @@
         <div class="col-md-12">
             <div class="card shadow-sm">
                 <div class="card-header bg-light">
-                    <h5 class="m-0">نمودار حجم تراکنش‌ها (۳۰ روز گذشته)</h5>
+                    <h5 class="m-0">نمودار حجم تراکنش‌ها (<?= e($chartLabel ?? '۳۰ روز گذشته') ?>)</h5>
                 </div>
                 <div class="card-body">
-                    <div id="transactionChart" style="height: 300px;">
-                        <canvas id="transactionVolumeChart"></canvas>
+                    <div id="transactionChart">
+                        <canvas id="transactionVolumeChart" data-chart-url="<?= url("/admin/analytics/chart-data?type=transactions") ?>"></canvas>
                     </div>
                     <small class="text-muted">داده‌های نمودار از طریق API بارگذاری می‌شود</small>
                 </div>
@@ -120,44 +126,15 @@
     </div>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    // Load chart data
-    fetch('<?= url("/admin/analytics/chart-data?type=transactions") ?>')
-        .then(response => response.json())
-        .then(data => {
-            const ctx = document.getElementById('transactionVolumeChart').getContext('2d');
-            new Chart(ctx, {
-                type: 'line',
-                data: {
-                    labels: data.data.map(item => item.date),
-                    datasets: [{
-                        label: 'واریز‌ها',
-                        data: data.data.map(item => item.deposits),
-                        borderColor: 'rgb(40, 167, 69)',
-                        backgroundColor: 'rgba(40, 167, 69, 0.1)',
-                        tension: 0.4
-                    }, {
-                        label: 'برداشت‌ها',
-                        data: data.data.map(item => item.withdrawals),
-                        borderColor: 'rgb(220, 53, 69)',
-                        backgroundColor: 'rgba(220, 53, 69, 0.1)',
-                        tension: 0.4
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        y: {
-                            beginAtZero: true
-                        }
-                    }
-                }
-            });
-        })
-        .catch(error => console.error('Error loading chart data:', error));
-});
-</script>
 
-<?php view('layouts.footer') ?>
+
+<?php
+$content = ob_get_clean();
+/* FIX-M-VIEW-CHART: analyticstransactions.js به Chart نیاز دارد (typeof Chart === 'undefined' → return)
+   ولی Chart.js هرگز لود نمی‌شد → نمودار همیشه خالی. اسکریپت محلی vendor (هم‌الگوی FIX H-25 در user/ads/show.php)
+   پیش از اسکریپت صفحه اضافه شد. */
+$scripts = ($scripts ?? '')
+    . '<script nonce="' . e(csp_nonce()) . '" src="' . e(asset('assets/vendor/chartjs/chart.umd.min.js')) . '"></script>'
+    . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/analyticstransactions.js') . '"></script>';
+include view_path('layouts.admin');
+?>

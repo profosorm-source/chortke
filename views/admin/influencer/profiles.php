@@ -1,199 +1,37 @@
-<?php $title='پروفایل‌های اینفلوئنسر'; $layout='admin'; ob_start(); ?>
-
-<div class="content-header d-flex justify-content-between align-items-center">
-  <h4 class="page-title mb-0">
-    <i class="material-icons text-primary">groups</i> پروفایل‌های اینفلوئنسر
-  </h4>
-  <div class="d-flex gap-2">
-    <a href="<?= url('/admin/influencer/verifications') ?>" class="btn btn-info btn-sm">
-      <i class="material-icons" style="font-size:15px;vertical-align:middle;">check_circle</i> درخواست‌های تایید
-    </a>
-    <a href="<?= url('/admin/influencer/orders') ?>" class="btn btn-outline-secondary btn-sm">
-      <i class="material-icons" style="font-size:15px;vertical-align:middle;">arrow_forward</i> بازگشت
-    </a>
-  </div>
-  <div class="card-body py-2">
-    <form method="GET" action="<?= url('/admin/influencer/profiles') ?>">
-      <div class="row g-2">
-        <div class="col-md-4">
-          <input type="text" name="search" class="form-control form-control-sm"
-                 placeholder="جستجو (یوزرنیم/نام)" value="<?= e($filters['search'] ?? '') ?>">
-        </div>
-        <div class="col-md-3">
-          <select name="status" class="form-select form-select-sm">
-            <option value="">همه وضعیت‌ها</option>
-            <?php foreach($statusLabels as $k => $v): ?>
-              <option value="<?= e($k) ?>" <?= ($filters['status']??'') === $k ? 'selected':'' ?>><?= e($v) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="col-md-2">
-          <button class="btn btn-primary btn-sm w-100">فیلتر</button>
-        </div>
-      </div>
-    </form>
-  </div>
+<?php
+$title = 'پروفایل‌های اینفلوئنسر';
+$activeInfluencerAdmin = 'profiles';
+$profiles = $profiles ?? [];
+$filters = $filters ?? [];
+$search = $search ?? '';
+$statusLabels = $statusLabels ?? [];
+$total = (int)($total ?? 0);
+$statusCounts = is_array($statusCounts ?? null) ? $statusCounts : [];
+$h = static fn($v): string => e((string)($v ?? ''));
+$int = static fn($v): string => function_exists('fa_number') ? fa_number((int)$v) : fa_number(number_format((int)$v));
+$money = static fn($v): string => fa_number(number_format((float)($v ?? 0)));
+$profileMeta = static fn($s): array => match((string)$s) {
+  'verified' => ['تأیید شده','ok','verified'],
+  'pending_admin_review','submitted' => ['در انتظار بررسی','warn','manage_search'],
+  'pending' => ['در انتظار مدرک','warn','hourglass_empty'],
+  'rejected' => ['رد شده','danger','cancel'],
+  'suspended' => ['تعلیق','muted','block'],
+  default => [$s ?: 'نامشخص','muted','help'],
+};
+ob_start();
+?>
+<div id="influencerRoot" class="ai-page" data-profiles-approve="<?= e(url('/admin/influencer/profiles/approve')) ?>" data-verifications-base="<?= e(url('/admin/influencer/verifications/')) ?>">
+  <section class="ai-hero"><div><div class="ai-kicker"><span class="material-icons">groups</span> مدیریت اینفلوئنسر</div><h1>پروفایل‌های اینفلوئنسر</h1><p>پیج‌ها را تأیید، رد یا تعلیق کنید. پروفایل‌های تأییدشده می‌توانند سفارش بگیرند.</p></div><a class="ai-btn primary" href="<?= e(url('/admin/influencer/verifications')) ?>"><span class="material-icons">fact_check</span> درخواست‌های تأیید</a></section>
+  <?php include view_path('admin.influencer._admin-nav'); ?>
+  <section class="ai-stats"><article class="ai-stat"><span class="material-icons">groups</span><div><small>کل پروفایل‌ها</small><strong><?= $int($total) ?></strong></div></article><article class="ai-stat"><span class="material-icons">verified</span><div><small>تأییدشده</small><strong><?= $int(($statusCounts['verified'] ?? 0)) ?></strong></div></article><article class="ai-stat"><span class="material-icons">manage_search</span><div><small>در انتظار</small><strong><?= $int(($statusCounts['pending'] ?? 0) + ($statusCounts['pending_admin_review'] ?? 0) + ($statusCounts['submitted'] ?? 0)) ?></strong></div></article><article class="ai-stat"><span class="material-icons">block</span><div><small>رد/تعلیق</small><strong><?= $int(($statusCounts['rejected'] ?? 0) + ($statusCounts['suspended'] ?? 0)) ?></strong></div></article></section>
+  <section class="ai-card ai-filter"><form method="GET" action="<?= e(url('/admin/influencer/profiles')) ?>"><input type="text" name="search" value="<?= $h($search) ?>" placeholder="جستجو نام کاربری یا نام کاربر..."><select name="status"><option value="">همه وضعیت‌ها</option><?php foreach($statusLabels as $k=>$v): ?><option value="<?= e($k) ?>" <?= ($filters['status'] ?? '')===$k?'selected':'' ?>><?= e($v) ?></option><?php endforeach; ?></select><button class="ai-btn primary" type="submit"><span class="material-icons">filter_alt</span> فیلتر</button><a class="ai-btn" href="<?= e(url('/admin/influencer/profiles')) ?>">پاک‌سازی</a></form></section>
+  <section class="ai-card"><div class="ai-card-head"><div><h2><span class="material-icons">badge</span> فهرست پروفایل‌ها</h2><p><?= $int($total) ?> رکورد</p></div></div><?php if(empty($profiles)): ?><div class="ai-empty">پروفایلی یافت نشد.</div><?php else: ?><div class="ai-table-wrap"><table class="ai-table"><thead><tr><th>#</th><th>پیج</th><th>کاربر</th><th>پلتفرم</th><th>فالوور</th><th>تعرفه استوری</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody><?php foreach($profiles as $p): $m=$profileMeta((string)$p->status); ?><tr><td>#<?= $int($p->id) ?></td><td><div class="ai-title"><strong>@<?= $h($p->username) ?></strong><small><?= $h($p->category ?? '') ?></small></div></td><td><?= $h($p->full_name ?? $p->email ?? '—') ?></td><td><?= $h($p->platform) ?></td><td><?= $int($p->follower_count ?? $p->followers_count ?? 0) ?></td><td><?= $money($p->story_price_24h ?? $p->price_story ?? 0) ?></td><td><span class="ai-badge <?= e($m[1]) ?>"><span class="material-icons"><?= e($m[2]) ?></span><?= e($m[0]) ?></span></td><td><div class="ai-actions"><?php /* 🛡️ FIX-R56-D1c (تصمیم محصولی راند ۵۶): دکمه‌ها فقط برای گذارهای مجازِ نقشهٔ TRANSITIONS — تأیید: در بررسی ادمین/تعلیق؛ رد: در انتظار/در بررسی؛ تعلیق: تأییدشده؛ بازگشایی: ردشده */ ?><?php if(in_array(($p->status ?? ''), ['pending_admin_review','suspended'], true)): ?><button class="ai-btn success" type="button" data-action="doAction" data-action-args='[<?= (int)$p->id ?>,"approve"]'>تأیید</button><?php endif; ?><?php if(in_array(($p->status ?? ''), ['pending','pending_admin_review'], true)): ?><button class="ai-btn danger" type="button" data-action="doAction" data-action-args='[<?= (int)$p->id ?>,"reject"]'>رد</button><?php endif; ?><?php if(($p->status ?? '') === 'verified'): ?><button class="ai-btn warn" type="button" data-action="doAction" data-action-args='[<?= (int)$p->id ?>,"suspend"]'>تعلیق</button><?php endif; ?><?php if(($p->status ?? '') === 'rejected'): ?><button class="ai-btn" type="button" data-action="doAction" data-action-args='[<?= (int)$p->id ?>,"reopen"]'>بازگشایی</button><?php endif; ?></div></td></tr><?php endforeach; ?></tbody></table></div><?php endif; ?></section>
+  <?php /* FIX-R15B (M#6): کنترلر $page/$pages را پاس می‌دهد ولی ویو نوار صفحه‌بندی نداشت */ ?>
+  <?php if ((int)($pages ?? 1) > 1): $totalPages = (int)($pages ?? 1); include BASE_PATH . '/views/partials/pagination.php'; endif; ?>
 </div>
-
-<!-- جدول -->
-<div class="card mt-3">
-  <div class="card-header d-flex justify-content-between">
-    <h6 class="card-title mb-0">لیست پیج‌ها</h6>
-    <span class="badge bg-info"><?= number_format($total ?? 0) ?> رکورد</span>
-  </div>
-  <div class="card-body p-0">
-    <div class="table-responsive">
-      <table class="table table-hover mb-0" style="font-size:12px;">
-        <thead class="table-light">
-          <tr>
-            <th>#</th>
-            <th style="min-width:180px;">پیج</th>
-            <th>کاربر</th>
-            <th>فالوور</th>
-            <th>تعرفه استوری</th>
-            <th>وضعیت</th>
-            <th>مدرک تایید</th>
-            <th>تاریخ</th>
-            <th style="min-width:150px;">عملیات</th>
-          </tr>
-        </thead>
-        <tbody>
-          <?php if(empty($profiles)): ?>
-            <tr><td colspan="9" class="text-center text-muted py-4">رکوردی یافت نشد.</td></tr>
-          <?php else: ?>
-          <?php foreach($profiles as $idx => $p):
-            $stMap = [
-              'pending'              => ['در انتظار کد','badge-secondary'],
-              'pending_admin_review' => ['در انتظار تایید','badge-warning'],
-              'verified'             => ['تایید شده','badge-success'],
-              'rejected'             => ['رد شده','badge-danger'],
-              'suspended'            => ['تعلیق','badge-dark'],
-            ];
-            $st = $stMap[$p->status] ?? [$p->status,'badge-secondary'];
-            $needsReview = $p->status === 'pending_admin_review';
-          ?>
-          <tr class="<?= $needsReview ? 'table-warning' : '' ?>">
-            <td class="text-muted"><?= (((int)($page??1)-1)*30) + $idx + 1 ?></td>
-            <!-- پیج -->
-            <td>
-              <div class="d-flex align-items-center gap-2">
-                <?php if(!empty($p->profile_image)): ?>
-                  <img src="<?= e($p->profile_image) ?>" class="rounded-circle"
-                       style="width:34px;height:34px;object-fit:cover;">
-                <?php else: ?>
-                  <div class="rounded-circle bg-secondary d-flex align-items-center justify-content-center text-white"
-                       style="width:34px;height:34px;font-size:13px;font-weight:bold;">
-                    <?= mb_strtoupper(mb_substr($p->username ?? 'U', 0, 1)) ?>
-                  </div>
-                <?php endif; ?>
-                <div>
-                  <div class="fw-bold">@<?= e($p->username) ?></div>
-                  <a href="<?= e($p->page_url ?? '#') ?>" target="_blank" class="text-muted"
-                     style="font-size:10px;">مشاهده پیج</a>
-                </div>
-              </div>
-            </td>
-            <td><?= e($p->full_name ?? '—') ?></td>
-            <td><?= number_format($p->follower_count ?? 0) ?></td>
-            <td class="text-success fw-bold">
-              <?= $p->story_price_24h > 0 ? number_format($p->story_price_24h) : '—' ?>
-            </td>
-            <!-- وضعیت -->
-            <td><span class="badge <?= e($st[1]) ?>"><?= e($st[0]) ?></span></td>
-            <!-- مدرک تایید -->
-            <td>
-              <?php if(!empty($p->verification_code)): ?>
-                <code style="font-size:10px;"><?= e($p->verification_code) ?></code>
-              <?php endif; ?>
-              <?php if(!empty($p->verification_post_url)): ?>
-                <div>
-                  <a href="<?= e($p->verification_post_url) ?>" target="_blank"
-                     class="btn btn-outline-info btn-sm py-0 mt-1" style="font-size:10px;">
-                    <i class="material-icons" style="font-size:11px;vertical-align:middle;">link</i>
-                    پست تایید
-                  </a>
-                </div>
-              <?php else: ?>
-                <span class="text-muted small">—</span>
-              <?php endif; ?>
-            </td>
-            <td style="font-size:10px;"><?= e(substr($p->created_at ?? '', 0, 10)) ?></td>
-            <!-- عملیات -->
-            <td>
-              <div class="d-flex gap-1 flex-wrap">
-                <?php if($needsReview || $p->status === 'pending'): ?>
-                  <button class="btn btn-success btn-sm py-0 px-1" title="تایید"
-                          onclick="doAction(<?= (int)$p->id ?>, 'approve')">
-                    <i class="material-icons" style="font-size:14px;">check</i>
-                  </button>
-                  <button class="btn btn-danger btn-sm py-0 px-1" title="رد"
-                          onclick="doAction(<?= (int)$p->id ?>, 'reject')">
-                    <i class="material-icons" style="font-size:14px;">close</i>
-                  </button>
-                <?php endif; ?>
-                <?php if($p->status === 'verified'): ?>
-                  <button class="btn btn-dark btn-sm py-0 px-1" title="تعلیق"
-                          onclick="doAction(<?= (int)$p->id ?>, 'suspend')">
-                    <i class="material-icons" style="font-size:14px;">block</i>
-                  </button>
-                <?php endif; ?>
-                <?php if($p->status === 'suspended'): ?>
-                  <button class="btn btn-success btn-sm py-0 px-1" title="رفع تعلیق"
-                          onclick="doAction(<?= (int)$p->id ?>, 'approve')">
-                    <i class="material-icons" style="font-size:14px;">lock_open</i>
-                  </button>
-                <?php endif; ?>
-              </div>
-            </td>
-          </tr>
-          <?php endforeach; ?>
-          <?php endif; ?>
-        </tbody>
-      </table>
-    </div>
-  </div>
-  <?php if(($pages??1) > 1): ?>
-  <div class="card-footer">
-    <nav><ul class="pagination pagination-sm mb-0">
-      <?php for($i=1;$i<=($pages??1);$i++): ?>
-        <li class="page-item <?= $i===($page??1)?'active':'' ?>">
-          <a class="page-link"
-             href="?page=<?= $i ?>&status=<?= e($filters['status']??'') ?>&search=<?= e($filters['search']??'') ?>">
-            <?= $i ?>
-          </a>
-        </li>
-      <?php endfor; ?>
-    </ul></nav>
-  </div>
-  <?php endif; ?>
-</div>
-
-<script>
-function doAction(id, decision) {
-  let msg = '';
-  if (decision === 'approve')  msg = 'آیا این پیج را تایید می‌کنید؟';
-  if (decision === 'reject')   msg = 'دلیل رد پیج را وارد کنید:';
-  if (decision === 'suspend')  msg = 'دلیل تعلیق را وارد کنید:';
-
-  let reason = null;
-  if (decision === 'reject' || decision === 'suspend') {
-    reason = prompt(msg);
-    if (reason === null) return;
-  } else {
-    if (!confirm(msg)) return;
-  }
-
-  fetch('<?= url('/admin/influencer/profiles/approve') ?>', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json','X-CSRF-TOKEN':'<?= csrf_token() ?>'},
-    body: JSON.stringify({profile_id: id, decision, reason})
-  })
-  .then(r => r.json())
-  .then(d => {
-    if (d.success) location.reload();
-    else alert(d.message || 'خطا');
-  });
-}
-</script>
-
-<?php $content=ob_get_clean(); include view_path('layouts.'.$layout); ?>
+<?php
+$content = ob_get_clean();
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/admininfluencer.css') . '">';
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/influencer.js') . '"></script>';
+include view_path('layouts.admin');
+?>

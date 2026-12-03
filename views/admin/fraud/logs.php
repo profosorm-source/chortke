@@ -1,5 +1,5 @@
 <?php
-$pageTitle = 'لاگ‌های تقلب';
+$title = 'لاگ‌های تقلب';
 ob_start();
 ?>
 
@@ -31,10 +31,10 @@ ob_start();
                             <tr>
                                 <td>
                                     <?php if ($log->user_id): ?>
-                                        <a href="<?= url("/admin/users/show/{$log->user_id}") ?>">
+                                        <a href="<?= url("/admin/users/{$log->user_id}/edit") /* FIX-R11-1: /admin/users/show/{id} روتی نداشت (404) — صفحهٔ واقعی جزئیات کاربر edit است */ ?>">
                                             <?= e($log->full_name ?? 'کاربر #' . $log->user_id) ?>
                                         </a>
-                                        <br><small class="text-muted"><?= e($log->email) ?></small>
+                                        <br><small class="text-muted"><?= e($log->email ?? '') ?></small>
                                     <?php else: ?>
                                         <span class="text-muted">-</span>
                                     <?php endif; ?>
@@ -52,7 +52,8 @@ ob_start();
                                 </td>
                                 <td>
                                     <?php if ($log->details): ?>
-                                        <button class="btn btn-sm btn-link" data-toggle="modal" data-target="#detailsModal<?= $log->id ?>">
+                                        <?php /* FIX-R15B (Low-28): BS4 data-toggle/data-target در BS5 کار نمی‌کند → data-bs-* */ ?>
+                                        <button class="btn btn-sm btn-link" data-bs-toggle="modal" data-bs-target="#detailsModal<?= $log->id ?>">
                                             مشاهده
                                         </button>
                                         <!-- Modal -->
@@ -61,10 +62,10 @@ ob_start();
                                                 <div class="modal-content">
                                                     <div class="modal-header">
                                                         <h5 class="modal-title">جزئیات</h5>
-                                                        <button type="button" class="close" data-dismiss="modal">&times;</button>
+                                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="بستن"></button>
                                                     </div>
                                                     <div class="modal-body">
-                                                        <pre style="max-height: 400px; overflow-y: auto;"><?= e(json_encode(json_decode($log->details), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) ?></pre>
+                                                        <pre ><?= e(json_encode(json_decode($log->details), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) ?></pre>
                                                     </div>
                                                 </div>
                                             </div>
@@ -95,7 +96,7 @@ ob_start();
                                         <span class="text-muted">-</span>
                                     <?php endif; ?>
                                 </td>
-                                <td><small><?= to_jalali($log->created_at) ?></small></td>
+                                <td><small><?= to_jalali($log->created_at, 'Y/m/d H:i:s') ?></small></td>
                             </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>
@@ -103,16 +104,13 @@ ob_start();
                 </table>
             </div>
 
-            <?php if ($totalPages > 1): ?>
-                <nav class="mt-3">
-                    <ul class="pagination justify-content-center">
-                        <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                            <li class="page-item <?= $i == $page ? 'active' : '' ?>">
-                                <a class="page-link" href="?page=<?= $i ?>"><?= $i ?></a>
-                            </li>
-                        <?php endfor; ?>
-                    </ul>
-                </nav>
+            <?php
+            /* FIX-R28C: pager دست‌ساز (حلقهٔ for، href «?page=N») حذف شد → partial مشترک
+               (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی). URL مثل قبل = مسیر جاری + فقط page
+               (کنترلر جز page پارامتر GET دیگری نمی‌خواند → fallback $_GET خود partial). */
+            $totalPages = (int)($totalPages ?? 1);
+            if ($totalPages > 1): ?>
+                <?php include view_path('partials.pagination'); ?>
             <?php endif; ?>
         </div>
     </div>
@@ -120,5 +118,5 @@ ob_start();
 
 <?php
 $content = ob_get_clean();
-require_once view_path('layouts.admin');
+include view_path('layouts.admin');
 ?>

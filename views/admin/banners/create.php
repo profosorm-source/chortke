@@ -1,16 +1,17 @@
 <?php
-$pageTitle = 'افزودن بنر';
-include __DIR__ . '/../../partials/admin/header.php';
+$title = 'افزودن بنر';
+ob_start();
 ?>
 
 <div class="admin-content">
     <div class="page-header">
         <h1>افزودن بنر جدید</h1>
-        <a href="/admin/banners" class="btn btn-secondary">بازگشت</a>
+        <a href="<?= url('/admin/banners') ?>" class="btn btn-secondary">بازگشت</a>
     </div>
 
     <div class="form-container">
-        <form method="POST" action="/admin/banners/store" enctype="multipart/form-data">
+        <form method="POST" action="<?= url('/admin/banners/store') ?>" enctype="multipart/form-data">
+            <?= csrf_field() ?>
             <div class="form-group">
                 <label>عنوان *</label>
                 <input type="text" name="title" required class="form-control">
@@ -19,7 +20,7 @@ include __DIR__ . '/../../partials/admin/header.php';
             <div class="form-row">
                 <div class="form-group">
                     <label>نوع بنر *</label>
-                    <select name="banner_type" class="form-control" onchange="toggleCategory(this.value)">
+                    <select name="banner_type" class="form-control" data-change="toggleCategory" data-pass-value>
                         <option value="system">سیستمی</option>
                         <option value="startup">استارتاپی</option>
                         <option value="user">کاربری</option>
@@ -27,7 +28,7 @@ include __DIR__ . '/../../partials/admin/header.php';
                     </select>
                 </div>
 
-                <div class="form-group" id="categoryGroup" style="display:none;">
+                <div class="form-group" id="categoryGroup">
                     <label>دسته‌بندی</label>
                     <select name="category" class="form-control">
                         <option value="">انتخاب کنید</option>
@@ -42,7 +43,8 @@ include __DIR__ . '/../../partials/admin/header.php';
                 <label>جایگاه *</label>
                 <select name="placement" required class="form-control">
                     <?php foreach ($placements as $p): ?>
-                        <option value="<?= $p->slug ?>"><?= e($p->title) ?></option>
+                        <!-- FIX-T6: جدول ستون title ندارد (name دارد) — قبلاً لیبل خالی رندر می‌شد -->
+                        <option value="<?= e($p->slug) ?>"><?= e($p->name ?? $p->slug) ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -92,6 +94,8 @@ include __DIR__ . '/../../partials/admin/header.php';
 
             <div class="form-group">
                 <label class="checkbox-label">
+                    <!-- FIX-M-VIEW-CKBOX: hidden-0 تا امکان ساخت بنر غیرفعال هم وجود داشته باشد -->
+                    <input type="hidden" name="is_active" value="0">
                     <input type="checkbox" name="is_active" value="1" checked>
                     فعال
                 </label>
@@ -99,27 +103,20 @@ include __DIR__ . '/../../partials/admin/header.php';
 
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary">ذخیره</button>
-                <a href="/admin/banners" class="btn btn-secondary">انصراف</a>
+                <a href="<?= url('/admin/banners') ?>" class="btn btn-secondary">انصراف</a>
             </div>
         </form>
     </div>
 </div>
 
-<script>
-function toggleCategory(type) {
-    document.getElementById('categoryGroup').style.display = 
-        (type === 'startup' || type === 'user') ? 'block' : 'none';
-}
-</script>
 
-<style>
-.form-container{background:#fff;padding:30px;border-radius:8px;max-width:800px;margin:0 auto}
-.form-group{margin-bottom:20px}
-.form-group label{display:block;margin-bottom:8px;font-weight:500}
-.form-control{width:100%;padding:10px;border:1px solid #ddd;border-radius:4px;font-size:14px}
-.form-row{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-.form-actions{display:flex;gap:10px;margin-top:30px}
-.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer}
-</style>
 
-<?php include __DIR__ . '/../../partials/admin/footer.php'; ?>
+
+
+<?php
+$styles = '<link rel="stylesheet" href="' . asset('assets/css/views/adminbannerscreate.css') . '">';
+$content = ob_get_clean();
+$scripts = '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/bannerscreate.js') . '"></script>';
+include view_path('layouts.admin');
+?>
+

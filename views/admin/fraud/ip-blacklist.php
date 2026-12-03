@@ -1,18 +1,28 @@
 <?php
-$pageTitle = 'مدیریت IP های مسدود';
+$title = 'مدیریت IP های مسدود';
 ob_start();
 ?>
 
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h4>مدیریت IP های مسدود</h4>
-        <button class="btn btn-primary" data-toggle="modal" data-target="#addIPModal">
+        <?php if (admin_can('fraud.manage')): ?>
+        <?php /* FIX-R15B (Low-28): BS4 data-toggle/data-target در BS5 کار نمی‌کند → data-bs-* */ ?>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addIPModal">
             <i class="material-icons">add</i> افزودن IP
         </button>
+        <?php endif; ?>
     </div>
 
-    <?php if (app()->session->getFlash('success')): ?>
-        <div class="alert alert-success"><?= app()->session->getFlash('success') ?></div>
+    <?php
+    // FIX-R61-A5-7 (اصلاح رفع R60): تابع view() فلش‌ها را پیش از اجرای ویو
+    // extract می‌کند (view_helper.php:30) — getFlash داخل ویو همیشه null بود و
+    // رفع R60 بی‌اثر ماند. الگوی کانونی کدبیس (FIX-M-VIEW-FLASH در roles/levels):
+    // مصرفِ متغیرِ از-پیش-آمادهٔ $flashSuccess. !empty برای رندر خارج از helper
+    // هم بی‌هشدار است.
+    ?>
+    <?php if (!empty($flashSuccess)): ?>
+        <div class="alert alert-success"><?= e($flashSuccess) ?></div>
     <?php endif; ?>
 
     <div class="card">
@@ -56,19 +66,31 @@ ob_start();
                                 </td>
                                 <td>
                                     <?php if ($ip->expires_at): ?>
-                                        <small><?= to_jalali($ip->expires_at) ?></small>
+                                        <?php
+                                        // 🛡️ FIX-R62-D6ب: هم‌الگوی device-blacklist — وضعیت انقضا برای ادمین
+                                        $expiryState = \App\Services\AntiFraud\FraudManagementService::blacklistExpiryState(str_value($ip->expires_at));
+                                        ?>
+                                        <?php if ($expiryState === 'expired'): ?>
+                                            <span class="badge badge-secondary">منقضی — غیرفعال</span>
+                                            <small class="text-muted"><?= to_jalali($ip->expires_at) ?></small>
+                                        <?php else: ?>
+                                            <small><?= to_jalali($ip->expires_at) ?></small>
+                                        <?php endif; ?>
                                     <?php else: ?>
                                         <span class="badge badge-danger">دائمی</span>
                                     <?php endif; ?>
                                 </td>
                                 <td><small><?= to_jalali($ip->created_at) ?></small></td>
                                 <td>
-                                    <form method="POST" action="<?= url('/admin/fraud/ip-unblock') ?>" style="display:inline;">
+                                    <?php if (admin_can('fraud.manage')): ?>
+                                    <form method="POST" action="<?= url('/admin/fraud/ip-unblock') ?>">
+            <?= csrf_field() ?>
                                         <input type="hidden" name="id" value="<?= e($ip->id) ?>">
-                                        <button type="submit" class="btn btn-sm btn-success" onclick="return confirm('آیا مطمئن هستید؟')">
+                                        <button type="submit" class="btn btn-sm btn-success" data-confirm="آیا مطمئن هستید؟">
                                             رفع مسدودیت
                                         </button>
                                     </form>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                             <?php endforeach; ?>
@@ -81,26 +103,28 @@ ob_start();
 </div>
 
 <!-- Modal افزودن IP -->
+<?php if (admin_can('fraud.manage')): ?>
 <div class="modal fade" id="addIPModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
             <form method="POST" action="<?= url('/admin/fraud/ip-block') ?>">
+            <?= csrf_field() ?>
                 <div class="modal-header">
                     <h5 class="modal-title">افزودن IP به لیست سیاه</h5>
-                    <button type="button" class="close" data-dismiss="modal">&times;</button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="بستن"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="form-group">
-                        <label>IP Address *</label>
+                    <div class="mb-3">
+                        <label class="form-label">IP Address *</label>
                         <input type="text" name="ip" class="form-control" placeholder="192.168.1.1" required>
                     </div>
-                    <div class="form-group">
-                        <label>دلیل</label>
+                    <div class="mb-3">
+                        <label class="form-label">دلیل</label>
                         <textarea name="reason" class="form-control" rows="3" placeholder="دلیل مسدودسازی..."></textarea>
                     </div>
-                    <div class="form-group">
-                        <label>مدت مسدودیت</label>
-                        <select name="duration" class="form-control">
+                    <div class="mb-3">
+                        <label class="form-label">مدت مسدودیت</label>
+                        <select name="duration" class="form-select">
                             <option value="">دائمی</option>
                             <option value="3600">1 ساعت</option>
                             <option value="86400">1 روز</option>
@@ -110,15 +134,16 @@ ob_start();
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-dismiss="modal">انصراف</button>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">انصراف</button>
                     <button type="submit" class="btn btn-danger">مسدود کن</button>
                 </div>
             </form>
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <?php
 $content = ob_get_clean();
-require_once view_path('layouts.admin');
+include view_path('layouts.admin');
 ?>

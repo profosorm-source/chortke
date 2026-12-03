@@ -1,4 +1,6 @@
-<?php $title = 'اعمال سود/ضرر هفتگی'; $layout = 'admin'; ob_start(); ?>
+<?php $title = 'اعمال سود/ضرر هفتگی';  ob_start(); ?>
+<div id="investmentRoot" data-base="<?= url('/admin/investment') ?>" data-withdrawals-base="<?= url('/admin/investment/withdrawals') ?>" data-apply-url="<?= url('/admin/investment/apply-profit') ?>" data-trades-base="<?= url('/admin/investment/trades') ?>" data-trades-store="<?= url('/admin/investment/trades/store') ?>" data-trades-list="<?= url('/admin/investment/trades') ?>"></div>
+
 
 <div class="content-header">
     <h4><i class="material-icons">calculate</i> اعمال سود/ضرر هفتگی</h4>
@@ -16,6 +18,7 @@
     <div class="card-header"><h5>تنظیمات هفتگی</h5></div>
     <div class="card-body">
         <form id="applyForm">
+  <input type="hidden" name="_csrf_token" value="<?= csrf_token() ?>">
             <div class="form-row">
                 <div class="form-group col-md-4">
                     <label>ترید مرجع <span class="text-danger">*</span></label>
@@ -54,42 +57,7 @@
     </div>
 </div>
 
-<script>
-document.getElementById('applyForm').addEventListener('submit', function(e) {
-    e.preventDefault();
 
-    Swal.fire({
-        title: 'تأیید نهایی',
-        text: 'آیا مطمئنید؟ این عملیات بر تمام سرمایه‌گذاری‌های فعال اعمال خواهد شد.',
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: 'بله، اعمال کن',
-        cancelButtonText: 'انصراف',
-        confirmButtonColor: '#f44336'
-    }).then(result => {
-        if (result.isConfirmed) {
-            const btn = document.getElementById('submitBtn');
-            btn.disabled = true;
 
-            const fd = new FormData(document.getElementById('applyForm'));
-            const data = {};
-            fd.forEach((v, k) => data[k] = v);
-
-            fetch('<?= url('/admin/investment/apply-profit') ?>', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '<?= csrf_token() ?>' },
-                body: JSON.stringify(data)
-            }).then(r => r.json()).then(res => {
-                if (res.success) {
-                    Swal.fire('موفق!', res.message, 'success');
-                } else {
-                    notyf.error(res.message);
-                }
-                btn.disabled = false;
-            }).catch(() => { notyf.error('خطا'); btn.disabled = false; });
-        }
-    });
-});
-</script>
-
-<?php $content = ob_get_clean(); include view_path('layouts.' . $layout); ?>
+<?php $content = ob_get_clean(); $scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/investment.js') . '"></script>';
+include view_path('layouts.admin'); ?>

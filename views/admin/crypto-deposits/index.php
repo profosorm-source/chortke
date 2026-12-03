@@ -6,10 +6,10 @@ $totalPages = $totalPages ?? 1;
 $total = $total ?? 0;
 $status = $status ?? '';
 $network = $network ?? '';
-$layout = 'admin';
+
 ob_start();
 ?>
-<link rel="stylesheet" href="<?= asset('assets/css/views/admin-crypto-deposits.css') ?>">
+<div id="depositsRoot" data-base="<?= url('/admin/crypto-deposits') ?>" data-verify-url="<?= url('/admin/crypto-deposits/verify') ?>" data-reject-url="<?= url('/admin/crypto-deposits/reject') ?>"></div>
 
 
 <div class="main-content">
@@ -19,7 +19,7 @@ ob_start();
         <div class="header-stats">
             <div class="stat-badge pending">
                 <i class="material-icons">schedule</i>
-                <span><?= to_jalali($total, '', true) ?> نیازمند بررسی</span>
+                <span><?= fa_number((string)$total) /* FIX-M-VIEW-JALALI: to_jalali روی عدد → خالی/1970؛ شمارنده با fa_number */ ?> نیازمند بررسی</span>
             </div>
         </div>
     </div>
@@ -30,7 +30,10 @@ ob_start();
             <div class="filter-group">
                 <label>وضعیت:</label>
                 <select name="status" class="form-control">
-                    <option value="">همه</option>
+                    <!-- FIX-X72: گزینهٔ پیش‌فرض واقعاً «نیازمند بررسی» است (صف manual review)؛
+                         «همه» اکنون مقدار all دارد تا همهٔ واریزی‌ها را بدون فیلتر نشان دهد. -->
+                    <option value="all" <?= ($status === null && $network === null) ? '' : ($status === 'all' ? 'selected' : '') ?>>همه</option>
+                    <option value="" <?= ($status === null && $network === null) ? 'selected' : '' ?>>نیازمند بررسی (پیش‌فرض)</option>
                     <option value="manual_review" <?= $status === 'manual_review' ? 'selected' : '' ?>>بررسی دستی</option>
                     <option value="pending" <?= $status === 'pending' ? 'selected' : '' ?>>در انتظار</option>
                     <option value="auto_verified" <?= $status === 'auto_verified' ? 'selected' : '' ?>>تأیید خودکار</option>
@@ -96,7 +99,7 @@ ob_start();
                         </td>
                         <td>
                             <span class="amount-badge crypto">
-                                <?= number_format($deposit->amount, 4) ?> USDT
+                                <?= fa_number(number_format($deposit->amount, 4)) ?> USDT
                             </span>
                         </td>
                         <td>
@@ -106,20 +109,30 @@ ob_start();
                         </td>
                         <td>
                             <div class="tx-hash-container">
+                                <!-- 🛡️ FIX-S21-1: خروجی داخل code بدون e() بود؛ ورودی tx_hash با regex charset-constraint
+                                     نوشته می‌شود (هگز/Base58/Base64 — بدون <>) ولی عبارت‌سازی امن باید محلی باشد نه اتکا به
+                                     صحت‌سنجیِ دورنویسنده — e() روی رشتهٔ هگز عیناً همان خروجی را می‌دهد (صفر تغییر نمایش). -->
                                 <code class="tx-hash" title="<?= e($deposit->tx_hash) ?>">
-                                    <?= substr($deposit->tx_hash, 0, 8) ?>...<?= substr($deposit->tx_hash, -6) ?>
+                                    <?= e(substr($deposit->tx_hash, 0, 8)) ?>...<?= e(substr($deposit->tx_hash, -6)) ?>
                                 </code>
-                                <button class="copy-btn-small" onclick="copyToClipboard('<?= e($deposit->tx_hash) ?>')" title="کپی">
+                                <button class="copy-btn-small" data-click="copyToClipboard" data-args="<?= e($deposit->tx_hash) ?>" title="کپی">
                                     <i class="material-icons">content_copy</i>
                                 </button>
                                 <?php
-                                $explorerUrl = $deposit->network === 'trc20'
-                                    ? "https://tronscan.org/#/transaction/{$deposit->tx_hash}"
-                                    : "https://bscscan.com/tx/{$deposit->tx_hash}";
+                                $baseExplorer = match (strtoupper((string)$deposit->network)) {
+                                    'TRC20' => 'https://tronscan.org/#/transaction/',
+                                    'BNB20' => 'https://bscscan.com/tx/',
+                                    'TON'   => 'https://tonscan.org/tx/',
+                                    'SOL'   => 'https://explorer.solana.com/tx/',
+                                    default => null,
+                                };
+                                $explorerUrl = $baseExplorer ? $baseExplorer . rawurlencode((string)$deposit->tx_hash) : null;
                                 ?>
-                                <a href="<?= e($explorerUrl) ?>" target="_blank" class="explorer-btn-small" title="مشاهده در Explorer">
+                                <?php if ($explorerUrl): ?>
+                                <a href="<?= e($explorerUrl) ?>" target="_blank" rel="noopener noreferrer" class="explorer-btn-small" title="مشاهده در Explorer">
                                     <i class="material-icons">open_in_new</i>
                                 </a>
+                                <?php endif; ?>
                             </div>
                         </td>
                         <td>
@@ -128,7 +141,7 @@ ob_start();
                         </td>
                         <td>
                             <span class="attempts-badge">
-                                <?= to_jalali($deposit->verification_attempts, '', true) ?> / 3
+                                <?= fa_number((string)(int)$deposit->verification_attempts) /* FIX-M-VIEW-JALALI: عدد تلاش، نه تاریخ */ ?> / 3
                             </span>
                         </td>
                         <td>
@@ -154,12 +167,12 @@ ob_start();
                                 </a>
                                 <?php if ($deposit->verification_status === 'manual_review' || $deposit->verification_status === 'pending'): ?>
                                 <button class="btn-icon success" 
-                                        onclick="verifyDeposit(<?= e($deposit->id) ?>)" 
+                                        data-click="verifyDeposit" data-args="<?= e($deposit->id) ?>" 
                                         title="تأیید">
                                     <i class="material-icons">check_circle</i>
                                 </button>
                                 <button class="btn-icon danger" 
-                                        onclick="showRejectModal(<?= e($deposit->id) ?>)" 
+                                        data-click="showRejectModal" data-args="<?= e($deposit->id) ?>" 
                                         title="رد">
                                     <i class="material-icons">cancel</i>
                                 </button>
@@ -172,35 +185,19 @@ ob_start();
             </table>
         </div>
 
-        <!-- Pagination -->
-        <?php if ($totalPages > 1): ?>
-        <div class="pagination">
-            <?php 
-            $queryParams = [];
-            if ($status) $queryParams[] = 'status=' . $status;
-            if ($network) $queryParams[] = 'network=' . $network;
-            $queryString = !empty($queryParams) ? '&' . implode('&', $queryParams) : '';
-            ?>
-            
-            <?php if ($currentPage > 1): ?>
-            <a href="?page=<?= $currentPage - 1 ?><?= e($queryString) ?>" class="page-link">
-                <i class="material-icons">chevron_right</i>
-            </a>
-            <?php endif; ?>
-
-            <?php for ($i = max(1, $currentPage - 2); $i <= min($totalPages, $currentPage + 2); $i++): ?>
-            <a href="?page=<?= e($i) ?><?= e($queryString) ?>" 
-               class="page-link <?= $i === $currentPage ? 'active' : '' ?>">
-                <?= to_jalali($i, '', true) ?>
-            </a>
-            <?php endfor; ?>
-
-            <?php if ($currentPage < $totalPages): ?>
-            <a href="?page=<?= $currentPage + 1 ?><?= e($queryString) ?>" class="page-link">
-                <i class="material-icons">chevron_left</i>
-            </a>
-            <?php endif; ?>
-        </div>
+        <!-- Pagination — FIX-R28B: pager دست‌ساز div.pagination (پنجرهٔ ±۲، صف‌سازی دستی status/network
+             بعد از page با چسباندن خام رشته) حذف شد → partial مشترک (پنجرهٔ ±۳ + اول/آخر + ارقام فارسی).
+             همان منطق قدیمی «فقط مقدار truthy» (if ($status)) با array_filter بازسازی شد؛ مقادیر حالا با
+             http_build_query (query-encoded) در $pageUrl کلوژر می‌روند — هم‌قرارداد RAW خروجی partial. -->
+        <?php
+        $totalPages = (int)($totalPages ?? 1);
+        if ($totalPages > 1):
+            $pgFilters = array_filter(['status' => $status ?? null, 'network' => $network ?? null]);
+            $pageUrl   = static function (int $i) use ($pgFilters): string {
+                return url('/admin/crypto-deposits') . '?' . http_build_query(array_merge($pgFilters, ['page' => $i]));
+            };
+        ?>
+        <?php include view_path('partials.pagination'); ?>
         <?php endif; ?>
         <?php endif; ?>
     </div>
@@ -211,7 +208,7 @@ ob_start();
     <div class="modal-content">
         <div class="modal-header">
             <h3>رد واریز USDT</h3>
-            <button class="modal-close" onclick="closeRejectModal()">
+            <button class="modal-close" data-click="closeRejectModal">
                 <i class="material-icons">close</i>
             </button>
         </div>
@@ -233,23 +230,23 @@ ob_start();
 
                 <div class="common-reasons">
                     <strong>دلایل متداول:</strong>
-                    <button type="button" class="reason-btn" onclick="setReason('هش تراکنش در Blockchain یافت نشد')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="هش تراکنش در Blockchain یافت نشد">
                         هش نامعتبر
                     </button>
-                    <button type="button" class="reason-btn" onclick="setReason('مبلغ تراکنش با مبلغ اعلام شده مطابقت ندارد')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="مبلغ تراکنش با مبلغ اعلام شده مطابقت ندارد">
                         عدم تطابق مبلغ
                     </button>
-                    <button type="button" class="reason-btn" onclick="setReason('آدرس کیف پول مقصد صحیح نیست')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="آدرس کیف پول مقصد صحیح نیست">
                         آدرس نادرست
                     </button>
-                    <button type="button" class="reason-btn" onclick="setReason('شبکه انتقال با شبکه اعلام شده مطابقت ندارد')">
+                    <button type="button" class="reason-btn" data-click="setReason" data-args="شبکه انتقال با شبکه اعلام شده مطابقت ندارد">
                         شبکه نادرست
                     </button>
                 </div>
             </div>
 
             <div class="modal-footer">
-                <button type="button" class="btn btn-outline" onclick="closeRejectModal()">انصراف</button>
+                <button type="button" class="btn btn-outline" data-click="closeRejectModal">انصراف</button>
                 <button type="submit" class="btn btn-danger">
                     <i class="material-icons">cancel</i>
                     رد واریز
@@ -259,100 +256,10 @@ ob_start();
     </div>
 </div>
 
-<script>
-function copyToClipboard(text) {
-    navigator.clipboard.writeText(text).then(() => {
-        notyf.success('کپی شد!');
-    }).catch(() => {
-        notyf.error('خطا در کپی کردن');
-    });
-}
 
-function verifyDeposit(depositId) {
-    Swal.fire({
-        title: 'تأیید واریز USDT',
-        html: `
-            <p>آیا از تأیید این واریز اطمینان دارید؟</p>
-            <div style="margin-top: 15px; padding: 15px; background: #fff3e0; border-radius: 8px; text-align: right;">
-                <strong style="color: #f57c00;">توجه:</strong>
-                <p style="margin: 5px 0 0 0; font-size: 13px; color: #666;">
-                    لطفاً قبل از تأیید، تراکنش را در Blockchain بررسی کنید.
-                    پس از تأیید، مبلغ به کیف پول کاربر افزوده می‌شود.
-                </p>
-            </div>
-        `,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonColor: '#4caf50',
-        cancelButtonColor: '#999',
-        confirmButtonText: 'بله، تأیید شود',
-        cancelButtonText: 'انصراف'
-    }).then((result) => {
-        if (result.isConfirmed) {
-            const formData = new FormData();
-            formData.append('deposit_id', depositId);
-            formData.append('<?= csrf_token() ?>', '<?= csrf_token() ?>');
-
-            fetch('<?= url('/admin/crypto-deposits/verify') ?>', {
-                method: 'POST',
-                body: formData
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    notyf.success(data.message);
-                    setTimeout(() => location.reload(), 1500);
-                } else {
-                    notyf.error(data.message);
-                }
-            })
-            .catch(err => {
-                notyf.error('خطا در ارتباط با سرور');
-            });
-        }
-    });
-}
-
-function showRejectModal(depositId) {
-    document.getElementById('reject_deposit_id').value = depositId;
-    document.getElementById('rejection_reason').value = '';
-    document.getElementById('rejectModal').classList.add('show');
-}
-
-function closeRejectModal() {
-    document.getElementById('rejectModal').classList.remove('show');
-}
-
-function setReason(reason) {
-    document.getElementById('rejection_reason').value = reason;
-}
-
-document.getElementById('rejectForm').addEventListener('submit', function(e) {
-    e.preventDefault();
-    
-    const formData = new FormData(this);
-    
-    fetch('<?= url('/admin/crypto-deposits/reject') ?>', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            closeRejectModal();
-            notyf.success(data.message);
-            setTimeout(() => location.reload(), 1000);
-        } else {
-            notyf.error(data.message);
-        }
-    })
-    .catch(err => {
-        notyf.error('خطا در ارتباط با سرور');
-    });
-});
-</script>
 
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/deposits.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

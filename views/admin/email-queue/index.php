@@ -1,29 +1,31 @@
 <?php
-// views/admin/email-queue/index.php
 /** @var array $emails لیست ایمیل‌ها */
 /** @var array $stats آمار */
 /** @var int $total */
 /** @var int $page */
 /** @var int $totalPages */
 $title = 'صف ایمیل';
-// مقادیر filter — از Controller inject می‌شوند؛ fallback امن از superglobal
-$filterStatus = $filterStatus ?? e($_GET['status'] ?? '', ENT_QUOTES, 'UTF-8');
-$filterSearch = $filterSearch ?? e($_GET['search'] ?? '', ENT_QUOTES, 'UTF-8');
-include BASE_PATH . '/views/layouts/admin.php';
+// مقادیر filter — fallback امن از superglobal (منطبق بر نام فیلدهای فرم)
+$filterStatus = $_GET['status'] ?? '';
+$filterSearch = $search ?? ($_GET['search'] ?? '');
+ob_start();
 ?>
 
+
+<!-- 🛡️ FIX-ADMIN-PAGE-JS-DATA: بوت‌استرپ JSON برای JS صفحه (استخراج‌شده CSP) -->
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="email-queue-index-data"><?= json_encode([csrf_token(), url('/admin/email-queue/process'), url('/admin/email-queue/retry-failed'), url('/admin/email-queue')], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <div class="main-content">
 <div class="container-fluid py-4">
 
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h4 class="mb-0">📧 مدیریت صف ایمیل</h4>
         <div class="d-flex gap-2">
-            <button class="btn btn-primary btn-sm" onclick="processQueue()">
-                <span class="material-icons align-middle" style="font-size:18px">send</span>
+            <button class="btn btn-primary btn-sm" data-click="processQueue">
+                <span class="material-icons align-middle">send</span>
                 پردازش صف
             </button>
-            <button class="btn btn-outline-danger btn-sm" onclick="retryFailed()">
-                <span class="material-icons align-middle" style="font-size:18px">replay</span>
+            <button class="btn btn-outline-danger btn-sm" data-click="retryFailed">
+                <span class="material-icons align-middle">replay</span>
                 تلاش مجدد ناموفق‌ها
             </button>
         </div>
@@ -45,7 +47,7 @@ include BASE_PATH . '/views/layouts/admin.php';
             <div class="card border-0 shadow-sm">
                 <div class="card-body text-center py-3">
                     <span class="material-icons text-<?= e($color) ?> fs-3"><?= e($icon) ?></span>
-                    <h4 class="mb-0 mt-1"><?= number_format($val) ?></h4>
+                    <h4 class="mb-0 mt-1"><?= fa_number(number_format($val)) ?></h4>
                     <small class="text-muted"><?= e($label) ?></small>
                 </div>
             </div>
@@ -57,16 +59,14 @@ include BASE_PATH . '/views/layouts/admin.php';
     <div class="card border-0 shadow-sm mb-3">
         <div class="card-body py-2">
             <form method="GET" class="d-flex gap-2 flex-wrap align-items-center">
-                <select name="status" class="form-select form-select-sm" style="width:auto">
+                <select name="status" class="form-select form-select-sm">
                     <option value="">همه وضعیت‌ها</option>
                     <option value="pending"  <?= $filterStatus==='pending'  ? 'selected':'' ?>>در انتظار</option>
                     <option value="sending"  <?= $filterStatus==='sending'  ? 'selected':'' ?>>در حال ارسال</option>
                     <option value="sent"     <?= $filterStatus==='sent'     ? 'selected':'' ?>>ارسال شده</option>
                     <option value="failed"   <?= $filterStatus==='failed'   ? 'selected':'' ?>>ناموفق</option>
                 </select>
-                <input type="text" name="search" class="form-control form-control-sm"
-                       placeholder="جستجو ایمیل یا موضوع..." value="<?= e($filterSearch) ?>"
-                       style="width:220px">
+                <input type="text" name="search" class="form-control form-control-sm" placeholder="جستجو ایمیل یا موضوع..." value="<?= e($filterSearch) ?>">
                 <button class="btn btn-secondary btn-sm" type="submit">فیلتر</button>
                 <a href="<?= url('/admin/email-queue') ?>" class="btn btn-outline-secondary btn-sm">پاک‌سازی</a>
             </form>
@@ -95,19 +95,26 @@ include BASE_PATH . '/views/layouts/admin.php';
                         <?php if (empty($emails)): ?>
                             <tr><td colspan="9" class="text-center py-4 text-muted">موردی یافت نشد</td></tr>
                         <?php else: ?>
-                        <?php foreach ($emails as $email): $email = (object)$email; ?>
+                        <?php foreach ($emails as $email): ?>
                         <tr>
                             <td class="text-muted"><?= (int)$email->id ?></td>
                             <td>
-                                <div><?= e($email->to_name ?? '') ?></div>
-                                <div class="text-muted"><?= e($email->to_email) ?></div>
+                                <?php /* FIX-S32 (email-queue): ستون to_name در email_queue وجود ندارد
+                                       (SELECT * بدون JOIN) — نمایش مستقیم to_email */ ?>
+                                <div><?= e($email->to_email) ?></div>
                             </td>
-                            <td class="text-truncate" style="max-width:200px"><?= e($email->subject) ?></td>
+                            <td class="text-truncate"><?= e($email->subject) ?></td>
                             <td>
-                                <?php $pc = ['urgent'=>'danger','high'=>'warning','normal'=>'secondary','low'=>'light'];
-                                      $pl = ['urgent'=>'فوری','high'=>'بالا','normal'=>'معمولی','low'=>'پایین']; ?>
-                                <span class="badge bg-<?= $pc[$email->priority??'normal'] ?>">
-                                    <?= $pl[$email->priority??'normal'] ?>
+                                <?php /* FIX-T4D-01: email_queue.priority ستون INT است (low→1, normal→5,
+                                       high→10 — EmailDeliveryStore::saveToDatabase). نگاشت رشته‌ای
+                                       قبلی هیچ‌وقت برقرار نمی‌شد و عدد خام رندر می‌شد؛ آستانه‌ای: */
+                                      $p = (int)($email->priority ?? 5);
+                                      if ($p === 1)             { $pClass = 'light';     $pLabel = 'پایین'; }
+                                      elseif ($p >= 2 && $p <= 6) { $pClass = 'secondary'; $pLabel = 'معمولی'; }
+                                      elseif ($p >= 7)          { $pClass = $p >= 10 ? 'danger' : 'warning'; $pLabel = 'بالا'; }
+                                      else                      { $pClass = 'secondary'; $pLabel = (string)($email->priority ?? ''); } ?>
+                                <span class="badge bg-<?= $pClass ?>">
+                                    <?= e($pLabel) ?>
                                 </span>
                             </td>
                             <td><?= (int)$email->attempts ?>/3</td>
@@ -115,20 +122,23 @@ include BASE_PATH . '/views/layouts/admin.php';
                                 <?php $sc = ['pending'=>'warning','sending'=>'info','sent'=>'success','failed'=>'danger'];
                                       $sl = ['pending'=>'در انتظار','sending'=>'ارسال','sent'=>'ارسال شد','failed'=>'ناموفق']; ?>
                                 <span class="badge bg-<?= $sc[$email->status] ?? 'secondary' ?>">
-                                    <?= $sl[$email->status] ?? $email->status ?>
+                                    <?= e($sl[$email->status] ?? (string)$email->status) ?>
                                 </span>
                             </td>
-                            <td class="text-muted"><?= $email->sent_at ? to_jalali($email->sent_at) : '-' ?></td>
-                            <td class="text-danger small text-truncate" style="max-width:150px"
-                                title="<?= e($email->error_message ?? '') ?>">
-                                <?= e(mb_substr($email->error_message ?? '', 0, 40)) ?>
+                            <?php /* FIX-S32 (email-queue): sent_at وجود ندارد — updated_at زمان تغییر وضعیت
+                                   (برای ارسال‌شده = زمان ارسال) و برای صفِ آینده scheduled_at */ ?>
+                            <td class="text-muted"><?= $email->status === 'sent' && $email->updated_at
+                                ? to_jalali($email->updated_at)
+                                : ($email->scheduled_at ? to_jalali($email->scheduled_at) : '-') ?></td>
+                            <td class="text-danger small text-truncate" title="<?= e($email->last_error ?? '') ?>">
+                                <?= e(mb_substr((string)($email->last_error ?? ''), 0, 40)) ?>
                             </td>
                             <td>
                                 <?php if (in_array($email->status, ['pending','failed'])): ?>
                                 <button class="btn btn-xs btn-outline-primary"
-                                        onclick="retrySingle(<?= (int)$email->id ?>)"
+                                        data-click="retrySingle" data-args="<?= (int)$email->id ?>"
                                         title="تلاش مجدد">
-                                    <span class="material-icons" style="font-size:14px">replay</span>
+                                    <span class="material-icons">replay</span>
                                 </button>
                                 <?php endif; ?>
                             </td>
@@ -147,35 +157,8 @@ include BASE_PATH . '/views/layouts/admin.php';
     </div>
 </div>
 </div>
-
-<script>
-const csrfToken = '<?= csrf_token() ?>';
-
-function processQueue() {
-    fetch('<?= url('/admin/email-queue/process') ?>', {
-        method: 'POST', headers: {'X-CSRF-TOKEN': csrfToken}
-    }).then(r => r.json()).then(d => {
-        notyf.success(`ارسال شد: ${d.sent ?? 0} | ناموفق: ${d.failed ?? 0}`);
-        setTimeout(() => location.reload(), 1500);
-    });
-}
-
-function retryFailed() {
-    fetch('<?= url('/admin/email-queue/retry-failed') ?>', {
-        method: 'POST', headers: {'X-CSRF-TOKEN': csrfToken}
-    }).then(r => r.json()).then(d => {
-        notyf.success(`${d.count ?? 0} ایمیل برای تلاش مجدد آماده شد`);
-        setTimeout(() => location.reload(), 1500);
-    });
-}
-
-function retrySingle(id) {
-    fetch(`<?= url('/admin/email-queue') ?>/${id}/retry`, {
-        method: 'POST', headers: {'X-CSRF-TOKEN': csrfToken}
-    }).then(r => r.json()).then(d => {
-        if (d.success) notyf.success('آماده تلاش مجدد');
-        else notyf.error(d.message);
-        setTimeout(() => location.reload(), 1000);
-    });
-}
-</script>
+<?php
+$content = ob_get_clean();
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/emailqueueindex.js') . '"></script>';
+include view_path('layouts.admin');
+?>

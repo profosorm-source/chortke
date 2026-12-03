@@ -1,15 +1,21 @@
 <?php
-// views/admin/audit-trail/index.php
 /** @var array $result ['rows'=>[], 'total'=>0, 'page'=>1, 'totalPages'=>1] */
 /** @var array $eventTypes */
 $title = 'Audit Trail - ردپای حسابرسی';
-// مقادیر filter — از Controller inject می‌شوند؛ fallback امن از superglobal
-$filterSearch  = $filterSearch  ?? e($_GET['search']  ?? '', ENT_QUOTES, 'UTF-8');
-$filterEvent   = $filterEvent   ?? e($_GET['event']   ?? '', ENT_QUOTES, 'UTF-8');
-$filterUserId  = $filterUserId  ?? e($_GET['user_id'] ?? '', ENT_QUOTES, 'UTF-8');
-$filterFrom    = $filterFrom    ?? e($_GET['from']    ?? '', ENT_QUOTES, 'UTF-8');
-$filterTo      = $filterTo      ?? e($_GET['to']      ?? '', ENT_QUOTES, 'UTF-8');
-include BASE_PATH . '/views/layouts/admin.php';
+// یکپارچه‌سازی شکل داده: کنترلر متغیرهای تخت پاس می‌دهد، اما view ساختار $result تودرتو انتظار دارد
+$result = [
+    'rows'       => $events ?? [],
+    'total'      => $total ?? 0,
+    'page'       => $page ?? 1,
+    'totalPages' => $totalPages ?? 1,
+];
+// مقادیر filter — fallback امن از superglobal (منطبق بر نام فیلدهای فرم)
+$filterSearch = e($_GET['search']  ?? '');
+$filterEvent  = $_GET['event']   ?? '';
+$filterUserId = $_GET['user_id'] ?? '';
+$filterFrom   = $_GET['date_from'] ?? '';
+$filterTo     = $_GET['date_to']   ?? '';
+ob_start();
 ?>
 
 <div class="main-content">
@@ -18,11 +24,11 @@ include BASE_PATH . '/views/layouts/admin.php';
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h4 class="mb-1">🔍 Audit Trail</h4>
-            <p class="text-muted mb-0">ردپای کامل همه رویدادهای مهم سیستم · مجموع: <?= number_format($result['total']) ?> رویداد</p>
+            <p class="text-muted mb-0">ردپای کامل همه رویدادهای مهم سیستم · مجموع: <?= fa_number(number_format($result['total'])) ?> رویداد</p>
         </div>
         <a href="<?= url('/admin/audit-trail/export?') . http_build_query($_GET) ?>"
            class="btn btn-outline-success btn-sm">
-            <span class="material-icons align-middle" style="font-size:18px">download</span>
+            <span class="material-icons align-middle">download</span>
             خروجی CSV
         </a>
     </div>
@@ -31,24 +37,20 @@ include BASE_PATH . '/views/layouts/admin.php';
     <div class="card border-0 shadow-sm mb-3">
         <div class="card-body py-2">
             <form method="GET" class="d-flex gap-2 flex-wrap align-items-center">
-                <input type="text" name="search" class="form-control form-control-sm"
-                       placeholder="جستجو رویداد، ایمیل..." value="<?= e($filterSearch) ?>"
-                       style="width:220px">
-                <select name="event" class="form-select form-select-sm" style="width:220px">
+                <input type="text" name="search" class="form-control form-control-sm" placeholder="جستجو رویداد، ایمیل..." value="<?= e($filterSearch) ?>">
+                <select name="event" class="form-select form-select-sm">
                     <option value="">همه رویدادها</option>
                     <?php foreach ($eventTypes as $et): ?>
-                    <option value="<?= e($et['event']) ?>" <?= $filterEvent === $et['event'] ? 'selected' : '' ?>>
-                        <?= e($et['event']) ?> (<?= number_format($et['count']) ?>)
+                    <?php /* PS-fix: Database::fetchAll در کل پروژه list<stdClass> برمی‌گرداند (FETCH_OBJ) و
+                           ستون تجمیع «total» است نه «count» — دسترسی آرایه‌ای قبلی صفحهٔ ادمین را ۵۰۰ می‌کرد. */ ?>
+                    <option value="<?= e($et->event) ?>" <?= $filterEvent === $et->event ? 'selected' : '' ?>>
+                        <?= e($et->event) ?> (<?= fa_number(number_format($et->total)) ?>)
                     </option>
                     <?php endforeach; ?>
                 </select>
-                <input type="text" name="user_id" class="form-control form-control-sm"
-                       placeholder="User ID" value="<?= e($filterUserId) ?>"
-                       style="width:100px">
-                <input type="date" name="from" class="form-control form-control-sm"
-                       value="<?= e($filterFrom) ?>" style="width:140px">
-                <input type="date" name="to" class="form-control form-control-sm"
-                       value="<?= e($filterTo) ?>" style="width:140px">
+                <input type="text" name="user_id" class="form-control form-control-sm" placeholder="User ID" value="<?= e($filterUserId) ?>">
+                <input type="date" name="date_from" class="form-control form-control-sm" value="<?= e($filterFrom) ?>">
+                <input type="date" name="date_to" class="form-control form-control-sm" value="<?= e($filterTo) ?>">
                 <button class="btn btn-secondary btn-sm">فیلتر</button>
                 <a href="<?= url('/admin/audit-trail') ?>" class="btn btn-outline-secondary btn-sm">پاک</a>
             </form>
@@ -75,7 +77,7 @@ include BASE_PATH . '/views/layouts/admin.php';
                         <?php if (empty($result['rows'])): ?>
                             <tr><td colspan="7" class="text-center py-5 text-muted">موردی یافت نشد</td></tr>
                         <?php else: ?>
-                        <?php foreach ($result['rows'] as $row): $row = (object)$row; ?>
+                        <?php foreach ($result['rows'] as $row): ?>
                         <tr>
                             <td class="text-muted"><?= (int)$row->id ?></td>
                             <td>
@@ -130,12 +132,18 @@ include BASE_PATH . '/views/layouts/admin.php';
                                 $ctx = @json_decode($row->context, true);
                                 if ($ctx):
                                 ?>
-                                <button class="btn btn-xs btn-outline-secondary"
+                                <?php
+                                // PS-fix (F-A5-01): بدون data-bs-html — محتوا به‌صورت text node رندر می‌شود،
+                                // پس هیچ سطح تزریق HTML در پاپ‌اور باقی نمی‌ماند (حتی اگر sanitizer باندسترا
+                                // در نسخه‌های بعدی تغییر کند). JSON با e() اسکیپ و خام نمایش داده می‌شود.
+                                ?>
+                                <button type="button" class="btn btn-xs btn-outline-secondary"
                                         data-bs-toggle="popover"
                                         data-bs-trigger="click"
-                                        data-bs-html="true"
-                                        data-bs-content="<pre class='mb-0 small' style='max-width:300px'><?= e(json_encode($ctx, JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)) ?></pre>">
-                                    <span class="material-icons" style="font-size:14px">info</span>
+                                        data-bs-placement="left"
+                                        data-bs-title="جزئیات رویداد (context)"
+                                        data-bs-content="<?= e(json_encode($ctx, JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)) ?>">
+                                    <span class="material-icons">info</span>
                                 </button>
                                 <?php if (isset($ctx['changes'])): ?>
                                 <span class="text-muted small"><?= count($ctx['changes']) ?> تغییر</span>
@@ -144,10 +152,10 @@ include BASE_PATH . '/views/layouts/admin.php';
                                     <span class="text-muted">—</span>
                                 <?php endif; ?>
                             </td>
-                            <td class="text-muted font-monospace" style="font-size:11px">
+                            <td class="text-muted font-monospace">
                                 <?= e($row->ip_address ?? '—') ?>
                             </td>
-                            <td class="text-muted" style="white-space:nowrap">
+                            <td class="text-muted">
                                 <?= to_jalali($row->created_at) ?>
                             </td>
                         </tr>
@@ -188,12 +196,11 @@ include BASE_PATH . '/views/layouts/admin.php';
 
 </div>
 </div>
-
-<script>
-// فعال‌سازی Popover های Bootstrap
-document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-bs-toggle="popover"]').forEach(el => {
-        new bootstrap.Popover(el, { placement: 'left' });
-    });
-});
-</script>
+<?php
+$content = ob_get_clean();
+// 🛡️ FIX-S31R3: cache-buster برای JS صفحهٔ-level — $scripts در لی‌اوت خام
+// emit می‌شود (برخلاف اسکریپت‌های لی‌اوت که ?v=asset_ver() دارند) ⇒ تغییرِ
+// audittrail.js (رفع پاپ‌اور) بدون باطل‌شدن کش مرورگر به کاربر نمی‌رسید.
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/audittrail.js') . '?v=' . e(asset_ver()) . '"></script>';
+include view_path('layouts.admin');
+?>

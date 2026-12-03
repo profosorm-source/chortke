@@ -1,30 +1,18 @@
 <?php
-/** @var array $user */
+/** @var \stdClass $user */
 /** @var float $fraud_raw */
 /** @var float $fraud_effective */
 /** @var float $task_raw */
 /** @var float $task_effective */
-/** @var array $fraud_adjustments */
-/** @var array $task_adjustments */
-/** @var array $events */
+/** @var list<\stdClass> $fraud_adjustments */
+/** @var list<\stdClass> $task_adjustments */
+/** @var list<\stdClass> $events */
+$title = 'مدیریت';
+ob_start();
+$userDisplay = (string)($user->username ?? ('#' . ($user->id ?? '1')));
 ?>
-<!doctype html>
-<html lang="fa">
-<head>
-    <meta charset="UTF-8">
-    <title>مدیریت امتیاز کاربر</title>
-    <style>
-        body { font-family: tahoma, sans-serif; margin: 20px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: right; vertical-align: top; }
-        th { background: #f7f7f7; }
-        .box { margin: 12px 0; padding: 10px; border: 1px solid #ddd; }
-        input, select, textarea { width: 100%; padding: 6px; }
-        button { padding: 6px 12px; }
-    </style>
-</head>
-<body>
-    <h2>مدیریت امتیاز کاربر: <?php echo e($user['username'] ?? ('#'.$user['id'])); ?></h2>
+<?php /* FIX-S20-V28: سند HTML کامل تو‌در‌تو (doctype/html/head/body) از layout دوبار رندر می‌شد — اکنون فقط محتوای داخلی در layout استاندارد ادمین قرار می‌گیرد */ ?>
+    <h2>مدیریت امتیاز کاربر: <?php echo e($userDisplay); ?></h2>
 
     <div class="box">
         <strong>Fraud Raw:</strong> <?php echo (float)$fraud_raw; ?> |
@@ -35,7 +23,8 @@
 
     <div class="box">
         <h3>ثبت اصلاح امتیاز</h3>
-        <form method="post" action="/admin/users/<?php echo (int)$user['id']; ?>/scores/adjust">
+        <form method="post" action="<?= url('/admin/users/' . (int)$user->id . '/scores/adjust') ?>">
+            <?= csrf_field() ?>
             <label>دامنه</label>
             <select name="domain">
                 <option value="fraud">fraud</option>
@@ -70,21 +59,26 @@
             </tr>
         </thead>
         <tbody>
+        <?php if (empty($fraud_adjustments)): ?>
+            <tr><td colspan="6"><?php $icon = 'shield'; $title = 'اصلاح امتیازی ثبت نشده'; $text = 'هیچ اصلاح امتیاز فعالی برای دامنهٔ fraud این کاربر وجود ندارد.'; include view_path('partials.empty-state'); ?></td></tr>
+        <?php else: ?>
         <?php foreach ($fraud_adjustments as $a): ?>
             <tr>
-                <td><?php echo (int)$a['id']; ?></td>
-                <td><?php echo e($a['operation']); ?></td>
-                <td><?php echo e((string)$a['value']); ?></td>
-                <td><?php echo e((string)$a['reason']); ?></td>
-                <td><?php echo e((string)$a['expires_at']); ?></td>
+                <td><?php echo (int)($a->id ?? 0); ?></td>
+                <td><?php echo e((string)($a->operation ?? '')); ?></td>
+                <td><?php echo e((string)($a->value ?? '')); ?></td>
+                <td><?php echo e((string)($a->reason ?? '')); ?></td>
+                <td><?php echo e((string)($a->expires_at ?? '')); ?></td>
                 <td>
-                    <form method="post" action="/admin/scores/adjustments/<?php echo (int)$a['id']; ?>/revoke">
+                    <form method="post" action="<?= url('/admin/scores/adjustments/' . (int)($a->id ?? 0) . '/revoke') ?>">
+            <?= csrf_field() ?>
                         <input type="hidden" name="reason" value="manual_revoke">
                         <button type="submit">غیرفعال‌سازی</button>
                     </form>
                 </td>
             </tr>
         <?php endforeach; ?>
+        <?php endif; ?>
         </tbody>
     </table>
 
@@ -96,21 +90,26 @@
             </tr>
         </thead>
         <tbody>
+        <?php if (empty($task_adjustments)): ?>
+            <tr><td colspan="6"><?php $icon = 'task_alt'; $title = 'اصلاح امتیازی ثبت نشده'; $text = 'هیچ اصلاح امتیاز فعالی برای دامنهٔ task این کاربر وجود ندارد.'; include view_path('partials.empty-state'); ?></td></tr>
+        <?php else: ?>
         <?php foreach ($task_adjustments as $a): ?>
             <tr>
-                <td><?php echo (int)$a['id']; ?></td>
-                <td><?php echo e($a['operation']); ?></td>
-                <td><?php echo e((string)$a['value']); ?></td>
-                <td><?php echo e((string)$a['reason']); ?></td>
-                <td><?php echo e((string)$a['expires_at']); ?></td>
+                <td><?php echo (int)($a->id ?? 0); ?></td>
+                <td><?php echo e((string)($a->operation ?? '')); ?></td>
+                <td><?php echo e((string)($a->value ?? '')); ?></td>
+                <td><?php echo e((string)($a->reason ?? '')); ?></td>
+                <td><?php echo e((string)($a->expires_at ?? '')); ?></td>
                 <td>
-                    <form method="post" action="/admin/scores/adjustments/<?php echo (int)$a['id']; ?>/revoke">
+                    <form method="post" action="<?= url('/admin/scores/adjustments/' . (int)($a->id ?? 0) . '/revoke') ?>">
+            <?= csrf_field() ?>
                         <input type="hidden" name="reason" value="manual_revoke">
                         <button type="submit">غیرفعال‌سازی</button>
                     </form>
                 </td>
             </tr>
         <?php endforeach; ?>
+        <?php endif; ?>
         </tbody>
     </table>
 
@@ -122,17 +121,23 @@
             </tr>
         </thead>
         <tbody>
+        <?php if (empty($events)): ?>
+            <tr><td colspan="6"><?php $__bkTitle = $title ?? null; $icon = 'inbox'; $title = 'رویدادی ثبت نشده است'; $text = 'هنوز رویداد امتیازی برای این کاربر ثبت نشده است.'; include view_path('partials.empty-state'); $title = $__bkTitle; ?></td></tr>
+        <?php else: ?>
         <?php foreach ($events as $e): ?>
             <tr>
-                <td><?php echo (int)$e['id']; ?></td>
-                <td><?php echo e($e['domain']); ?></td>
-                <td><?php echo e($e['source']); ?></td>
-                <td><?php echo e((string)$e['delta']); ?></td>
-                <td><pre style="white-space: pre-wrap;"><?php echo e((string)$e['meta_json']); ?></pre></td>
-                <td><?php echo e((string)$e['created_at']); ?></td>
+                <td><?php echo (int)($e->id ?? 0); ?></td>
+                <td><?php echo e((string)($e->domain ?? '')); ?></td>
+                <td><?php echo e((string)($e->source ?? '')); ?></td>
+                <td><?php echo e((string)($e->delta ?? '')); ?></td>
+                <td><pre ><?php echo e((string)($e->meta_json ?? '')); ?></pre></td>
+                <td><?php echo e((string)($e->created_at ?? '')); ?></td>
             </tr>
         <?php endforeach; ?>
+        <?php endif; ?>
         </tbody>
     </table>
-</body>
-</html>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

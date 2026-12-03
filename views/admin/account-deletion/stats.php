@@ -1,4 +1,5 @@
 <?php
+$title = 'مدیریت';
 ob_start();
 ?>
 <div class="admin-page-header">
@@ -34,3 +35,7 @@ ob_start();
         <p>این آمار می‌تواند برای اولویت‌بندی بررسی‌های امنیتی مفید باشد.</p>
     </div>
 </div>
+<?php
+$content = ob_get_clean();
+include view_path('layouts.admin');
+?>

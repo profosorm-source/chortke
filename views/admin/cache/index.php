@@ -1,10 +1,13 @@
 <?php
 /** @var array $stats */
 $title = 'مدیریت Cache';
-$layout = 'admin';
+
 ob_start();
 ?>
 
+
+<!-- 🛡️ FIX-ADMIN-PAGE-JS-DATA: بوت‌استرپ JSON برای JS صفحه (استخراج‌شده CSP) -->
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="cache-index-data"><?= json_encode([csrf_token(), url('/admin/cache/clear'), url('/admin/cache/forget')], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <div class="container-fluid py-4">
 
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -13,16 +16,16 @@ ob_start();
             مدیریت Cache
         </h4>
         <div class="d-flex gap-2">
-            <button class="btn btn-outline-warning btn-sm" onclick="clearCache('settings')">
-                <span class="material-icons align-middle" style="font-size:18px">settings</span>
+            <button class="btn btn-outline-warning btn-sm" data-click="clearCache" data-args="settings">
+                <span class="material-icons align-middle">settings</span>
                 پاک‌سازی تنظیمات
             </button>
-            <button class="btn btn-outline-info btn-sm" onclick="clearCache('kpi')">
-                <span class="material-icons align-middle" style="font-size:18px">analytics</span>
+            <button class="btn btn-outline-info btn-sm" data-click="clearCache" data-args="kpi">
+                <span class="material-icons align-middle">analytics</span>
                 پاک‌سازی KPI
             </button>
-            <button class="btn btn-danger btn-sm" onclick="clearCache('all')">
-                <span class="material-icons align-middle" style="font-size:18px">delete_sweep</span>
+            <button class="btn btn-danger btn-sm" data-click="clearCache" data-args="all">
+                <span class="material-icons align-middle">delete_sweep</span>
                 پاک‌سازی کامل
             </button>
         </div>
@@ -33,28 +36,28 @@ ob_start();
         <div class="col-md-3 col-6">
             <div class="card border-0 shadow-sm text-center py-3">
                 <span class="material-icons text-primary fs-2">folder</span>
-                <h4 class="mb-0 mt-1"><?= number_format($stats['total_files'] ?? 0) ?></h4>
+                <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['total_files'] ?? 0)) ?></h4>
                 <small class="text-muted">کل فایل‌های cache</small>
             </div>
         </div>
         <div class="col-md-3 col-6">
             <div class="card border-0 shadow-sm text-center py-3">
                 <span class="material-icons text-success fs-2">check_circle</span>
-                <h4 class="mb-0 mt-1"><?= number_format($stats['valid_files'] ?? 0) ?></h4>
+                <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['valid_files'] ?? 0)) ?></h4>
                 <small class="text-muted">معتبر</small>
             </div>
         </div>
         <div class="col-md-3 col-6">
             <div class="card border-0 shadow-sm text-center py-3">
                 <span class="material-icons text-warning fs-2">timer_off</span>
-                <h4 class="mb-0 mt-1"><?= number_format($stats['expired_files'] ?? 0) ?></h4>
+                <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['expired_files'] ?? 0)) ?></h4>
                 <small class="text-muted">منقضی</small>
             </div>
         </div>
         <div class="col-md-3 col-6">
             <div class="card border-0 shadow-sm text-center py-3">
                 <span class="material-icons text-info fs-2">storage</span>
-                <h4 class="mb-0 mt-1"><?= number_format($stats['total_size_kb'] ?? 0, 1) ?> KB</h4>
+                <h4 class="mb-0 mt-1"><?= fa_number(number_format($stats['total_size_kb'] ?? 0, 1)) ?> KB</h4>
                 <small class="text-muted">حجم کل</small>
             </div>
         </div>
@@ -83,8 +86,8 @@ ob_start();
                     <?php if ($exists): ?>
                         <span class="badge bg-success">فعال</span>
                         <button class="btn btn-sm btn-outline-danger p-1"
-                                onclick="clearCacheKey('<?= $nc['key'] ?>')" title="حذف">
-                            <span class="material-icons" style="font-size:16px">delete</span>
+                                data-click="clearCacheKey" data-args="<?= e($nc['key']) ?>" title="حذف">
+                            <span class="material-icons">delete</span>
                         </button>
                     <?php else: ?>
                         <span class="badge bg-secondary">خالی</span>
@@ -120,12 +123,12 @@ ob_start();
                                 Cache خالی است
                             </td></tr>
                         <?php else: ?>
-                        <?php foreach ($stats['keys'] as $item): $item = (object)$item; ?>
+                        <?php foreach ($stats['keys'] as $item): ?>
                         <tr>
                             <td><code><?= e($item->key) ?></code></td>
                             <td class="text-muted">
                                 <?php if (($item->expire_at ?? 0) > time()): ?>
-                                    <?= e(date('Y/m/d H:i', $item->expire_at)) ?>
+                                    <?= to_jalali($item->expire_at, 'Y/m/d H:i') ?>
                                     <span class="text-success small">
                                         (<?= e(round(($item->expire_at - time()) / 60)) ?> دقیقه دیگر)
                                     </span>
@@ -136,7 +139,7 @@ ob_start();
                                 <?php endif; ?>
                             </td>
                             <td class="text-muted">
-                                <?= $item->size_bytes > 0 ? number_format($item->size_bytes) . ' B' : '-' ?>
+                                <?= (($item->size_bytes ?? 0) > 0) ? fa_number(number_format($item->size_bytes)) . ' B' : '-' ?>
                             </td>
                             <td>
                                 <?php if (($item->expire_at ?? 0) > time() || !$item->expire_at): ?>
@@ -147,9 +150,9 @@ ob_start();
                             </td>
                             <td>
                                 <button class="btn btn-sm btn-outline-danger p-1"
-                                        onclick="clearCacheKey('<?= e(addslashes($item->key)) ?>')"
+                                        data-click="clearCacheKey" data-args="<?= e(addslashes($item->key)) ?>"
                                         title="حذف این کلید">
-                                    <span class="material-icons" style="font-size:16px">delete</span>
+                                    <span class="material-icons">delete</span>
                                 </button>
                             </td>
                         </tr>
@@ -163,50 +166,10 @@ ob_start();
 
 </div>
 
-<script>
-const csrfToken = '<?= csrf_token() ?>';
 
-function clearCache(type) {
-    const labels = {all: 'کل cache سایت', settings: 'cache تنظیمات', kpi: 'cache KPI'};
-    Swal.fire({
-        title: 'پاک‌سازی ' + labels[type],
-        text: 'آیا مطمئن هستید؟',
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#dc3545',
-        confirmButtonText: 'بله، پاک شود',
-        cancelButtonText: 'انصراف',
-    }).then(result => {
-        if (!result.isConfirmed) return;
-        fetch('<?= url('/admin/cache/clear') ?>', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken},
-            body: JSON.stringify({type})
-        })
-        .then(r => r.json())
-        .then(d => {
-            notyf.success(d.message || 'Cache پاک شد');
-            setTimeout(() => location.reload(), 1000);
-        })
-        .catch(() => notyf.error('خطا در پاک‌سازی'));
-    });
-}
 
-function clearCacheKey(key) {
-    fetch('<?= url('/admin/cache/forget') ?>', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken},
-        body: JSON.stringify({key})
-    })
-    .then(r => r.json())
-    .then(d => {
-        notyf.success(`کلید "${key}" حذف شد`);
-        setTimeout(() => location.reload(), 500);
-    })
-    .catch(() => notyf.error('خطا'));
-}
-</script>
 <?php
 $content = ob_get_clean();
-include view_path('layouts.' . $layout);
+$scripts = ($scripts ?? '') . '<script nonce="' . e(csp_nonce()) . '" src="' . asset('assets/js/admin/cacheindex.js') . '"></script>';
+include view_path('layouts.admin');
 ?>

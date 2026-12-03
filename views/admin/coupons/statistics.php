@@ -11,10 +11,10 @@ ob_start();
                 <div class="card-body p-3">
                     <div class="d-flex">
                         <div class="icon icon-shape bg-gradient-primary text-white rounded-circle shadow text-center">
-                            <i class="fas fa-ticket-alt fa-2x"></i>
+                            <span class="material-icons" aria-hidden="true">local_activity</span>
                         </div>
                         <div class="ms-3">
-                            <p class="text-sm mb-0 text-capitalize font-weight-bold">کو��ن‌های فعال</p>
+                            <p class="text-sm mb-0 text-capitalize font-weight-bold">کوپن‌های فعال</p>
                             <h5 class="font-weight-bolder mb-0"><?= e($stats['active_coupons_count']) ?></h5>
                         </div>
                     </div>
@@ -27,7 +27,7 @@ ob_start();
                 <div class="card-body p-3">
                     <div class="d-flex">
                         <div class="icon icon-shape bg-gradient-danger text-white rounded-circle shadow text-center">
-                            <i class="fas fa-clock fa-2x"></i>
+                            <span class="material-icons" aria-hidden="true">schedule</span>
                         </div>
                         <div class="ms-3">
                             <p class="text-sm mb-0 text-capitalize font-weight-bold">کوپن‌های منقضی</p>
@@ -43,11 +43,11 @@ ob_start();
                 <div class="card-body p-3">
                     <div class="d-flex">
                         <div class="icon icon-shape bg-gradient-success text-white rounded-circle shadow text-center">
-                            <i class="fas fa-chart-line fa-2x"></i>
+                            <span class="material-icons" aria-hidden="true">show_chart</span>
                         </div>
                         <div class="ms-3">
                             <p class="text-sm mb-0 text-capitalize font-weight-bold">کل استفاده‌ها</p>
-                            <h5 class="font-weight-bolder mb-0"><?= $stats['overall']->total_redemptions ?? 0 ?></h5>
+                            <h5 class="font-weight-bolder mb-0"><?= (int)($stats['overall']->total_redemptions ?? 0) /* FIX-R36-W3 (F-A5-05) */ ?></h5>
                         </div>
                     </div>
                 </div>
@@ -59,11 +59,11 @@ ob_start();
                 <div class="card-body p-3">
                     <div class="d-flex">
                         <div class="icon icon-shape bg-gradient-warning text-white rounded-circle shadow text-center">
-                            <i class="fas fa-money-bill-wave fa-2x"></i>
+                            <span class="material-icons" aria-hidden="true">payments</span>
                         </div>
                         <div class="ms-3">
                             <p class="text-sm mb-0 text-capitalize font-weight-bold">مجموع تخفیف داده شده</p>
-                            <h5 class="font-weight-bolder mb-0"><?= number_format($stats['overall']->total_discount_given ?? 0) ?></h5>
+                            <h5 class="font-weight-bolder mb-0"><?= fa_number(number_format($stats['overall']->total_discount_given ?? 0)) ?></h5>
                             <small class="text-muted">تومان</small>
                         </div>
                     </div>
@@ -83,15 +83,15 @@ ob_start();
                     <table class="table table-sm">
                         <tr>
                             <th>کاربران یکتا:</th>
-                            <td><strong><?= $stats['overall']->unique_users ?? 0 ?></strong></td>
+                            <td><strong><?= (int)($stats['overall']->unique_users ?? 0) /* FIX-R36-W3 (F-A5-05) */ ?></strong></td>
                         </tr>
                         <tr>
                             <th>کوپن‌های استفاده شده:</th>
-                            <td><strong><?= $stats['overall']->used_coupons ?? 0 ?></strong></td>
+                            <td><strong><?= (int)($stats['overall']->used_coupons ?? 0) /* FIX-R36-W3 (F-A5-05) */ ?></strong></td>
                         </tr>
                         <tr>
                             <th>میانگین تخفیف:</th>
-                            <td><strong><?= number_format($stats['overall']->avg_discount_per_use ?? 0) ?></strong> تومان</td>
+                            <td><strong><?= fa_number(number_format($stats['overall']->avg_discount_per_use ?? 0)) ?></strong> تومان</td>
                         </tr>
                         <tr>
                             <th>استفاده امروز:</th>
@@ -109,13 +109,13 @@ ob_start();
                 </div>
                 <div class="card-body">
                     <a href="<?= url('admin/coupons') ?>" class="btn btn-primary w-100 mb-2">
-                        <i class="fas fa-list"></i> لیست کوپن‌ها
+                        <span class="material-icons" aria-hidden="true">list</span> لیست کوپن‌ها
                     </a>
                     <a href="<?= url('admin/coupons/create') ?>" class="btn btn-success w-100 mb-2">
-                        <i class="fas fa-plus"></i> ایجاد کوپن جدید
+                        <span class="material-icons" aria-hidden="true">add</span> ایجاد کوپن جدید
                     </a>
                     <a href="<?= url('admin/coupons/redemptions') ?>" class="btn btn-info w-100">
-                        <i class="fas fa-history"></i> تاریخچه مصرف
+                        <span class="material-icons" aria-hidden="true">history</span> تاریخچه مصرف
                     </a>
                 </div>
             </div>
@@ -125,5 +125,5 @@ ob_start();
 
 <?php
 $content = ob_get_clean();
-include 'views/admin/layout.php';
+include view_path('layouts.admin');
 ?>
